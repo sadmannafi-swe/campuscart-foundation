@@ -18,6 +18,12 @@ import { apiPatch, apiPost } from "@/lib/api";
 import { uploadImage } from "@/lib/uploads";
 import { categories } from "@/data/marketplace";
 import { productConditions, useSellerAccount, type SellerProduct } from "@/lib/seller";
+import {
+  VariantEditor,
+  initialVariantState,
+  variantPayload,
+  type VariantState,
+} from "@/components/seller/VariantEditor";
 
 export function ProductForm({ product }: { product?: SellerProduct }) {
   const { store } = useSellerAccount();
@@ -33,13 +39,20 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
   const [condition, setCondition] = useState(product?.condition ?? "");
   const [description, setDescription] = useState(product?.description ?? "");
   const [inStock, setInStock] = useState(product?.in_stock ?? true);
+  const [variants, setVariants] = useState<VariantState>(() => initialVariantState(product));
   const [busy, setBusy] = useState(false);
+  const hasVariants = variants.dims.length > 0;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!store) return;
     if (originalPrice.trim() && !(Number(originalPrice) > Number(price))) {
       toast.error("Original price must be greater than the selling price.");
+      return;
+    }
+    const v = variantPayload(variants);
+    if (typeof v === "string") {
+      toast.error(v);
       return;
     }
     setBusy(true);
@@ -62,7 +75,9 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
         condition,
         description: description.trim(),
         images,
+        // With variants the server derives availability from their stock.
         in_stock: inStock,
+        ...v,
       };
 
       if (product) await apiPatch(`/seller/products/${product.id}`, payload);
@@ -80,25 +95,6 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
 
   return (
     <form onSubmit={onSubmit} className="card-surface space-y-4 p-4">
-      <div className="space-y-1.5">
-        <Label htmlFor="p-images">Product Images</Label>
-        <label
-          htmlFor="p-images"
-          className="flex h-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-primary/40 bg-primary-soft/30 text-xs font-medium text-primary"
-        >
-          <ImagePlus className="size-5" aria-hidden="true" />
-          {files.length > 0 ? `${files.length} image(s) selected` : "Add Images"}
-        </label>
-        <input
-          id="p-images"
-          type="file"
-          accept="image/*"
-          multiple
-          className="sr-only"
-          onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 3))}
-        />
-      </div>
-
       <div className="space-y-1.5">
         <Label htmlFor="p-name">Product Name</Label>
         <Input
@@ -128,7 +124,7 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="p-price">Price (৳)</Label>
+        <Label htmlFor="p-price">{hasVariants ? "Product price (৳)" : "Price (৳)"}</Label>
         <Input
           id="p-price"
           type="number"
@@ -175,6 +171,27 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
         </Select>
       </div>
 
+      <VariantEditor value={variants} onChange={setVariants} basePrice={price} />
+
+      <div className="space-y-1.5">
+        <Label htmlFor="p-images">Product Images</Label>
+        <label
+          htmlFor="p-images"
+          className="flex h-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-primary/40 bg-primary-soft/30 text-xs font-medium text-primary"
+        >
+          <ImagePlus className="size-5" aria-hidden="true" />
+          {files.length > 0 ? `${files.length} image(s) selected` : "Add Images"}
+        </label>
+        <input
+          id="p-images"
+          type="file"
+          accept="image/*"
+          multiple
+          className="sr-only"
+          onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, 3))}
+        />
+      </div>
+
       <div className="space-y-1.5">
         <Label htmlFor="p-desc">Description</Label>
         <Textarea
@@ -187,15 +204,22 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
         <p className="text-right text-[11px] text-muted-foreground">{description.length}/500</p>
       </div>
 
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={inStock}
-          onChange={(e) => setInStock(e.target.checked)}
-          className="size-4 accent-current text-primary"
-        />
-        In stock
-      </label>
+      {hasVariants ? (
+        <p className="text-xs text-muted-foreground">
+          Availability follows your variant stock: the listing shows as out of stock when every
+          variant reaches 0.
+        </p>
+      ) : (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={inStock}
+            onChange={(e) => setInStock(e.target.checked)}
+            className="size-4 accent-current text-primary"
+          />
+          In stock
+        </label>
+      )}
 
       <Button type="submit" className="w-full" disabled={busy || !category || !condition}>
         {busy && <Loader2 className="mr-2 size-4 animate-spin" />}

@@ -12,7 +12,16 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { apiPost } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { cart, productToCartItem, useCart, type CartItem } from "@/lib/cart";
+import {
+  cart,
+  lineKey,
+  productToCartItem,
+  resolveLine,
+  useCart,
+  type CartItem,
+  type ResolvedLine,
+} from "@/lib/cart";
+import { variantLabel } from "@shared/variants";
 import { useCatalogProducts } from "@/lib/liveCatalog";
 import { formatPrice } from "@/lib/format";
 import { marketplaceName, useMarketplace } from "@/lib/marketplace";
@@ -20,6 +29,8 @@ import { marketplaceName, useMarketplace } from "@/lib/marketplace";
 interface CheckoutSearch {
   buy?: string | undefined;
   qty?: number | undefined;
+  /** Buy Now of a product with options: the chosen variant */
+  variant?: string | undefined;
 }
 
 export const Route = createFileRoute("/checkout")({
@@ -27,6 +38,7 @@ export const Route = createFileRoute("/checkout")({
   validateSearch: (s: Record<string, unknown>): CheckoutSearch => ({
     buy: typeof s["buy"] === "string" ? s["buy"] : undefined,
     qty: Number.isFinite(Number(s["qty"])) ? Number(s["qty"]) : undefined,
+    variant: typeof s["variant"] === "string" ? s["variant"] : undefined,
   }),
   head: () => ({
     meta: [
@@ -47,7 +59,7 @@ export const Route = createFileRoute("/checkout")({
 });
 
 function CheckoutPage() {
-  const { buy, qty } = Route.useSearch();
+  const { buy, qty, variant } = Route.useSearch();
   const { user, profile, loading } = useAuth();
   const { items: cartItems } = useCart();
   const { products, isLoading: productsLoading } = useCatalogProducts();
@@ -58,10 +70,35 @@ function CheckoutPage() {
   const buyProduct = buy ? products.find((p) => p.slug === buy) : undefined;
   const [buyQty, setBuyQty] = useState(Math.max(1, Math.min(10, qty ?? 1)));
 
-  const items: CartItem[] = useMemo(
-    () => (buy ? (buyProduct ? [productToCartItem(buyProduct, buyQty)] : []) : cartItems),
-    [buy, buyProduct, buyQty, cartItems],
-  );
+  const buyVariant = buyProduct?.variantRows?.find((v) => v.id === variant);
+  const lines: ResolvedLine[] = useMemo(() => {
+    const raw: CartItem[] = buy
+      ? buyProduct
+        ? [
+            productToCartItem(
+              buyProduct,
+              buyQty,
+              buyVariant
+                ? {
+                    id: buyVariant.id,
+                    label: variantLabel(buyProduct.variantOptions ?? [], buyVariant.options),
+                    price: buyVariant.price ?? buyProduct.price,
+                    stock: buyVariant.stock,
+                  }
+                : undefined,
+            ),
+          ]
+        : []
+      : cartItems;
+    return raw.map((i) =>
+      resolveLine(
+        i,
+        products.find((p) => p.id === i.productId),
+      ),
+    );
+  }, [buy, buyProduct, buyVariant, buyQty, cartItems, products]);
+  const items = lines.map((l) => l.item);
+  const lineOf = (i: CartItem) => lines.find((l) => lineKey(l.item) === lineKey(i))!;
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -77,14 +114,17 @@ function CheckoutPage() {
 
   const marketplace = useMarketplace();
   // Only real listings from the current university marketplace can be ordered.
-  const inMarketplace = (i: CartItem) => i.live && i.universitySlug === marketplace;
+  const inMarketplace = (i: CartItem) =>
+    i.live && i.universitySlug === marketplace && !lineOf(i).problem;
   const orderable = items.filter(inMarketplace);
   const demo = items.filter((i) => !inMarketplace(i));
   const subtotal = orderable.reduce((n, i) => n + i.price * i.quantity, 0);
   const total = subtotal;
 
   const setQty = (item: CartItem, q: number) =>
-    buy ? setBuyQty(Math.max(1, Math.min(10, q))) : cart.setQuantity(item.productId, q);
+    buy
+      ? setBuyQty(Math.max(1, Math.min(lineOf(item).max, q)))
+      : cart.setQuantity(lineKey(item), q, lineOf(item).max);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -98,14 +138,18 @@ function CheckoutPage() {
       // The server prices the order, splits it per store and e-mails each seller.
       const { ids: orderIds } = await apiPost<{ ids: string[] }>("/orders", {
         university: marketplace,
-        items: orderable.map((i) => ({ product_id: i.productId, quantity: i.quantity })),
+        items: orderable.map((i) => ({
+          product_id: i.productId,
+          ...(i.variantId ? { variant_id: i.variantId } : {}),
+          quantity: i.quantity,
+        })),
         name: name.trim(),
         phone: phone.trim(),
         address: address.trim(),
         note: note.trim(),
       });
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
-      if (!buy) cart.removeMany(orderable.map((i) => i.productId));
+      if (!buy) cart.removeMany(orderable.map(lineKey));
       await queryClient.invalidateQueries({ queryKey: ["buyer-orders"] });
       toast.success("Order placed");
       void navigate({
@@ -165,12 +209,21 @@ function CheckoutPage() {
                 <h2 className="text-base font-semibold">Order items</h2>
                 <ul className="mt-3 divide-y divide-border">
                   {items.map((item) => (
-                    <li key={item.productId} className="flex gap-3 py-3">
+                    <li key={lineKey(item)} className="flex gap-3 py-3">
                       <ItemThumb path={item.imagePath} alt={item.name} className="size-14" />
                       <div className="min-w-0 flex-1">
                         <p className="line-clamp-2 text-sm font-semibold">{item.name}</p>
+                        {item.variantLabel && (
+                          <p className="text-xs font-medium text-foreground/80">
+                            {item.variantLabel}
+                          </p>
+                        )}
                         <p className="text-xs text-muted-foreground">{item.storeName}</p>
-                        {!item.live ? (
+                        {lineOf(item).problem ? (
+                          <p className="mt-1 text-xs font-semibold text-destructive">
+                            {lineOf(item).problem}
+                          </p>
+                        ) : !item.live ? (
                           <p className="mt-1 text-xs font-semibold text-destructive">
                             Sample listing — can't be ordered.
                           </p>
@@ -194,6 +247,7 @@ function CheckoutPage() {
                           <button
                             type="button"
                             aria-label="Increase quantity"
+                            disabled={item.quantity >= lineOf(item).max}
                             onClick={() => setQty(item, item.quantity + 1)}
                             className="grid size-8 place-items-center text-muted-foreground hover:text-primary"
                           >

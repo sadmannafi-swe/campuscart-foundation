@@ -1,3 +1,4 @@
+import type { ProductVariant as LiveVariant, SizeChart, VariantDimension } from "@shared/variants";
 /**
  * Domain types for DIU CampusCart.
  * Buyer-facing product/store shapes; live API data is mapped into them,
@@ -71,6 +72,10 @@ export interface Product {
   description: string;
   highlights: string[];
   variants?: ProductVariant[] | undefined;
+  /** Live listings: option dimensions + sellable variants with their own price/stock. */
+  variantOptions?: VariantDimension[] | undefined;
+  variantRows?: LiveVariant[] | undefined;
+  sizeChart?: SizeChart | null | undefined;
   tags: Array<"featured" | "trending" | "new" | "offer">;
   accentFrom: string;
   accentTo: string;

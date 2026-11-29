@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import type { Order } from "../../shared/types";
+import type { ClientSession } from "mongodb";
+import { variantLabel, variantPrice } from "../../shared/variants";
 import { col, getClient, toApi, type OrderDoc, type OrderItemDoc } from "../lib/db";
 import {
   badRequest,
@@ -28,7 +30,14 @@ export function orderToApi(o: OrderDoc): Order {
 
 const placeSchema = z.object({
   items: z
-    .array(z.object({ product_id: z.string().uuid(), quantity: z.number().int().min(1).max(99) }))
+    .array(
+      z.object({
+        product_id: z.string().uuid(),
+        /** required for products with variants; must be absent otherwise */
+        variant_id: z.string().uuid().nullable().optional(),
+        quantity: z.number().int().min(1).max(99),
+      }),
+    )
     .min(1, "No items to order")
     .max(50, "Too many items in one order"),
   name: z.string().trim().min(2, "Please fill in your name").max(80),
@@ -45,9 +54,22 @@ ordersRouter.post("/orders", async (req, res) => {
   const body = parse(placeSchema, req.body);
   const marketplace = marketplaceParam(body.university);
 
-  const qty = new Map<string, number>();
-  for (const i of body.items)
-    qty.set(i.product_id, Math.min(99, (qty.get(i.product_id) ?? 0) + i.quantity));
+  // One line per product + variant; quantities of repeated lines are merged.
+  const lines = new Map<
+    string,
+    { product_id: string; variant_id: string | null; quantity: number }
+  >();
+  for (const i of body.items) {
+    const variant_id = i.variant_id ?? null;
+    const k = `${i.product_id}:${variant_id ?? ""}`;
+    const prev = lines.get(k);
+    lines.set(k, {
+      product_id: i.product_id,
+      variant_id,
+      quantity: Math.min(99, (prev?.quantity ?? 0) + i.quantity),
+    });
+  }
+  const productIds = [...new Set([...lines.values()].map((l) => l.product_id))];
 
   const session = getClient().startSession();
   const created: OrderDoc[] = [];
@@ -56,7 +78,7 @@ ordersRouter.post("/orders", async (req, res) => {
       created.length = 0;
       const products = await col
         .products()
-        .find({ _id: { $in: [...qty.keys()] } }, { session })
+        .find({ _id: { $in: productIds } }, { session })
         .toArray();
       const stores = await col
         .stores()
@@ -64,7 +86,7 @@ ordersRouter.post("/orders", async (req, res) => {
         .toArray();
       const storeById = new Map(stores.map((s) => [s._id, s]));
       if (
-        products.length !== qty.size ||
+        products.length !== productIds.length ||
         products.some(
           (p) => !p.is_active || !p.in_stock || storeById.get(p.store_id)?.status !== "approved",
         )
@@ -85,22 +107,68 @@ ordersRouter.post("/orders", async (req, res) => {
       if (stores.some((s) => s.user_id === buyer.id))
         throw badRequest("You cannot order from your own store");
 
+      // Price every line from the database; variant lines take the variant's price and
+      // reserve its stock atomically (the guard fails if another order took it first).
+      const productById = new Map(products.map((p) => [p._id, p]));
+      const priced: (OrderItemDoc & { store_id: string })[] = [];
+      for (const line of lines.values()) {
+        const p = productById.get(line.product_id)!;
+        const variants = p.variants ?? [];
+        let unit = p.price;
+        let variantFields: Pick<OrderItemDoc, "variant_id" | "variant_label" | "variant_options"> =
+          {};
+        if (variants.length > 0) {
+          const v = variants.find((x) => x.id === line.variant_id);
+          if (!line.variant_id) throw badRequest(`Choose an option for ${p.name}`);
+          if (!v) throw badRequest(`The option you chose for ${p.name} is no longer available`);
+          const label = variantLabel(p.variant_options ?? [], v.options);
+          const r = await col.products().updateOne(
+            {
+              _id: p._id,
+              variants: { $elemMatch: { id: v.id, stock: { $gte: line.quantity } } },
+            },
+            { $inc: { "variants.$.stock": -line.quantity } },
+            { session },
+          );
+          if (r.modifiedCount !== 1) {
+            throw badRequest(
+              v.stock > 0
+                ? `Only ${v.stock} left of ${p.name} (${label})`
+                : `${p.name} (${label}) is out of stock`,
+            );
+          }
+          unit = variantPrice(p.price, v);
+          variantFields = { variant_id: v.id, variant_label: label, variant_options: v.options };
+        } else if (line.variant_id) {
+          throw badRequest(`${p.name} has no options to choose`);
+        }
+        priced.push({
+          id: newId(),
+          store_id: p.store_id,
+          product_id: p._id,
+          product_name: p.name,
+          product_image: p.images[0] ?? null,
+          unit_price: unit,
+          quantity: line.quantity,
+          line_total: Math.round(unit * line.quantity * 100) / 100,
+          ...variantFields,
+        });
+      }
+      // A variant product whose last unit just sold shows as out of stock.
+      await col.products().updateMany(
+        {
+          _id: { $in: products.filter((p) => (p.variants ?? []).length > 0).map((p) => p._id) },
+          variants: { $not: { $elemMatch: { stock: { $gt: 0 } } } },
+        },
+        { $set: { in_stock: false } },
+        { session },
+      );
+
       const now = new Date();
       for (const store of stores) {
-        const items: OrderItemDoc[] = products
-          .filter((p) => p.store_id === store._id)
-          .map((p) => {
-            const quantity = qty.get(p._id)!;
-            return {
-              id: newId(),
-              product_id: p._id,
-              product_name: p.name,
-              product_image: p.images[0] ?? null,
-              unit_price: p.price,
-              quantity,
-              line_total: Math.round(p.price * quantity * 100) / 100,
-            };
-          });
+        const items: OrderItemDoc[] = priced
+          .filter((i) => i.store_id === store._id)
+          .map(({ store_id: _s, ...item }) => item);
         const subtotal = Math.round(items.reduce((n, i) => n + i.line_total, 0) * 100) / 100;
         const order: OrderDoc = {
           _id: newId(),
@@ -161,6 +229,20 @@ ordersRouter.post("/orders", async (req, res) => {
   res.status(201).json({ ids });
 });
 
+/** Give a cancelled order's variant units back to stock (variants deleted since are skipped). */
+export async function restockOrder(order: OrderDoc, session?: ClientSession) {
+  for (const item of order.items) {
+    if (!item.product_id || !item.variant_id) continue;
+    await col
+      .products()
+      .updateOne(
+        { _id: item.product_id, "variants.id": item.variant_id },
+        { $inc: { "variants.$.stock": item.quantity }, $set: { in_stock: true } },
+        session ? { session } : {},
+      );
+  }
+}
+
 ordersRouter.get("/orders", async (req, res) => {
   const orders = await col
     .orders()
@@ -181,6 +263,7 @@ ordersRouter.post("/orders/:id/cancel", async (req, res) => {
     );
   if (!order)
     throw new HttpError(409, "Only pending orders can be cancelled. Please contact the seller.");
+  await restockOrder(order);
   await notifyStatusChange(order, "cancelled");
   res.json(orderToApi(order));
 });

@@ -13,7 +13,8 @@ import { col, toApi, type ProductDoc, type SellerDoc, type StoreDoc } from "../l
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
 import { notifyStatusChange } from "../lib/notify";
 import { savePersonalDetails } from "../lib/profile";
-import { orderToApi } from "./orders";
+import { normalizeVariants, variantFieldsSchema, variantsInStock } from "../lib/variants";
+import { orderToApi, restockOrder } from "./orders";
 
 export const sellerRouter = Router();
 sellerRouter.use(requireUser);
@@ -205,17 +206,21 @@ sellerRouter.get("/identity", async (req, res) => {
 
 // ---- Products ---------------------------------------------------------------
 
-const productSchema = z.object({
-  name: z.string().trim().min(2).max(120),
-  category: z.string().trim().min(1).max(60),
-  price: z.number().min(0).max(10_000_000),
-  original_price: z.number().min(0).max(10_000_000).nullable().optional(),
-  condition: z.enum(PRODUCT_CONDITIONS),
-  description: z.string().trim().max(2000).default(""),
-  images: z.array(z.string().url()).max(6).default([]),
-  in_stock: z.boolean().default(true),
-  is_active: z.boolean().optional(),
-});
+const productSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    category: z.string().trim().min(1).max(60),
+    price: z.number().min(0).max(10_000_000),
+    original_price: z.number().min(0).max(10_000_000).nullable().optional(),
+    condition: z.enum(PRODUCT_CONDITIONS),
+    description: z.string().trim().max(2000).default(""),
+    images: z.array(z.string().url()).max(6).default([]),
+    in_stock: z.boolean().default(true),
+    is_active: z.boolean().optional(),
+  })
+  .merge(variantFieldsSchema);
+
+const VARIANT_KEYS = ["product_type", "variant_options", "variants", "size_chart"] as const;
 
 const roundMoney = (n: number) => Math.round(n * 100) / 100;
 
@@ -261,9 +266,12 @@ sellerRouter.post("/products", async (req, res) => {
     in_stock: body.in_stock,
     is_active: body.is_active ?? true,
     featured_university_slug: null,
+    ...normalizeVariants(body),
     created_at: now,
     updated_at: now,
   };
+  // With variants, availability follows their stock (never the client's toggle).
+  if (product.variants!.length > 0) product.in_stock = variantsInStock(product.variants!);
   await col.products().insertOne(product);
   res.status(201).json(toApi(product));
 });
@@ -283,8 +291,31 @@ sellerRouter.patch("/products/:id", async (req, res) => {
     if (body[key] !== undefined) (set as Record<string, unknown>)[key] = body[key];
   }
   if (body.price !== undefined) set.price = roundMoney(body.price);
+  const touchesVariants = VARIANT_KEYS.some((k) => body[k] !== undefined);
+  const current =
+    body.price !== undefined ||
+    body.original_price !== undefined ||
+    touchesVariants ||
+    body.in_stock !== undefined
+      ? await col.products().findOne({ _id: req.params["id"], user_id: u.id })
+      : null;
+  if (touchesVariants && current) {
+    const v = normalizeVariants(
+      {
+        product_type: body.product_type ?? current.product_type,
+        variant_options: body.variant_options ?? current.variant_options ?? [],
+        variants: body.variants ?? current.variants ?? [],
+        size_chart: body.size_chart !== undefined ? body.size_chart : (current.size_chart ?? null),
+      },
+      current.variants ?? [],
+    );
+    Object.assign(set, v);
+  }
+  if (current) {
+    const variants = set.variants ?? current.variants ?? [];
+    if (variants.length > 0) set.in_stock = variantsInStock(variants);
+  }
   if (body.price !== undefined || body.original_price !== undefined) {
-    const current = await col.products().findOne({ _id: req.params["id"], user_id: u.id });
     if (!current) throw notFound("Product not found");
     const price = set.price ?? current.price;
     const original =
@@ -348,6 +379,8 @@ sellerRouter.post("/orders/:id/status", async (req, res) => {
     { returnDocument: "after" },
   );
   if (!updated) throw new HttpError(409, "The order changed meanwhile — refresh and try again");
+  // The compare-and-set above makes this run once per order.
+  if (next === "cancelled") await restockOrder(updated);
   await notifyStatusChange(updated, next);
   return res.json(orderToApi(updated));
 });
@@ -395,6 +428,14 @@ sellerRouter.get("/earnings", async (req, res) => {
       })),
   };
   res.json(out);
+});
+
+/** Followers of the seller's own store, counted from the follow records. */
+sellerRouter.get("/followers", async (req, res) => {
+  const store = await storeOf(me(req).id);
+  res.json({
+    follower_count: store ? await col.storeFollows().countDocuments({ store_id: store._id }) : 0,
+  });
 });
 
 sellerRouter.get("/reviews", async (req, res) => {

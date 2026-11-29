@@ -4,6 +4,8 @@ export const formatPrice = (value: number): string => `৳${value.toLocaleString
 
 export interface OrderEmailItem {
   product_name: string;
+  /** e.g. "M / Black" when the buyer chose a variant */
+  variant_label?: string | null;
   quantity: number;
   unit_price: number | string;
   line_total: number | string;
@@ -74,7 +76,7 @@ export function renderSellerOrderEmail(input: OrderEmailInput): RenderedEmail {
   const rows = input.items
     .map(
       (i) => `<tr>
-  <td style="padding:8px 0;border-bottom:1px solid #e5e7eb">${e(i.product_name)}</td>
+  <td style="padding:8px 0;border-bottom:1px solid #e5e7eb">${e(i.product_name)}${i.variant_label ? `<br><span style="color:#6b7280;font-size:12px">${e(i.variant_label)}</span>` : ""}</td>
   <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:center">${Number(i.quantity)}</td>
   <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:right">${e(formatPrice(Number(i.unit_price)))}</td>
   <td style="padding:8px 0;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:600">${e(formatPrice(Number(i.line_total)))}</td>
@@ -130,7 +132,7 @@ export function renderSellerOrderEmail(input: OrderEmailInput): RenderedEmail {
     "Items:",
     ...input.items.map(
       (i) =>
-        `- ${i.product_name} × ${Number(i.quantity)} @ ${formatPrice(Number(i.unit_price))} = ${formatPrice(Number(i.line_total))}`,
+        `- ${i.product_name}${i.variant_label ? ` (${i.variant_label})` : ""} × ${Number(i.quantity)} @ ${formatPrice(Number(i.unit_price))} = ${formatPrice(Number(i.line_total))}`,
     ),
     "",
     `Order total: ${total}`,

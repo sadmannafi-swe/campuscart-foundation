@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Eye, Package, Receipt, TrendingUp } from "lucide-react";
+import { Package, Receipt, TrendingUp, Users } from "lucide-react";
 import { SellerShell, StoreAvatar } from "@/components/seller/SellerShell";
 import {
   storeStatusMeta,
@@ -8,6 +8,7 @@ import {
   useUniversities,
 } from "@/lib/seller";
 import { useAuth } from "@/lib/auth";
+import { useSellerFollowers } from "@/lib/follows";
 import {
   orderStatusMeta,
   orderStatuses,
@@ -37,6 +38,7 @@ function DashboardOverview() {
   const { data: products = [] } = useSellerProducts(store?.id);
   const { data: orders = [] } = useSellerOrders(user?.id);
   const { data: universities = [] } = useUniversities();
+  const followers = useSellerFollowers(store?.id);
   const uni = universities.find((u) => u.slug === store?.university_slug);
   const meta = store ? storeStatusMeta[store.status] : null;
 
@@ -52,7 +54,11 @@ function DashboardOverview() {
     { label: "Total Sales", value: formatPrice(totalSales), icon: TrendingUp },
     { label: "Orders", value: String(orders.length), icon: Receipt },
     { label: "Products", value: String(products.length), icon: Package },
-    { label: "Views", value: "0", icon: Eye },
+    {
+      label: "Followers",
+      value: followers.data ? String(followers.data.follower_count) : "—",
+      icon: Users,
+    },
   ];
 
   return (
@@ -125,7 +131,12 @@ function DashboardOverview() {
                 <div className="min-w-0">
                   <p className="text-sm font-semibold">{shortOrderId(order.id)}</p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {order.order_items.map((i) => `${i.product_name} × ${i.quantity}`).join(", ")}
+                    {order.order_items
+                      .map(
+                        (i) =>
+                          `${i.product_name}${i.variant_label ? ` (${i.variant_label})` : ""} × ${i.quantity}`,
+                      )
+                      .join(", ")}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">

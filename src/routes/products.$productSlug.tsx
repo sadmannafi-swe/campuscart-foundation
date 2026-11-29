@@ -20,6 +20,11 @@ import { Rating } from "@/components/common/Rating";
 import { CategoryIcon } from "@/components/common/CategoryIcon";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
 import { ProductReviews } from "@/components/commerce/ProductReviews";
+import {
+  SizeChartTable,
+  VariantPicker,
+  useVariantSelection,
+} from "@/components/commerce/VariantPicker";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -163,75 +168,122 @@ function LiveProductDetails({ slug }: { slug: string }) {
                 <CategoryIcon name={category?.icon ?? "Tag"} className="size-24 text-primary/70" />
               )}
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                {category && <Badge variant="secondary">{category.name}</Badge>}
-                <Badge variant="secondary" className="capitalize">
-                  {product.condition.replace("-", " ")}
-                </Badge>
-                {product.inStock ? (
-                  <span className="text-xs font-semibold text-accent">In stock</span>
-                ) : (
-                  <span className="text-xs font-semibold text-destructive">Out of stock</span>
-                )}
-              </div>
-              <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{product.name}</h1>
-              <div className="mt-3 flex flex-wrap items-baseline gap-3">
-                <span className="price-lg text-2xl">{formatPrice(product.price)}</span>
-                {discountPercent(product.price, product.originalPrice) !== null &&
-                  product.originalPrice && (
-                    <>
-                      <span className="text-base text-muted-foreground line-through">
-                        {formatPrice(product.originalPrice)}
-                      </span>
-                      <span className="rounded-full bg-destructive px-2.5 py-1 text-xs font-semibold text-destructive-foreground">
-                        Save {discountPercent(product.price, product.originalPrice)}%
-                      </span>
-                    </>
-                  )}
-              </div>
-              <StoreLink
-                storeId={product.storeId}
-                fallbackName={product.storeName ?? "Campus seller"}
-              />
-              {product.description && (
-                <p className="mt-4 whitespace-pre-line text-sm leading-relaxed">
-                  {product.description}
-                </p>
-              )}
-              <div className="mt-6 flex gap-3">
-                <AddToCartButton
-                  className="flex-1 sm:flex-none"
-                  disabled={!product.inStock}
-                  image={img.showImage ? product.image : null}
-                  onAdd={() => cart.add(product, 1)}
-                />
-                <Button
-                  variant="secondary"
-                  className="flex-1 sm:flex-none"
-                  disabled={!product.inStock}
-                  onClick={() =>
-                    void navigate({ to: "/checkout", search: { buy: product.slug, qty: 1 } })
-                  }
-                >
-                  Buy Now
-                </Button>
-              </div>
-              <Button
-                variant="outline"
-                className="mt-3 w-full border-primary/40 text-primary hover:bg-primary-soft"
-                disabled={openingChat}
-                onClick={() => void chatWithSeller()}
-              >
-                <MessageCircle className="size-4" aria-hidden="true" />
-                {openingChat ? "Opening chat…" : `Chat with Seller about this product`}
-              </Button>
-              <ProductReviews productId={product.id} />
-            </div>
+            <LiveProductInfo
+              product={product}
+              categoryName={category?.name}
+              image={img.showImage ? product.image : null}
+              openingChat={openingChat}
+              onChat={() => void chatWithSeller()}
+            />
           </div>
         )}
       </div>
     </SiteLayout>
+  );
+}
+
+/** Right-hand column of a live listing: details, variant choice and the buy buttons. */
+function LiveProductInfo({
+  product,
+  categoryName,
+  image,
+  openingChat,
+  onChat,
+}: {
+  product: Product;
+  categoryName: string | undefined;
+  image: string | null | undefined;
+  openingChat: boolean;
+  onChat: () => void;
+}) {
+  const navigate = useNavigate();
+  const sel = useVariantSelection(product.price, product.variantOptions, product.variantRows);
+  // Before a full choice, a product whose variants differ in price shows "From ৳min".
+  const shownPrice = !sel.hasVariants
+    ? product.price
+    : sel.variant
+      ? (sel.variant.price ?? product.price)
+      : sel.minPrice === sel.maxPrice
+        ? sel.minPrice
+        : null;
+  const available = sel.hasVariants ? sel.anyInStock : product.inStock;
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        {categoryName && <Badge variant="secondary">{categoryName}</Badge>}
+        <Badge variant="secondary" className="capitalize">
+          {product.condition.replace("-", " ")}
+        </Badge>
+        {available ? (
+          <span className="text-xs font-semibold text-accent">In stock</span>
+        ) : (
+          <span className="text-xs font-semibold text-destructive">Out of stock</span>
+        )}
+      </div>
+      <h1 className="mt-3 text-2xl font-semibold sm:text-3xl">{product.name}</h1>
+      <div className="mt-3 flex flex-wrap items-baseline gap-3">
+        <span className="price-lg text-2xl" data-testid="product-price">
+          {shownPrice === null ? `From ${formatPrice(sel.minPrice)}` : formatPrice(shownPrice)}
+        </span>
+        {shownPrice === product.price &&
+          discountPercent(product.price, product.originalPrice) !== null &&
+          product.originalPrice && (
+            <>
+              <span className="text-base text-muted-foreground line-through">
+                {formatPrice(product.originalPrice)}
+              </span>
+              <span className="rounded-full bg-destructive px-2.5 py-1 text-xs font-semibold text-destructive-foreground">
+                Save {discountPercent(product.price, product.originalPrice)}%
+              </span>
+            </>
+          )}
+      </div>
+      <StoreLink storeId={product.storeId} fallbackName={product.storeName ?? "Campus seller"} />
+      {product.description && (
+        <p className="mt-4 whitespace-pre-line text-sm leading-relaxed">{product.description}</p>
+      )}
+      {sel.hasVariants && <VariantPicker sel={sel} />}
+      <SizeChartTable chart={product.sizeChart} />
+      <div className="mt-6 flex gap-3">
+        <AddToCartButton
+          className="flex-1 sm:flex-none"
+          disabled={!available}
+          image={image}
+          onAdd={() => {
+            if (!sel.validate()) return false;
+            if (!cart.add(product, 1, sel.chosen ?? undefined)) {
+              toast.error("You already have all the available stock in your cart.");
+              return false;
+            }
+            return true;
+          }}
+        />
+        <Button
+          variant="secondary"
+          className="flex-1 sm:flex-none"
+          disabled={!available}
+          onClick={() => {
+            if (!sel.validate()) return;
+            void navigate({
+              to: "/checkout",
+              search: { buy: product.slug, qty: 1, variant: sel.chosen?.id },
+            });
+          }}
+        >
+          Buy Now
+        </Button>
+      </div>
+      <Button
+        variant="outline"
+        className="mt-3 w-full border-primary/40 text-primary hover:bg-primary-soft"
+        disabled={openingChat}
+        onClick={onChat}
+      >
+        <MessageCircle className="size-4" aria-hidden="true" />
+        {openingChat ? "Opening chat…" : `Chat with Seller about this product`}
+      </Button>
+      <ProductReviews productId={product.id} />
+    </div>
   );
 }
 

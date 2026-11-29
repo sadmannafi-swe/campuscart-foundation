@@ -4,7 +4,8 @@ import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { ItemThumb } from "@/components/commerce/ItemThumb";
 import { Button } from "@/components/ui/button";
-import { cart, useCart } from "@/lib/cart";
+import { cart, lineKey, resolveLine, useCart, type CartItem } from "@/lib/cart";
+import { useCatalogProducts } from "@/lib/liveCatalog";
 import { formatPrice } from "@/lib/format";
 
 export const Route = createFileRoute("/cart")({
@@ -21,7 +22,21 @@ export const Route = createFileRoute("/cart")({
 });
 
 function CartPage() {
-  const { items, count, subtotal } = useCart();
+  const { items: stored } = useCart();
+  const { products } = useCatalogProducts();
+  // Show today's (variant) prices and stock limits; the server re-checks both at checkout.
+  const lines = stored.map((i) =>
+    resolveLine(
+      i,
+      products.find((p) => p.id === i.productId),
+    ),
+  );
+  const items = lines.map((l) => l.item);
+  const count = items.reduce((n, i) => n + i.quantity, 0);
+  const subtotal = items.reduce((n, i) => n + i.price * i.quantity, 0);
+  const lineOf = (i: CartItem) => lines.find((l) => lineKey(l.item) === lineKey(i));
+  const maxOf = (i: CartItem) => lineOf(i)?.max ?? 10;
+  const problemOf = (i: CartItem) => lineOf(i)?.problem ?? null;
 
   return (
     <SiteLayout>
@@ -46,7 +61,7 @@ function CartPage() {
             <ul className="cascade space-y-3">
               {items.map((item, i) => (
                 <li
-                  key={item.productId}
+                  key={lineKey(item)}
                   style={{ "--i": i } as React.CSSProperties}
                   className="card-surface flex gap-3 p-3"
                 >
@@ -59,14 +74,24 @@ function CartPage() {
                     >
                       {item.name}
                     </Link>
+                    {item.variantLabel && (
+                      <p className="text-xs font-medium text-foreground/80">{item.variantLabel}</p>
+                    )}
                     <p className="text-xs text-muted-foreground">{item.storeName}</p>
+                    {problemOf(item) && (
+                      <p className="mt-1 text-xs font-semibold text-destructive">
+                        {problemOf(item)}
+                      </p>
+                    )}
                     <p className="mt-1 text-sm font-semibold">{formatPrice(item.price)}</p>
                     <div className="mt-2 flex items-center gap-3">
                       <div className="flex items-center rounded-full border border-border">
                         <button
                           type="button"
                           aria-label="Decrease quantity"
-                          onClick={() => cart.setQuantity(item.productId, item.quantity - 1)}
+                          onClick={() =>
+                            cart.setQuantity(lineKey(item), item.quantity - 1, maxOf(item))
+                          }
                           className="grid size-8 place-items-center text-muted-foreground hover:text-primary"
                         >
                           <Minus className="size-3.5" />
@@ -77,7 +102,10 @@ function CartPage() {
                         <button
                           type="button"
                           aria-label="Increase quantity"
-                          onClick={() => cart.setQuantity(item.productId, item.quantity + 1)}
+                          disabled={item.quantity >= maxOf(item)}
+                          onClick={() =>
+                            cart.setQuantity(lineKey(item), item.quantity + 1, maxOf(item))
+                          }
                           className="grid size-8 place-items-center text-muted-foreground hover:text-primary"
                         >
                           <Plus className="size-3.5" />
@@ -85,7 +113,7 @@ function CartPage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => cart.remove(item.productId)}
+                        onClick={() => cart.remove(lineKey(item))}
                         className="inline-flex items-center gap-1 text-xs font-semibold text-destructive hover:underline"
                       >
                         <Trash2 className="size-3.5" /> Remove

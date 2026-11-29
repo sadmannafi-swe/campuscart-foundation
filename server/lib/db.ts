@@ -1,3 +1,4 @@
+import type { ProductVariant, SizeChart, VariantDimension } from "../../shared/variants";
 import { attachDatabasePool } from "@vercel/functions/db-connections";
 import {
   MongoClient,
@@ -150,6 +151,13 @@ export interface ProductDoc {
   in_stock: boolean;
   is_active: boolean;
   featured_university_slug: string | null;
+  /** Smart-field template (shared/variants PRODUCT_TYPES); absent on older products. */
+  product_type?: string;
+  /** Option dimensions (≤3). Empty/absent = a simple product without variants. */
+  variant_options?: VariantDimension[];
+  /** Sellable combinations with their own price/stock. Stock is decremented at checkout. */
+  variants?: ProductVariant[];
+  size_chart?: SizeChart | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -162,6 +170,10 @@ export interface OrderItemDoc {
   unit_price: number;
   quantity: number;
   line_total: number;
+  /** Set when the buyer chose a variant: its id, label and options at purchase time. */
+  variant_id?: string | null;
+  variant_label?: string | null;
+  variant_options?: Record<string, string> | null;
 }
 
 export interface OrderDoc {
@@ -457,6 +469,14 @@ export interface PaymentAuditDoc {
   created_at: Date;
 }
 
+/** A buyer following a store: one document per (user, store), enforced by a unique index. */
+export interface StoreFollowDoc {
+  _id: string;
+  user_id: string;
+  store_id: string;
+  created_at: Date;
+}
+
 export interface ReportDoc {
   _id: string;
   target_type: ReportTarget;
@@ -492,6 +512,7 @@ export const col = {
   promotions: () => getDb().collection<PromotionDoc>("featured_promotions"),
   paymentConfig: () => getDb().collection<PaymentConfigDoc>("payment_config"),
   paymentAudit: () => getDb().collection<PaymentAuditDoc>("payment_audit_log"),
+  storeFollows: () => getDb().collection<StoreFollowDoc>("store_follows"),
   billingRuns: () => getDb().collection<{ _id: string; created_at: Date }>("billing_runs"),
 };
 
@@ -693,6 +714,9 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("featured_promotions", { status: 1, expires_at: 1 }),
   ix("payment_audit_log", { store_id: 1, created_at: -1 }),
   ix("payment_audit_log", { created_at: -1 }),
+  ix("store_follows", { user_id: 1, store_id: 1 }, true),
+  ix("store_follows", { store_id: 1 }),
+  ix("store_follows", { user_id: 1, created_at: -1 }),
 ];
 
 const keyOf = (key: unknown) => JSON.stringify(key);

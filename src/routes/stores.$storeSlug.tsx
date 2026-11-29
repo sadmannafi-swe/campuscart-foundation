@@ -7,7 +7,7 @@ import { Rating } from "@/components/common/Rating";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
 import { EmptyState } from "@/components/common/StateBlocks";
-import { Button } from "@/components/ui/button";
+import { FollowButton } from "@/components/stores/FollowButton";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
@@ -59,7 +59,7 @@ export const Route = createFileRoute("/stores/$storeSlug")({
 
 function StoreDetailsPage() {
   const { store, products, liveId } = Route.useLoaderData();
-  if (store) return <StoreView store={store} products={products} />;
+  if (store) return <StoreView store={store} products={products} live={false} />;
   return <LiveStorePage id={liveId!} />;
 }
 
@@ -112,10 +112,19 @@ function LiveStorePage({ id }: { id: string }) {
     accentTo: "to-accent-soft",
     initials: row.name.slice(0, 2).toUpperCase(),
   };
-  return <StoreView store={store} products={products} />;
+  return <StoreView store={store} products={products} live />;
 }
 
-function StoreView({ store, products }: { store: Store; products: Product[] }) {
+function StoreView({
+  store,
+  products,
+  live,
+}: {
+  store: Store;
+  products: Product[];
+  /** a real seller store (sample-catalogue stores can't be followed) */
+  live: boolean;
+}) {
   const info = [
     { icon: MapPin, label: "Location", value: store.location },
     { icon: Clock, label: "Response", value: store.responseTime },
@@ -165,8 +174,7 @@ function StoreView({ store, products }: { store: Store; products: Product[] }) {
             <p className="mt-4 max-w-3xl text-sm text-muted-foreground">{store.description}</p>
 
             <div className="mt-5 flex flex-wrap gap-3">
-              <Button>Follow store</Button>
-              <Button variant="outline">Message seller</Button>
+              {live && <FollowButton storeId={store.id} />}
             </div>
           </div>
         </section>

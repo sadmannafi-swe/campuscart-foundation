@@ -1,3 +1,4 @@
+import type { ProductVariant, SizeChart, VariantDimension } from "./variants";
 /** API data shapes shared by the Express server and the React client. Dates are ISO strings. */
 
 export type StoreStatus = "pending" | "approved" | "rejected" | "suspended";
@@ -90,6 +91,10 @@ export interface SellerProduct {
   in_stock: boolean;
   is_active: boolean;
   featured_university_slug: string | null;
+  product_type?: string;
+  variant_options?: VariantDimension[];
+  variants?: ProductVariant[];
+  size_chart?: SizeChart | null;
   created_at: string;
   updated_at: string;
 }
@@ -131,6 +136,9 @@ export interface OrderItem {
   unit_price: number;
   quantity: number;
   line_total: number;
+  variant_id?: string | null;
+  variant_label?: string | null;
+  variant_options?: Record<string, string> | null;
   created_at: string;
 }
 
@@ -750,4 +758,20 @@ export interface PaymentConfig {
   nagad_enabled: boolean;
   updated_by: string | null;
   updated_at: string | null;
+}
+
+// ---- Store follows --------------------------------------------------------------------
+
+export interface StoreFollowStatus {
+  store_id: string;
+  follower_count: number;
+  /** null when not signed in */
+  following: boolean | null;
+  /** false for the store's own seller (and stores that aren't published) */
+  can_follow: boolean;
+}
+
+export interface FollowedStore extends PublicStore {
+  followed_at: string;
+  follower_count: number;
 }

@@ -19,7 +19,8 @@ export function AddToCartButton({
   disabled,
   ...props
 }: Omit<ComponentProps<typeof Button>, "onClick" | "children"> & {
-  onAdd: () => void;
+  /** Return false to cancel (e.g. a required option isn't chosen): no animation runs. */
+  onAdd: () => boolean | void;
   image?: string | null | undefined;
 }) {
   const [state, setState] = useState<State>("idle");
@@ -35,7 +36,7 @@ export function AddToCartButton({
       className={cn("atc-button relative overflow-hidden", className)}
       onClick={(e) => {
         if (state !== "idle") return;
-        onAdd();
+        if (onAdd() === false) return;
         flyToCart(e.currentTarget, image);
         setState("adding");
         timers.current.forEach(clearTimeout);

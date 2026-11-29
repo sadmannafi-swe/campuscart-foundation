@@ -155,6 +155,11 @@ function SellerOrders() {
                       />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">{item.product_name}</p>
+                        {item.variant_label && (
+                          <p className="truncate text-xs font-medium text-muted-foreground">
+                            {item.variant_label}
+                          </p>
+                        )}
                         <p className="text-xs text-muted-foreground">
                           Qty {item.quantity} × {formatPrice(Number(item.unit_price))}
                         </p>

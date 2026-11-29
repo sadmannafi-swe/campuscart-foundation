@@ -20,6 +20,7 @@ import { bashaRouter } from "./routes/basha";
 import { reportsRouter } from "./routes/reports";
 import { searchRouter } from "./routes/search";
 import { adminPaymentsRouter, sellerPaymentsRouter } from "./routes/payments";
+import { followsRouter } from "./routes/follows";
 import { runBillingSweep } from "./lib/billing";
 
 function cronAuthorized(req: Request): boolean {
@@ -129,6 +130,7 @@ export function createApp() {
   app.post("/api/cron/billing", billingCron);
 
   app.use("/api", publicRouter);
+  app.use("/api", followsRouter);
   // Campus modules: public reads, owner-only writes. Mounted before the routers
   // that require a login for every request they see.
   app.use("/api", searchRouter);

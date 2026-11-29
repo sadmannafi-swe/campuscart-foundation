@@ -35,7 +35,11 @@ export function ProductCard({ product, className }: { product: Product; classNam
   const addedTimer = useRef<number>(0);
   useEffect(() => () => clearTimeout(addedTimer.current), []);
   const tilt = useTilt<HTMLElement>(5);
-  const quickAdd = product.inStock && !(product.variants && product.variants.length > 0);
+  // Products with options need a choice first, on the product page.
+  const quickAdd =
+    product.inStock &&
+    !(product.variants && product.variants.length > 0) &&
+    !(product.variantRows && product.variantRows.length > 0);
 
   return (
     <article

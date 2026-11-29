@@ -20,7 +20,7 @@ export const publicRouter = Router();
 const featuredSlug = (manual: string | null, promoted: boolean, university: string) =>
   promoted ? university : manual;
 
-const publicStore = (s: StoreDoc): PublicStore => ({
+export const publicStore = (s: StoreDoc): PublicStore => ({
   id: s._id,
   name: s.name,
   category: s.category,
@@ -72,6 +72,8 @@ export async function marketplaceProducts(
   const promo = await activePromotions(university);
   return products.map((p) => ({
     ...toApi(p),
+    // SKUs are the seller's internal codes: not part of the public listing.
+    ...(p.variants ? { variants: p.variants.map(({ sku: _sku, ...v }) => v) } : {}),
     featured_university_slug: featuredSlug(
       p.featured_university_slug,
       promo.productKeys.has(`${p.store_id}:${p._id}`),
