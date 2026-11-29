@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -40,6 +41,7 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
   const [description, setDescription] = useState(product?.description ?? "");
   const [inStock, setInStock] = useState(product?.in_stock ?? true);
   const [variants, setVariants] = useState<VariantState>(() => initialVariantState(product));
+  const [onlinePayment, setOnlinePayment] = useState(product?.online_payment ?? false);
   const [busy, setBusy] = useState(false);
   const hasVariants = variants.dims.length > 0;
 
@@ -77,6 +79,7 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
         images,
         // With variants the server derives availability from their stock.
         in_stock: inStock,
+        online_payment: onlinePayment,
         ...v,
       };
 
@@ -220,6 +223,25 @@ export function ProductForm({ product }: { product?: SellerProduct }) {
           In stock
         </label>
       )}
+
+      <div className="flex items-start justify-between gap-3 rounded-xl border border-border p-3">
+        <div>
+          <Label htmlFor="p-online-pay" className="text-sm font-semibold">
+            Enable Online Payment
+          </Label>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Buyers can pay with your bKash/Nagad from{" "}
+            <Link
+              to="/sell/dashboard/settings"
+              className="font-semibold text-primary hover:underline"
+            >
+              Settings
+            </Link>
+            . Cash on delivery is always available.
+          </p>
+        </div>
+        <Switch id="p-online-pay" checked={onlinePayment} onCheckedChange={setOnlinePayment} />
+      </div>
 
       <Button type="submit" className="w-full" disabled={busy || !category || !condition}>
         {busy && <Loader2 className="mr-2 size-4 animate-spin" />}

@@ -22,6 +22,12 @@ import {
   type ResolvedLine,
 } from "@/lib/cart";
 import { variantLabel } from "@shared/variants";
+import { TRX_ID, normalizeTrxId } from "@shared/sellerPayments";
+import {
+  CheckoutPayment,
+  useCheckoutPaymentOptions,
+  type CheckoutMethod,
+} from "@/components/commerce/CheckoutPayment";
 import { useCatalogProducts } from "@/lib/liveCatalog";
 import { formatPrice } from "@/lib/format";
 import { marketplaceName, useMarketplace } from "@/lib/marketplace";
@@ -121,6 +127,14 @@ function CheckoutPage() {
   const subtotal = orderable.reduce((n, i) => n + i.price * i.quantity, 0);
   const total = subtotal;
 
+  const pay = useCheckoutPaymentOptions(orderable, !!user);
+  const [chosenMethod, setChosenMethod] = useState<CheckoutMethod>("cod");
+  const [trxIds, setTrxIds] = useState<Record<string, string>>({});
+  // A wallet stops being offered if the cart changes: fall back to cash on delivery.
+  const method: CheckoutMethod =
+    chosenMethod !== "cod" && pay.wallets.includes(chosenMethod) ? chosenMethod : "cod";
+  const orderStores = [...new Set(orderable.map((i) => i.storeId))];
+
   const setQty = (item: CartItem, q: number) =>
     buy
       ? setBuyQty(Math.max(1, Math.min(lineOf(item).max, q)))
@@ -131,6 +145,13 @@ function CheckoutPage() {
     if (orderable.length === 0) return;
     if (name.trim().length < 2 || phone.trim().length < 6 || address.trim().length < 3) {
       toast.error("Please fill in your name, phone and delivery address.");
+      return;
+    }
+    if (
+      method !== "cod" &&
+      orderStores.some((sid) => !TRX_ID.test(normalizeTrxId(trxIds[sid] ?? "")))
+    ) {
+      toast.error("Enter the TrxID (8–12 letters and numbers) for each payment.");
       return;
     }
     setBusy(true);
@@ -147,6 +168,14 @@ function CheckoutPage() {
         phone: phone.trim(),
         address: address.trim(),
         note: note.trim(),
+        payment_method: method,
+        ...(method !== "cod"
+          ? {
+              trx_ids: Object.fromEntries(
+                orderStores.map((sid) => [sid, normalizeTrxId(trxIds[sid] ?? "")]),
+              ),
+            }
+          : {}),
       });
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       if (!buy) cart.removeMany(orderable.map(lineKey));
@@ -310,6 +339,16 @@ function CheckoutPage() {
                   />
                 </div>
               </section>
+
+              <CheckoutPayment
+                items={orderable}
+                options={pay.options}
+                wallets={pay.wallets}
+                method={method}
+                onMethod={setChosenMethod}
+                trxIds={trxIds}
+                onTrxId={(sid, trx) => setTrxIds((t) => ({ ...t, [sid]: trx }))}
+              />
             </div>
 
             <aside className="card-surface space-y-2 p-4 text-sm">
@@ -336,7 +375,9 @@ function CheckoutPage() {
                 Place Order
               </Button>
               <p className="text-center text-[11px] text-muted-foreground">
-                Pay the seller on delivery or pickup.
+                {method === "cod"
+                  ? "Pay the seller on delivery or pickup."
+                  : "Pay each seller first, then enter the TrxID above."}
               </p>
             </aside>
           </form>

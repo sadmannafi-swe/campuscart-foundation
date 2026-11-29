@@ -8,6 +8,13 @@ import {
 } from "../../shared/types";
 import { PRODUCT_CONDITIONS, STORE_CATEGORIES, universityBySlug } from "../../shared/universities";
 import { isValidEmail } from "../../shared/email/mime";
+import {
+  ACCOUNT_TYPES,
+  WALLETS,
+  WALLET_NUMBER,
+  WHATSAPP_DIGITS,
+  type PaymentMethods,
+} from "../../shared/sellerPayments";
 import { assertOwnImageUrl, assertOwnPrivateId } from "../lib/cloudinary";
 import { col, toApi, type ProductDoc, type SellerDoc, type StoreDoc } from "../lib/db";
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
@@ -107,12 +114,48 @@ sellerRouter.patch("/account", async (req, res) => {
   res.json({ ok: true });
 });
 
+/** Optional WhatsApp: the 10 digits after the fixed +880 (empty/null clears it). */
+const whatsappSchema = z
+  .string()
+  .trim()
+  .transform((s) => s.replace(/[\s-]/g, ""))
+  .refine((s) => s === "" || WHATSAPP_DIGITS.test(s), "Enter exactly 10 digits after +880")
+  .transform((s) => s || null)
+  .nullable();
+
+const walletAccountSchema = z.object({
+  account_type: z.enum(ACCOUNT_TYPES),
+  number: z
+    .string()
+    .trim()
+    .transform((s) => s.replace(/[\s-]/g, ""))
+    .refine((s) => WALLET_NUMBER.test(s), "Enter an 11-digit mobile number, e.g. 01883240000"),
+});
+/** Each wallet is optional; null removes it. */
+const paymentMethodsSchema = z
+  .object({
+    bkash: walletAccountSchema.nullable().optional(),
+    nagad: walletAccountSchema.nullable().optional(),
+  })
+  .strict();
+
+function cleanPaymentMethods(input: z.infer<typeof paymentMethodsSchema>): PaymentMethods {
+  const out: PaymentMethods = {};
+  for (const w of WALLETS) {
+    const acc = input[w];
+    if (acc) out[w] = { account_type: acc.account_type, number: acc.number };
+  }
+  return out;
+}
+
 const storeSchema = z.object({
   name: z.string().trim().min(2).max(60),
   description: z.string().trim().min(10).max(200),
   category: z.enum(STORE_CATEGORIES),
   contact_number: z.string().trim().min(6).max(20),
   logo_url: z.string().url().nullable().optional(),
+  whatsapp: whatsappSchema.optional(),
+  payment_methods: paymentMethodsSchema.optional(),
 });
 
 sellerRouter.post("/store", async (req, res) => {
@@ -135,6 +178,8 @@ sellerRouter.post("/store", async (req, res) => {
     rejection_reason: null,
     approved_at: null,
     featured_university_slug: null,
+    whatsapp: body.whatsapp ?? null,
+    payment_methods: body.payment_methods ? cleanPaymentMethods(body.payment_methods) : {},
     created_at: now,
     updated_at: now,
   };
@@ -158,10 +203,16 @@ sellerRouter.patch("/store", async (req, res) => {
       description: z.string().trim().min(1).max(200).optional(),
       contact_number: z.string().trim().min(6).max(20).optional(),
       logo_url: z.string().url().nullable().optional(),
+      whatsapp: whatsappSchema.optional(),
+      payment_methods: paymentMethodsSchema.optional(),
     }),
     req.body,
   );
+  // Only the signed-in seller's own store is ever read or changed here.
   const set: Partial<StoreDoc> = { updated_at: new Date() };
+  if (body.whatsapp !== undefined) set.whatsapp = body.whatsapp;
+  if (body.payment_methods !== undefined)
+    set.payment_methods = cleanPaymentMethods(body.payment_methods);
   if (body.name !== undefined) set.name = body.name;
   if (body.description !== undefined) set.description = body.description;
   if (body.contact_number !== undefined) set.contact_number = body.contact_number;
@@ -217,10 +268,17 @@ const productSchema = z
     images: z.array(z.string().url()).max(6).default([]),
     in_stock: z.boolean().default(true),
     is_active: z.boolean().optional(),
+    online_payment: z.boolean().optional(),
   })
   .merge(variantFieldsSchema);
 
-const VARIANT_KEYS = ["product_type", "variant_options", "variants", "size_chart"] as const;
+const VARIANT_KEYS = [
+  "product_type",
+  "variant_pricing",
+  "variant_options",
+  "variants",
+  "size_chart",
+] as const;
 
 const roundMoney = (n: number) => Math.round(n * 100) / 100;
 
@@ -265,6 +323,7 @@ sellerRouter.post("/products", async (req, res) => {
     images: body.images.map((url) => assertOwnImageUrl(url, "product", u.id)),
     in_stock: body.in_stock,
     is_active: body.is_active ?? true,
+    online_payment: body.online_payment ?? false,
     featured_university_slug: null,
     ...normalizeVariants(body),
     created_at: now,
@@ -287,6 +346,7 @@ sellerRouter.patch("/products/:id", async (req, res) => {
     "description",
     "in_stock",
     "is_active",
+    "online_payment",
   ] as const) {
     if (body[key] !== undefined) (set as Record<string, unknown>)[key] = body[key];
   }
@@ -303,6 +363,7 @@ sellerRouter.patch("/products/:id", async (req, res) => {
     const v = normalizeVariants(
       {
         product_type: body.product_type ?? current.product_type,
+        variant_pricing: body.variant_pricing ?? current.variant_pricing,
         variant_options: body.variant_options ?? current.variant_options ?? [],
         variants: body.variants ?? current.variants ?? [],
         size_chart: body.size_chart !== undefined ? body.size_chart : (current.size_chart ?? null),
@@ -383,6 +444,34 @@ sellerRouter.post("/orders/:id/status", async (req, res) => {
   if (next === "cancelled") await restockOrder(updated);
   await notifyStatusChange(updated, next);
   return res.json(orderToApi(updated));
+});
+
+/**
+ * The seller confirms (or rejects) a buyer's bKash/Nagad payment after checking the TrxID
+ * in their own wallet. Nothing else ever marks an order as paid.
+ */
+sellerRouter.post("/orders/:id/payment", async (req, res) => {
+  const u = me(req);
+  const { action } = parse(z.object({ action: z.enum(["verify", "reject"]) }), req.body);
+  const now = new Date();
+  const updated = await col.orders().findOneAndUpdate(
+    {
+      _id: String(req.params["id"] ?? ""),
+      seller_user_id: u.id,
+      "payment.status": "pending_verification",
+    },
+    {
+      $set: {
+        "payment.status": action === "verify" ? "verified" : "rejected",
+        "payment.verified_at": action === "verify" ? now : null,
+        updated_at: now,
+      },
+    },
+    { returnDocument: "after" },
+  );
+  if (!updated)
+    throw new HttpError(409, "There is no payment waiting for verification on this order");
+  res.json(orderToApi(updated));
 });
 
 /** Start of the current calendar month in Bangladesh time (UTC+6, no DST). */

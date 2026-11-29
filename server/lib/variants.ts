@@ -18,6 +18,8 @@ const uuid = z.string().uuid();
 
 export const variantFieldsSchema = z.object({
   product_type: z.enum(PRODUCT_TYPE_IDS).optional(),
+  /** "same": one price for every variant; "per_variant": each variant may have its own. */
+  variant_pricing: z.enum(["same", "per_variant"]).optional(),
   variant_options: z
     .array(
       z.object({
@@ -58,6 +60,7 @@ export type VariantFieldsInput = z.infer<typeof variantFieldsSchema>;
 
 export interface NormalizedVariants {
   product_type: string;
+  variant_pricing: "same" | "per_variant";
   variant_options: VariantDimension[];
   variants: ProductVariant[];
   size_chart: SizeChart | null;
@@ -98,6 +101,9 @@ export function normalizeVariants(
     throw badRequest("Variants need at least one option type");
   if (dims.length > 0 && rows.length === 0) throw badRequest("Add at least one variant");
 
+  // Older products have no mode: they used per-variant prices if any variant had one.
+  const pricing =
+    input.variant_pricing ?? (rows.some((r) => r.price != null) ? "per_variant" : "same");
   const existingIds = new Set(existing.map((v) => v.id));
   const combos = new Set<string>();
   const usedIds = new Set<string>();
@@ -123,7 +129,9 @@ export function normalizeVariants(
     return {
       id,
       options,
-      price: r.price === null || r.price === undefined ? null : money(r.price),
+      // Same-price mode ignores any per-variant price sent by the client.
+      price:
+        pricing === "same" || r.price === null || r.price === undefined ? null : money(r.price),
       stock: r.stock,
       sku: r.sku?.trim() || null,
       volume: volDim ? parseVolume(options[volDim.name]!) : null,
@@ -143,6 +151,7 @@ export function normalizeVariants(
 
   return {
     product_type: input.product_type ?? "general",
+    variant_pricing: pricing,
     variant_options: dims,
     variants,
     size_chart,

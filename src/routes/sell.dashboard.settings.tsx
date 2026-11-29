@@ -5,6 +5,11 @@ import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { SellerShell } from "@/components/seller/SellerShell";
 import { OrderEmailSettings } from "@/components/seller/OrderEmailSettings";
+import {
+  PaymentMethodsFields,
+  paymentDraft,
+  paymentPayload,
+} from "@/components/seller/ContactPaymentFields";
 import { ImagePicker } from "@/components/common/ImagePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +24,7 @@ import {
 import { api, apiPatch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSellerAccount, useUniversities } from "@/lib/seller";
+import type { Store } from "@shared/types";
 import { departments } from "@/data/departments";
 
 export const Route = createFileRoute("/sell/dashboard/settings")({
@@ -26,7 +32,7 @@ export const Route = createFileRoute("/sell/dashboard/settings")({
 });
 
 function SellerSettings() {
-  const { seller } = useSellerAccount();
+  const { seller, store } = useSellerAccount();
   const { profile, refreshProfile } = useAuth();
   const { data: universities = [] } = useUniversities();
   const [showId, setShowId] = useState(false);
@@ -197,6 +203,7 @@ function SellerSettings() {
         shown on your public store, products or reviews. Only you and CampusCart admin can see it.
       </p>
       {seller && <OrderEmailSettings seller={seller} />}
+      {store && <StorePaymentSettings store={store} />}
     </SellerShell>
   );
 }
@@ -207,5 +214,45 @@ function Row({ label, value }: { label: string; value: string }) {
       <span className="text-muted-foreground">{label}</span>
       <span className="text-right font-semibold">{value}</span>
     </div>
+  );
+}
+
+/** The store's own bKash/Nagad accounts (optional). Saved for this seller's store only. */
+function StorePaymentSettings({ store }: { store: Store }) {
+  const { refreshProfile } = useAuth();
+  const [draft, setDraft] = useState(() => paymentDraft(store.payment_methods));
+  const [busy, setBusy] = useState(false);
+
+  async function onSave(e: FormEvent) {
+    e.preventDefault();
+    const payload = paymentPayload(draft);
+    if (typeof payload === "string") return void toast.error(payload);
+    setBusy(true);
+    try {
+      await apiPatch("/seller/store", { payment_methods: payload });
+      await refreshProfile();
+      toast.success("Payment methods saved");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save payment methods");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={onSave} className="card-surface mt-4 space-y-4 p-4 sm:p-6">
+      <div>
+        <h2 className="font-display text-lg font-semibold">Online payment (bKash / Nagad)</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Optional. Buyers see these only at checkout, and only for products where you turned on
+          online payment. You confirm each payment yourself from the order using its TrxID.
+        </p>
+      </div>
+      <PaymentMethodsFields value={draft} onChange={setDraft} />
+      <Button type="submit" disabled={busy}>
+        {busy && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+        Save payment methods
+      </Button>
+    </form>
   );
 }

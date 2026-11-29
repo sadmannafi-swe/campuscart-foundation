@@ -1,3 +1,4 @@
+import { OrderPaymentInfo } from "@/components/commerce/OrderPaymentInfo";
 import { useEffect } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -182,6 +183,7 @@ function OrdersPage() {
                       <span>{formatPrice(Number(order.subtotal))}</span>
                     </div>
                   </div>
+                  <OrderPaymentInfo order={order} />
                   {order.status === "pending" && (
                     <div className="mt-3 flex justify-end">
                       <Button

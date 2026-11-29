@@ -32,6 +32,8 @@ interface RowState {
 
 export interface VariantState {
   typeId: string;
+  /** "same": the product price for every variant; "per_variant": a price per row */
+  pricing: "same" | "per_variant";
   dims: VariantDimension[];
   /** keyed by comboKey(); kept for removed values too, so re-adding restores the row */
   rows: Record<string, RowState>;
@@ -55,6 +57,7 @@ export function initialVariantState(product?: {
   variant_options?: VariantDimension[] | undefined;
   variants?: ProductVariant[] | undefined;
   size_chart?: SizeChart | null | undefined;
+  variant_pricing?: "same" | "per_variant" | undefined;
 }): VariantState {
   const dims = product?.variant_options ?? [];
   const rows: Record<string, RowState> = {};
@@ -68,6 +71,10 @@ export function initialVariantState(product?: {
   }
   return {
     typeId: product?.product_type ?? "general",
+    // Older products have no mode: per-variant if any variant had its own price.
+    pricing:
+      product?.variant_pricing ??
+      ((product?.variants ?? []).some((v) => v.price != null) ? "per_variant" : "same"),
     dims,
     rows,
     chart: product?.size_chart ?? null,
@@ -76,6 +83,7 @@ export function initialVariantState(product?: {
 
 export interface VariantPayload {
   product_type: string;
+  variant_pricing: "same" | "per_variant";
   variant_options: VariantDimension[];
   variants: {
     id?: string | undefined;
@@ -104,7 +112,7 @@ export function variantPayload(s: VariantState): VariantPayload | string {
     const stock = Number(row?.stock ?? "");
     if (!row || row.stock.trim() === "" || !Number.isInteger(stock) || stock < 0)
       return `Enter the stock for ${label} (0 or more).`;
-    const price = row.price.trim() === "" ? null : Number(row.price);
+    const price = s.pricing === "same" || row.price.trim() === "" ? null : Number(row.price);
     if (price !== null && !(price >= 0)) return `The price for ${label} isn't valid.`;
     variants.push({
       id: row.id,
@@ -121,7 +129,13 @@ export function variantPayload(s: VariantState): VariantPayload | string {
     const rows = s.chart.rows.filter((r) => r.size.trim() && r.values.some((v) => v.trim()));
     chart = rows.length ? { columns: s.chart.columns, rows } : null;
   }
-  return { product_type: s.typeId, variant_options: dims, variants, size_chart: chart };
+  return {
+    product_type: s.typeId,
+    variant_pricing: s.pricing,
+    variant_options: dims,
+    variants,
+    size_chart: chart,
+  };
 }
 
 /* ---------------------------------------------------------------------------------- */
@@ -228,6 +242,8 @@ export function VariantEditor({
             combos={combos}
             rows={s.rows}
             basePrice={basePrice}
+            pricing={s.pricing}
+            onPricing={(pricing) => onChange({ ...s, pricing })}
             onRow={(k, row) => onChange({ ...s, rows: { ...s.rows, [k]: row } })}
           />
         )}
@@ -441,13 +457,18 @@ function VariantMatrix({
   combos,
   rows,
   basePrice,
+  pricing,
+  onPricing,
   onRow,
 }: {
   combos: string[][];
   rows: Record<string, RowState>;
   basePrice: string;
+  pricing: "same" | "per_variant";
+  onPricing: (p: "same" | "per_variant") => void;
   onRow: (key: string, row: RowState) => void;
 }) {
+  const perVariant = pricing === "per_variant";
   const empty: RowState = { price: "", stock: "", sku: "" };
   const fillStock = (stock: string) => {
     for (const values of combos) {
@@ -464,9 +485,37 @@ function VariantMatrix({
         </p>
         <QuickFill onFill={fillStock} />
       </div>
+      <div
+        role="radiogroup"
+        aria-label="Variant pricing"
+        className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+      >
+        {(
+          [
+            ["same", "Same price for all"],
+            ["per_variant", "Different price per variant"],
+          ] as const
+        ).map(([value, text]) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={pricing === value}
+            onClick={() => onPricing(value)}
+            className={cn(
+              "rounded-md px-2 py-1.5 text-xs font-semibold text-muted-foreground transition-colors",
+              pricing === value && "bg-background text-foreground shadow-sm",
+            )}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
       <p className="text-[11px] text-muted-foreground">
-        Leave the price empty to use the product price{basePrice ? ` (৳${basePrice})` : ""}. Set
-        stock to 0 for options you don't have right now.
+        {perVariant
+          ? `Set a price for each variant; an empty price uses the product price${basePrice ? ` (৳${basePrice})` : ""}.`
+          : `Every variant sells at the product price${basePrice ? ` (৳${basePrice})` : ""}.`}{" "}
+        Set stock to 0 for options you don't have right now.
       </p>
       <ul className="space-y-2">
         {combos.map((values) => {
@@ -476,21 +525,28 @@ function VariantMatrix({
           return (
             <li
               key={k}
-              className="grid grid-cols-2 gap-2 rounded-lg border border-border p-2 sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr_1fr] sm:items-center"
+              className={cn(
+                "grid grid-cols-2 gap-2 rounded-lg border border-border p-2 sm:items-center",
+                perVariant
+                  ? "sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr_1fr]"
+                  : "sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr]",
+              )}
               data-testid="variant-row"
             >
               <p className="col-span-2 text-sm font-semibold sm:col-span-1">{label}</p>
-              <Input
-                aria-label={`Price for ${label}`}
-                type="number"
-                min={0}
-                step="1"
-                inputMode="decimal"
-                placeholder={basePrice ? `৳${basePrice}` : "Price"}
-                value={row.price}
-                onChange={(e) => onRow(k, { ...row, price: e.target.value })}
-                className="h-9"
-              />
+              {perVariant && (
+                <Input
+                  aria-label={`Price for ${label}`}
+                  type="number"
+                  min={0}
+                  step="1"
+                  inputMode="decimal"
+                  placeholder={basePrice ? `৳${basePrice}` : "Price"}
+                  value={row.price}
+                  onChange={(e) => onRow(k, { ...row, price: e.target.value })}
+                  className="h-9"
+                />
+              )}
               <Input
                 aria-label={`Stock for ${label}`}
                 type="number"
@@ -530,7 +586,7 @@ function QuickFill({ onFill }: { onFill: (stock: string) => void }) {
         placeholder="Stock for all"
         value={v}
         onChange={(e) => setV(e.target.value)}
-        className="h-8 w-28 text-xs"
+        className="h-8 w-32 text-xs"
       />
       <Button
         type="button"

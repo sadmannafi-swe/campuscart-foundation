@@ -51,6 +51,7 @@ export function liveProductFromApi(row: PublicProduct, now = Date.now()): Produc
     variantOptions: row.variant_options?.length ? row.variant_options : undefined,
     variantRows: row.variant_options?.length ? (row.variants ?? []) : undefined,
     sizeChart: row.size_chart ?? null,
+    storeWhatsapp: row.store_whatsapp ?? null,
     tags: [
       ...(isNew ? (["new"] as const) : []),
       ...(row.original_price != null && row.original_price > Number(row.price)

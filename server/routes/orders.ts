@@ -3,7 +3,23 @@ import { z } from "zod";
 import type { Order } from "../../shared/types";
 import type { ClientSession } from "mongodb";
 import { variantLabel, variantPrice } from "../../shared/variants";
-import { col, getClient, toApi, type OrderDoc, type OrderItemDoc } from "../lib/db";
+import {
+  TRX_ID,
+  WALLETS,
+  normalizeTrxId,
+  type PaymentMethods,
+  type StorePaymentOptions,
+  type Wallet,
+} from "../../shared/sellerPayments";
+import {
+  col,
+  getClient,
+  toApi,
+  type OrderDoc,
+  type OrderItemDoc,
+  type ProductDoc,
+  type StoreDoc,
+} from "../lib/db";
 import {
   badRequest,
   HttpError,
@@ -20,7 +36,7 @@ export const ordersRouter = Router();
 ordersRouter.use(requireUser);
 
 export function orderToApi(o: OrderDoc): Order {
-  const { items, ...rest } = o;
+  const { items, payment_trx_key: _trxKey, ...rest } = o;
   const api = toApi(rest);
   return {
     ...api,
@@ -46,6 +62,44 @@ const placeSchema = z.object({
   note: z.string().trim().max(300).default(""),
   /** The marketplace the buyer is shopping in; every product must belong to it. */
   university: z.string(),
+  /** "cod" (default) or a wallet every store in the order accepts for these products. */
+  payment_method: z.enum(["cod", ...WALLETS]).default("cod"),
+  /** Online payment: the buyer's TrxID for each store's order (store id → TrxID). */
+  trx_ids: z.record(z.string(), z.string().max(40)).default({}),
+});
+
+/**
+ * The wallets a store accepts for a set of its products: its configured accounts, but
+ * only if EVERY one of those products has online payment switched on.
+ */
+function walletsFor(store: StoreDoc, products: ProductDoc[]): PaymentMethods {
+  if (products.length === 0 || products.some((p) => !p.online_payment)) return {};
+  return { ...(store.payment_methods ?? {}) };
+}
+
+/** What checkout may offer for these products, store by store (accounts included). */
+ordersRouter.post("/orders/payment-options", async (req, res) => {
+  const { product_ids } = parse(
+    z.object({ product_ids: z.array(z.string().uuid()).min(1).max(50) }),
+    req.body,
+  );
+  const products = await col
+    .products()
+    .find({ _id: { $in: product_ids }, is_active: true })
+    .toArray();
+  const stores = await col
+    .stores()
+    .find({ _id: { $in: [...new Set(products.map((p) => p.store_id))] }, status: "approved" })
+    .toArray();
+  const out: StorePaymentOptions[] = stores.map((st) => ({
+    store_id: st._id,
+    store_name: st.name,
+    methods: walletsFor(
+      st,
+      products.filter((p) => p.store_id === st._id),
+    ),
+  }));
+  res.json(out);
 });
 
 /** One order per store; prices always come from the database, never the client. */
@@ -106,6 +160,29 @@ ordersRouter.post("/orders", async (req, res) => {
       }
       if (stores.some((s) => s.user_id === buyer.id))
         throw badRequest("You cannot order from your own store");
+
+      // Online payment: every store must accept the chosen wallet for every product
+      // ordered from it, and the buyer must give a TrxID per store. Otherwise it's COD.
+      const wallet: Wallet | null = body.payment_method === "cod" ? null : body.payment_method;
+      const trxFor = new Map<string, string>();
+      if (wallet) {
+        for (const st of stores) {
+          const acc = walletsFor(
+            st,
+            products.filter((p) => p.store_id === st._id),
+          )[wallet];
+          if (!acc)
+            throw badRequest(
+              `${st.name} doesn't accept ${wallet === "bkash" ? "bKash" : "Nagad"} for these items — choose cash on delivery`,
+            );
+          const trx = normalizeTrxId(body.trx_ids[st._id] ?? "");
+          if (!TRX_ID.test(trx))
+            throw badRequest(`Enter the transaction ID (TrxID) of your payment to ${st.name}`);
+          if ([...trxFor.values()].includes(trx))
+            throw badRequest("Each store needs its own payment and TrxID");
+          trxFor.set(st._id, trx);
+        }
+      }
 
       // Price every line from the database; variant lines take the variant's price and
       // reserve its stock atomically (the guard fails if another order took it first).
@@ -170,6 +247,7 @@ ordersRouter.post("/orders", async (req, res) => {
           .filter((i) => i.store_id === store._id)
           .map(({ store_id: _s, ...item }) => item);
         const subtotal = Math.round(items.reduce((n, i) => n + i.line_total, 0) * 100) / 100;
+        const acc = wallet ? store.payment_methods?.[wallet] : undefined;
         const order: OrderDoc = {
           _id: newId(),
           buyer_id: buyer.id,
@@ -186,6 +264,21 @@ ordersRouter.post("/orders", async (req, res) => {
           total: subtotal,
           status: "pending",
           items,
+          // A submitted TrxID is only a claim: the seller verifies it before it counts as paid.
+          payment:
+            wallet && acc
+              ? {
+                  method: wallet,
+                  account_type: acc.account_type,
+                  account_number: acc.number,
+                  amount: subtotal,
+                  trx_id: trxFor.get(store._id)!,
+                  status: "pending_verification",
+                  submitted_at: now,
+                  verified_at: null,
+                }
+              : { method: "cod", status: "cod" },
+          ...(wallet ? { payment_trx_key: `${wallet}:${trxFor.get(store._id)}` } : {}),
           created_at: now,
           updated_at: now,
         };
@@ -214,6 +307,10 @@ ordersRouter.post("/orders", async (req, res) => {
         created.push(order);
       }
     });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000)
+      throw new HttpError(409, "This TrxID has already been used for another order");
+    throw err;
   } finally {
     await session.endSession();
   }

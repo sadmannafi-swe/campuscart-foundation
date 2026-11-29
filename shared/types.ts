@@ -1,4 +1,5 @@
 import type { ProductVariant, SizeChart, VariantDimension } from "./variants";
+import type { OrderPayment, PaymentMethods } from "./sellerPayments";
 /** API data shapes shared by the Express server and the React client. Dates are ISO strings. */
 
 export type StoreStatus = "pending" | "approved" | "rejected" | "suspended";
@@ -65,6 +66,9 @@ export interface Store {
   featured_university_slug: string | null;
   /** Set while the store is unpublished only because a platform fee is overdue. */
   fee_suspension?: FeeSuspension | null;
+  /** Owner/admin view only: WhatsApp digits after +880 and bKash/Nagad accounts. */
+  whatsapp?: string | null;
+  payment_methods?: PaymentMethods | null;
   created_at: string;
   updated_at: string;
 }
@@ -95,6 +99,8 @@ export interface SellerProduct {
   variant_options?: VariantDimension[];
   variants?: ProductVariant[];
   size_chart?: SizeChart | null;
+  variant_pricing?: "same" | "per_variant";
+  online_payment?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -103,6 +109,8 @@ export interface SellerProduct {
 export interface PublicProduct extends SellerProduct {
   store_name: string;
   seller_id: string;
+  /** the store's WhatsApp digits after +880, when the seller set one */
+  store_whatsapp?: string | null;
   rating: number;
   review_count: number;
 }
@@ -160,6 +168,8 @@ export interface Order {
   created_at: string;
   updated_at: string;
   delivered_at?: string | null;
+  /** absent on older orders = cash on delivery */
+  payment?: OrderPayment | null;
   order_items: OrderItem[];
 }
 

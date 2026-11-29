@@ -489,4 +489,253 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect((await productDoc(tee))!.size_chart).toBeNull();
     });
   });
+
+  // ---- Pricing modes, WhatsApp, seller payment setup, checkout payment ------------
+
+  describe("pricing modes, WhatsApp and seller payments", () => {
+    let shirt: string, codOnly: string, otherItem: string;
+    const shirtBody = (mode: "same" | "per_variant") => ({
+      name: `Polo ${mode}`,
+      category: "fashion",
+      price: 500,
+      condition: "new",
+      product_type: "shirt",
+      variant_pricing: mode,
+      online_payment: true,
+      variant_options: [
+        { name: "Size", kind: "size", values: ["M", "L"] },
+        { name: "Color", kind: "color", values: ["Navy"] },
+      ],
+      variants: [
+        { options: { Size: "M", Color: "Navy" }, price: 480, stock: 5, sku: "P-M" },
+        { options: { Size: "L", Color: "Navy" }, price: 560, stock: 5, sku: "P-L" },
+      ],
+    });
+
+    it("same-price mode ignores per-variant prices; per-variant mode keeps them", async () => {
+      let r = await post(seller, "/api/seller/products", shirtBody("same"));
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body.variant_pricing).toBe("same");
+      expect((r.body.variants as V[]).map((v) => v.price)).toEqual([null, null]);
+      expect((r.body.variants as V[]).map((v) => v.stock)).toEqual([5, 5]);
+      r = await post(seller, "/api/seller/products", shirtBody("per_variant"));
+      expect(r.status).toBe(201);
+      shirt = r.body.id;
+      expect((r.body.variants as V[]).map((v) => v.price)).toEqual([480, 560]);
+      // switching an existing product to one price clears the per-variant prices
+      const vs = (await productDoc(shirt))!.variants!;
+      r = await patch(seller, `/api/seller/products/${shirt}`, {
+        variant_pricing: "same",
+        variants: vs.map((v) => ({ id: v.id, options: v.options, price: v.price, stock: v.stock })),
+      });
+      expect(r.status).toBe(200);
+      expect((await productDoc(shirt))!.variants!.map((v) => v.price)).toEqual([null, null]);
+      await patch(seller, `/api/seller/products/${shirt}`, {
+        variant_pricing: "per_variant",
+        variants: vs.map((v) => ({ id: v.id, options: v.options, price: v.price, stock: v.stock })),
+      });
+      expect((await productDoc(shirt))!.variants!.map((v) => v.price)).toEqual([480, 560]);
+    });
+
+    it("WhatsApp is optional, exactly 10 digits after +880, and shows on listings", async () => {
+      for (const bad of ["188324000", "18832400001", "01883240000", "18832abc00"]) {
+        const r = await patch(seller, "/api/seller/store", { whatsapp: bad });
+        expect(r.status, bad).toBe(400);
+      }
+      expect((await patch(seller, "/api/seller/store", { whatsapp: "1883 240000" })).status).toBe(
+        200,
+      );
+      expect((await db.col.stores().findOne({ _id: store }))!.whatsapp).toBe("1883240000");
+      const list = (await request(app).get("/api/products?university=diu")).body as {
+        id: string;
+        store_whatsapp: string | null;
+      }[];
+      expect(list.find((p) => p.id === shirt)!.store_whatsapp).toBe("1883240000");
+      expect((await patch(seller, "/api/seller/store", { whatsapp: "" })).status).toBe(200);
+      expect((await db.col.stores().findOne({ _id: store }))!.whatsapp).toBeNull();
+      await patch(seller, "/api/seller/store", { whatsapp: "1883240000" });
+    });
+
+    it("sellers set bKash/Nagad accounts for their own store only, validated", async () => {
+      let r = await patch(seller, "/api/seller/store", {
+        payment_methods: { bkash: { account_type: "personal", number: "0188324" } },
+      });
+      expect(r.status).toBe(400);
+      r = await patch(seller, "/api/seller/store", {
+        payment_methods: { bkash: { account_type: "boss", number: "01883240000" } },
+      });
+      expect(r.status).toBe(400);
+      r = await patch(seller, "/api/seller/store", {
+        payment_methods: {
+          bkash: { account_type: "personal", number: "01883240000" },
+          nagad: { account_type: "merchant", number: "01712345678" },
+        },
+      });
+      expect(r.status).toBe(200);
+      // the other seller's call only ever touches the other seller's own store
+      await patch(other, "/api/seller/store", {
+        payment_methods: { bkash: { account_type: "agent", number: "01999999999" } },
+      });
+      expect((await db.col.stores().findOne({ _id: store }))!.payment_methods!.bkash!.number).toBe(
+        "01883240000",
+      );
+      const mine = (await other.get("/api/seller/account")).body.store;
+      expect(JSON.stringify(mine)).not.toContain("01883240000");
+      // never part of public store data
+      const pub = JSON.stringify((await request(app).get(`/api/stores/${store}`)).body);
+      expect(pub).not.toContain("01883240000");
+    });
+
+    it("checkout offers wallets only when every product of the store allows online payment", async () => {
+      let r = await post(seller, "/api/seller/products", {
+        name: "Cash Only Mug",
+        category: "hostel",
+        price: 200,
+        condition: "new",
+      });
+      codOnly = r.body.id;
+      r = await post(other, "/api/seller/products", {
+        name: "Other Shop Pen",
+        category: "stationery",
+        price: 30,
+        condition: "new",
+        online_payment: true,
+      });
+      otherItem = r.body.id;
+      const opts = async (ids: string[]) =>
+        (await post(buyer, "/api/orders/payment-options", { product_ids: ids })).body as {
+          store_id: string;
+          methods: Record<string, { account_type: string; number: string }>;
+        }[];
+      let o = await opts([shirt]);
+      expect(Object.keys(o[0]!.methods).sort()).toEqual(["bkash", "nagad"]);
+      expect(o[0]!.methods["nagad"]).toEqual({ account_type: "merchant", number: "01712345678" });
+      o = await opts([shirt, codOnly]);
+      expect(o[0]!.methods).toEqual({});
+      o = await opts([otherItem]);
+      expect(o[0]!.methods["bkash"]!.account_type).toBe("agent");
+      expect(
+        (await post(agent(), "/api/orders/payment-options", { product_ids: [shirt] })).status,
+      ).toBe(401);
+    });
+
+    const vid = async (size: string) =>
+      (await productDoc(shirt))!.variants!.find((v) => v.options["Size"] === size)!.id;
+
+    it("online payment needs a supported wallet and a TrxID; COD always works", async () => {
+      const m = await vid("M");
+      let r = await post(buyer, "/api/orders", {
+        university: "diu",
+        items: [
+          { product_id: shirt, variant_id: m, quantity: 1 },
+          { product_id: codOnly, quantity: 1 },
+        ],
+        name: "Buyer",
+        phone: "01700000000",
+        address: "Hall 2",
+        payment_method: "bkash",
+        trx_ids: { [store]: "ABC12345XY" },
+      });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toMatch(/doesn't accept bKash/);
+      r = await post(buyer, "/api/orders", {
+        university: "diu",
+        items: [{ product_id: shirt, variant_id: m, quantity: 1 }],
+        name: "Buyer",
+        phone: "01700000000",
+        address: "Hall 2",
+        payment_method: "bkash",
+      });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toMatch(/TrxID/);
+      r = await post(buyer, "/api/orders", {
+        university: "diu",
+        items: [
+          { product_id: shirt, variant_id: m, quantity: 1 },
+          { product_id: codOnly, quantity: 1 },
+        ],
+        name: "Buyer",
+        phone: "01700000000",
+        address: "Hall 2",
+      });
+      expect(r.status).toBe(201);
+      const cod = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      expect(cod.payment).toEqual({ method: "cod", status: "cod" });
+    });
+
+    let paidOrder: string;
+    it("saves wallet, account type, amount and TrxID per store — as unverified", async () => {
+      const l = await vid("L");
+      const r = await post(buyer, "/api/orders", {
+        university: "diu",
+        items: [
+          { product_id: shirt, variant_id: l, quantity: 2, price: 1 },
+          { product_id: otherItem, quantity: 1 },
+        ],
+        name: "Buyer",
+        phone: "01700000000",
+        address: "Hall 2",
+        payment_method: "bkash",
+        trx_ids: { [store]: "trx 1111 aaaa", [otherStore]: "TRX2222BBBB" },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      const orders = await db.col
+        .orders()
+        .find({ _id: { $in: r.body.ids } })
+        .toArray();
+      const mine = orders.find((o) => o.store_id === store)!;
+      paidOrder = mine._id;
+      expect(mine.payment).toMatchObject({
+        method: "bkash",
+        account_type: "personal",
+        account_number: "01883240000",
+        amount: 1120,
+        trx_id: "TRX1111AAAA",
+        status: "pending_verification",
+      });
+      expect(orders.find((o) => o.store_id === otherStore)!.payment).toMatchObject({
+        account_type: "agent",
+        amount: 30,
+        trx_id: "TRX2222BBBB",
+      });
+      // the buyer's API view never claims it's paid
+      const view = (
+        (await buyer.get("/api/orders")).body as { id: string; payment: { status: string } }[]
+      ).find((o) => o.id === paidOrder)!;
+      expect(view.payment.status).toBe("pending_verification");
+      expect(JSON.stringify(view)).not.toContain("payment_trx_key");
+    });
+
+    it("a TrxID can't be reused for another order", async () => {
+      const r = await post(buyer2, "/api/orders", {
+        university: "diu",
+        items: [{ product_id: shirt, variant_id: await vid("M"), quantity: 1 }],
+        name: "Buyer Two",
+        phone: "01700000000",
+        address: "Hall 4",
+        payment_method: "bkash",
+        trx_ids: { [store]: "TRX1111AAAA" },
+      });
+      expect(r.status).toBe(409);
+      expect(r.body.error).toMatch(/already been used/);
+      // and the failed order didn't take stock
+      expect(
+        (await productDoc(shirt))!.variants!.find((v) => v.options["Size"] === "M")!.stock,
+      ).toBe(4);
+    });
+
+    it("only the order's own seller can verify the payment, once", async () => {
+      expect(
+        (await post(other, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" })).status,
+      ).toBe(409);
+      expect(
+        (await post(buyer, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" })).status,
+      ).not.toBe(200);
+      let r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.payment.status).toBe("verified");
+      r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "reject" });
+      expect(r.status).toBe(409);
+    });
+  });
 });

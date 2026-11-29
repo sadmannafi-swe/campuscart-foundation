@@ -76,6 +76,8 @@ export interface Product {
   variantOptions?: VariantDimension[] | undefined;
   variantRows?: LiveVariant[] | undefined;
   sizeChart?: SizeChart | null | undefined;
+  /** Live listings: the store's WhatsApp digits after +880 (when set). */
+  storeWhatsapp?: string | null | undefined;
   tags: Array<"featured" | "trending" | "new" | "offer">;
   accentFrom: string;
   accentTo: string;

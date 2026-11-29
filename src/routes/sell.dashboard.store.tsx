@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { apiPatch } from "@/lib/api";
+import { WhatsAppField } from "@/components/seller/ContactPaymentFields";
+import { WHATSAPP_DIGITS } from "@shared/sellerPayments";
 import { useAuth } from "@/lib/auth";
 import { ImagePicker } from "@/components/common/ImagePicker";
 import { storeCategories, storeStatusMeta, useSellerAccount, useUniversities } from "@/lib/seller";
@@ -24,6 +26,7 @@ function SellerStore() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [contact, setContact] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
   // undefined = unchanged, null = remove, string = newly uploaded logo URL
   const [logo, setLogo] = useState<string | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -34,6 +37,7 @@ function SellerStore() {
     setName(store.name);
     setDescription(store.description);
     setContact(store.contact_number);
+    setWhatsapp(store.whatsapp ?? "");
   }, [store]);
 
   const uni = universities.find((u) => u.slug === store?.university_slug);
@@ -45,11 +49,14 @@ function SellerStore() {
     if (name.trim().length < 2) return void toast.error("Enter a store name");
     if (!description.trim()) return void toast.error("Describe your store");
     if (contact.trim().length < 6) return void toast.error("Enter a valid contact number");
+    if (whatsapp && !WHATSAPP_DIGITS.test(whatsapp))
+      return void toast.error("Enter exactly 10 digits for WhatsApp after +880, or leave it empty");
     setBusy(true);
     const error = await apiPatch("/seller/store", {
       name: name.trim(),
       description: description.trim(),
       contact_number: contact.trim(),
+      whatsapp: whatsapp || null,
       ...(logo !== undefined ? { logo_url: logo } : {}),
     }).then(
       () => null,
@@ -140,6 +147,7 @@ function SellerStore() {
             required
           />
         </div>
+        <WhatsAppField id="st-whatsapp" value={whatsapp} onChange={setWhatsapp} />
         <Button type="submit" disabled={busy || !store}>
           {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
           Save Changes

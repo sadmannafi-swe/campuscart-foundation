@@ -26,6 +26,14 @@ import {
 } from "@/components/ui/select";
 import { authClient, authErrorMessage } from "@/lib/authClient";
 import { apiPost } from "@/lib/api";
+import {
+  PaymentMethodsFields,
+  WhatsAppField,
+  paymentDraft,
+  paymentPayload,
+  type PaymentDraft,
+} from "@/components/seller/ContactPaymentFields";
+import { WHATSAPP_DIGITS } from "@shared/sellerPayments";
 import { uploadImage } from "@/lib/uploads";
 import { departments } from "@/data/departments";
 import { useAuth } from "@/lib/auth";
@@ -515,6 +523,8 @@ function StoreStep({
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("");
   const [contact, setContact] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [payments, setPayments] = useState<PaymentDraft>(() => paymentDraft(null));
   const [busy, setBusy] = useState(false);
   // Keep the uploaded logo so a retry after a validation error doesn't upload it again.
   const [uploadedLogo, setUploadedLogo] = useState<{ file: File; url: string } | null>(null);
@@ -528,6 +538,12 @@ function StoreStep({
       return void toast.error(`Store description must be at least ${STORE_DESC_MIN} characters.`);
     if (!category) return void toast.error("Select a store category.");
     if (contact.trim().length < 6) return void toast.error("Enter a valid contact number.");
+    if (whatsapp && !WHATSAPP_DIGITS.test(whatsapp))
+      return void toast.error(
+        "Enter exactly 10 digits for WhatsApp after +880, or leave it empty.",
+      );
+    const paymentMethods = paymentPayload(payments);
+    if (typeof paymentMethods === "string") return void toast.error(paymentMethods);
     setBusy(true);
     try {
       let logoUrl: string | null = null;
@@ -549,6 +565,8 @@ function StoreStep({
         category,
         contact_number: contact.trim(),
         logo_url: logoUrl,
+        whatsapp: whatsapp || null,
+        payment_methods: paymentMethods,
       });
       toast.success("Store submitted for review.");
       onDone();
@@ -651,6 +669,21 @@ function StoreStep({
             required
           />
         </div>
+
+        <WhatsAppField id="store-whatsapp" value={whatsapp} onChange={setWhatsapp} />
+
+        <details className="rounded-xl border border-border p-3">
+          <summary className="cursor-pointer text-sm font-semibold">
+            bKash / Nagad payments{" "}
+            <span className="font-normal text-muted-foreground">(optional)</span>
+          </summary>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            Let buyers pay you directly. You can set this up later in Settings.
+          </p>
+          <div className="mt-3">
+            <PaymentMethodsFields value={payments} onChange={setPayments} />
+          </div>
+        </details>
 
         <Button type="submit" className="w-full" disabled={busy || !category}>
           {busy && <Loader2 className="mr-2 size-4 animate-spin" />}

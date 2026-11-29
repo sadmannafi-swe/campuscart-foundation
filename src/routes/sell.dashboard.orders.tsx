@@ -1,3 +1,4 @@
+import { OrderPaymentInfo } from "@/components/commerce/OrderPaymentInfo";
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -198,6 +199,7 @@ function SellerOrders() {
                     </div>
                   )}
                 </dl>
+                <OrderPaymentInfo order={order} seller />
 
                 <div className="mt-3 space-y-1 text-xs">
                   <div className="flex justify-between">

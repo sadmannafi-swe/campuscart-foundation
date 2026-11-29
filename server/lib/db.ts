@@ -1,4 +1,5 @@
 import type { ProductVariant, SizeChart, VariantDimension } from "../../shared/variants";
+import type { OrderPayment, PaymentMethods } from "../../shared/sellerPayments";
 import { attachDatabasePool } from "@vercel/functions/db-connections";
 import {
   MongoClient,
@@ -131,6 +132,10 @@ export interface StoreDoc {
     invoice_ids: string[];
     suspended_at: Date;
   } | null;
+  /** Optional WhatsApp number: the 10 digits after the fixed +880. */
+  whatsapp?: string | null;
+  /** Optional bKash / Nagad accounts buyers pay into (owner + admins only, and buyers at checkout). */
+  payment_methods?: PaymentMethods | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -158,6 +163,10 @@ export interface ProductDoc {
   /** Sellable combinations with their own price/stock. Stock is decremented at checkout. */
   variants?: ProductVariant[];
   size_chart?: SizeChart | null;
+  /** "same": every variant costs the product price; "per_variant": each may differ. */
+  variant_pricing?: "same" | "per_variant";
+  /** Buyers may pay this product online with the store's bKash/Nagad (absent = COD only). */
+  online_payment?: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -196,6 +205,13 @@ export interface OrderDoc {
   /** Part of the subtotal given back to the buyer; deducted from fee-eligible sales. */
   refunded_amount?: number | null;
   items: OrderItemDoc[];
+  /** How the buyer pays; absent on older orders (cash on delivery). */
+  payment?: Omit<OrderPayment, "submitted_at" | "verified_at"> & {
+    submitted_at?: Date | null;
+    verified_at?: Date | null;
+  };
+  /** "<wallet>:<TrxID>" — unique, so one transaction can't pay for two orders. */
+  payment_trx_key?: string;
   created_at: Date;
   updated_at: Date;
 }
@@ -681,6 +697,7 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("products", { store_id: 1, created_at: -1 }),
   ix("products", { is_active: 1, created_at: -1 }),
   ix("orders", { buyer_id: 1, created_at: -1 }),
+  lockIx("orders", "payment_trx_key"),
   ix("orders", { seller_user_id: 1, created_at: -1 }),
   ix("reviews", { order_id: 1, product_id: 1 }, true),
   ix("reviews", { product_id: 1, created_at: -1 }),

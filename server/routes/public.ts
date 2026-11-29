@@ -46,7 +46,7 @@ export async function marketplaceProducts(
     .stores()
     .find(
       { status: "approved", university_slug: university },
-      { projection: { name: 1, seller_id: 1 } },
+      { projection: { name: 1, seller_id: 1, whatsapp: 1 } },
     )
     .toArray();
   const storeById = new Map(stores.map((s) => [s._id, s]));
@@ -81,6 +81,7 @@ export async function marketplaceProducts(
     ),
     store_name: storeById.get(p.store_id)?.name ?? "Campus seller",
     seller_id: storeById.get(p.store_id)?.seller_id ?? "",
+    store_whatsapp: storeById.get(p.store_id)?.whatsapp ?? null,
     rating: Math.round((ratingBy.get(p._id)?.avg ?? 0) * 10) / 10,
     review_count: ratingBy.get(p._id)?.count ?? 0,
   }));
