@@ -2,7 +2,9 @@ import { Router } from "express";
 import { z } from "zod";
 import {
   canMoveOrder,
+  normalizeOrderStatus,
   ORDER_STATUSES,
+  type OrderStatus,
   type SellerEarnings,
   type SellerReview,
 } from "../../shared/types";
@@ -422,15 +424,11 @@ sellerRouter.post("/orders/:id/status", async (req, res) => {
   );
   const order = await col.orders().findOne({ _id: req.params["id"], seller_user_id: u.id });
   if (!order) throw notFound("Order not found");
-  const next = status as typeof order.status;
-  if (order.status === next) return res.json(orderToApi(order));
-  if (!canMoveOrder(order.status, next)) {
-    throw new HttpError(
-      409,
-      order.status === "delivered" || order.status === "cancelled"
-        ? `This order is already ${order.status} and cannot be changed`
-        : "Order status can only move forward",
-    );
+  const next = status as OrderStatus;
+  const current = normalizeOrderStatus(order.status); // old pending/processing/shipped = confirmed
+  if (current === next && order.status === next) return res.json(orderToApi(order));
+  if (!canMoveOrder(current, next)) {
+    throw new HttpError(409, `This order is already ${current} and cannot be changed`);
   }
   // Compare-and-set so two tabs can't race each other.
   const updated = await col.orders().findOneAndUpdate(

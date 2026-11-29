@@ -61,7 +61,9 @@ function DashboardOverview() {
   });
   const meta = store ? storeStatusMeta[store.status] : null;
   const first = (profile?.full_name || user?.name || "").split(" ")[0];
-  const pending = orders.filter((o) => o.status === "pending").length;
+  // Confirmed orders are not sold yet: their value is pending money until delivered.
+  const confirmed = orders.filter((o) => o.status === "confirmed");
+  const pendingMoney = confirmed.reduce((n, o) => n + Number(o.subtotal), 0);
   const recent = orders.slice(0, 4);
 
   return (
@@ -113,7 +115,7 @@ function DashboardOverview() {
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat
           icon={<TrendingUp className="size-4" />}
-          label="Sales · 30 days"
+          label="Sold · 30 days (delivered)"
           value={analytics?.kpis.sales.value ?? 0}
           format={taka}
           badge={analytics ? <Delta k={analytics.kpis.sales} /> : null}
@@ -121,12 +123,13 @@ function DashboardOverview() {
         />
         <Stat
           icon={<Receipt className="size-4" />}
-          label="Orders · 30 days"
-          value={analytics?.kpis.orders.value ?? 0}
+          label="Pending money (confirmed)"
+          value={pendingMoney}
+          format={taka}
           badge={
-            pending > 0 ? (
+            confirmed.length > 0 ? (
               <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] font-bold text-warning">
-                {pending} pending
+                {confirmed.length} to deliver
               </span>
             ) : null
           }

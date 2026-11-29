@@ -92,7 +92,7 @@ function Body({ a }: { a: AdminAnalytics }) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <KpiTile
           index={0}
-          label="GMV (sales)"
+          label="Sold (delivered GMV)"
           kpi={k.gmv}
           format={taka}
           icon={<TrendingUp className="size-4" />}
@@ -161,16 +161,20 @@ function Body({ a }: { a: AdminAnalytics }) {
       </div>
 
       <div
-        className="card-surface an-rise grid grid-cols-2 gap-3 p-4 text-center sm:grid-cols-4"
+        className="card-surface an-rise grid grid-cols-2 gap-3 p-4 text-center sm:grid-cols-5"
         style={{ animationDelay: "120ms" }}
       >
         <Total label="Total users" value={int(k.total_users)} />
         <Total label="Approved stores" value={int(k.approved_stores)} />
         <Total label="Stores awaiting review" value={int(k.pending_stores)} />
         <Total label="Live products" value={int(k.live_products)} />
+        <Total
+          label={`Pending money · ${k.pending_orders} confirmed`}
+          value={taka(k.pending_money)}
+        />
       </div>
 
-      <Panel title="GMV over time" hint="Value of orders that weren't cancelled." delay={140}>
+      <Panel title="GMV over time" hint="Delivered orders only, by delivery date." delay={140}>
         <TrendChart data={a.gmv_series} format={taka} name="GMV" />
         <SeriesTable data={a.gmv_series} format={taka} name="GMV" />
       </Panel>
@@ -198,7 +202,12 @@ function Body({ a }: { a: AdminAnalytics }) {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <Panel title="Top stores" hint="By GMV this period." delay={240} className="lg:col-span-1">
+        <Panel
+          title="Top stores"
+          hint="By delivered sales this period."
+          delay={240}
+          className="lg:col-span-1"
+        >
           <HBarList items={a.top_stores} format={taka} extra={(b) => `${b.extra} orders`} />
         </Panel>
         <Panel title="Top products" delay={260}>
@@ -210,7 +219,7 @@ function Body({ a }: { a: AdminAnalytics }) {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <Panel title="Categories" hint="Sales by product category." delay={300}>
+        <Panel title="Categories" hint="Delivered sales by product category." delay={300}>
           <HBarList items={a.categories} format={taka} extra={(b) => `${b.extra} sold`} />
         </Panel>
         <Panel title="Universities" delay={320}>

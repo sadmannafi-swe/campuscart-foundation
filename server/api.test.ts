@@ -331,17 +331,24 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
     });
   });
 
-  it("enforces the forward-only order lifecycle and buyer cancel", async () => {
+  it("enforces the Confirmed → Delivered / Cancelled lifecycle and buyer cancel", async () => {
     const set = (a: Agent, id: string, status: string) =>
       post(a, `/api/seller/orders/${id}/status`, { status });
+    // new orders start Confirmed (pending money)
+    const mine = (await buyer.get("/api/orders")).body as { id: string; status: string }[];
+    expect(mine.find((o) => o.id === orderA)!.status).toBe("confirmed");
     expect((await set(sellerB, orderA, "confirmed")).status).toBe(404);
-    expect((await set(sellerA, orderA, "shipped")).status).toBe(200);
-    expect((await set(sellerA, orderA, "pending")).body.error).toBe(
-      "Order status can only move forward",
-    );
-    expect((await post(buyer, `/api/orders/${orderA}/cancel`)).status).toBe(409);
+    // Processing / Shipped / Pending no longer exist
+    for (const gone of ["shipped", "processing", "pending"])
+      expect((await set(sellerA, orderA, gone)).status, gone).toBe(400);
+    expect((await set(sellerA, orderA, "confirmed")).status).toBe(200); // no-op
     expect((await set(sellerA, orderA, "delivered")).status).toBe(200);
-    expect((await set(sellerA, orderA, "cancelled")).status).toBe(409);
+    expect((await post(buyer, `/api/orders/${orderA}/cancel`)).status).toBe(409);
+    const cancelDelivered = await set(sellerA, orderA, "cancelled");
+    expect(cancelDelivered.status).toBe(409);
+    expect(cancelDelivered.body.error).toBe(
+      "This order is already delivered and cannot be changed",
+    );
     expect((await post(buyer, `/api/orders/${orderB}/cancel`)).status).toBe(200);
     const buyerNotes = (await buyer.get("/api/notifications?audience=buyer")).body;
     expect(buyerNotes.every((n: { audience: string }) => n.audience === "buyer")).toBe(true);

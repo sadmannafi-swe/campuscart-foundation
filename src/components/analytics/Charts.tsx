@@ -194,6 +194,7 @@ export function KpiTile({
   spark,
   index = 0,
   note,
+  badge,
 }: {
   label: string;
   kpi: Kpi;
@@ -203,6 +204,8 @@ export function KpiTile({
   spark?: number[];
   index?: number;
   note?: string;
+  /** shown instead of the change vs previous period (for "right now" figures) */
+  badge?: ReactNode;
 }) {
   const v = useCountUp(kpi.value);
   return (
@@ -215,7 +218,7 @@ export function KpiTile({
         <span className="grid size-8 place-items-center rounded-xl bg-primary-soft text-primary">
           {icon}
         </span>
-        <Delta k={kpi} invert={invert} />
+        {badge ?? <Delta k={kpi} invert={invert} />}
       </div>
       <p className="mt-2.5 font-display text-xl font-semibold tabular-nums tracking-tight">
         {format(v)}

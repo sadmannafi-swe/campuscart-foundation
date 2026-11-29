@@ -882,6 +882,12 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect((await request(app).get("/api/seller/analytics")).status).toBe(401);
       expect((await buyer.get("/api/seller/analytics")).status).toBe(404); // not a seller
       expect((await seller.get("/api/seller/analytics?range=5y")).status).toBe(400);
+      // deliver one confirmed order: only delivered orders count as sold
+      const toDeliver = (await db.col.orders().findOne({ store_id: store, status: "confirmed" }))!;
+      expect(
+        (await post(seller, `/api/seller/orders/${toDeliver._id}/status`, { status: "delivered" }))
+          .status,
+      ).toBe(200);
       for (const range of ["7d", "30d", "90d", "12m"]) {
         const r = await seller.get(`/api/seller/analytics?range=${range}`);
         expect(r.status, range).toBe(200);
@@ -890,8 +896,17 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
           range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : 12,
         );
         const orders = await db.col.orders().find({ store_id: store }).toArray();
-        const live = orders.filter((o) => o.status !== "cancelled");
-        const sales = Math.round(live.reduce((n, o) => n + o.subtotal, 0) * 100) / 100;
+        // only delivered orders count as sold; confirmed ones are pending money
+        const delivered = orders.filter((o) => o.status === "delivered");
+        const sales = Math.round(delivered.reduce((n, o) => n + o.subtotal, 0) * 100) / 100;
+        const confirmed = orders.filter((o) => o.status === "confirmed");
+        expect(a.kpis.pending_orders).toBe(confirmed.length);
+        expect(a.kpis.pending_money).toBe(
+          Math.round(confirmed.reduce((n, o) => n + o.subtotal, 0) * 100) / 100,
+        );
+        expect(a.kpis.units.value).toBe(
+          delivered.reduce((n, o) => n + o.items.reduce((m, i) => m + i.quantity, 0), 0),
+        );
         expect(a.kpis.orders.value).toBe(orders.length);
         expect(a.kpis.sales.value).toBe(sales);
         // the series adds up to the KPI, and the heatmap counts every order
@@ -911,6 +926,19 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       );
       expect(pay["bkash"]).toBeGreaterThan(0);
       expect(a.top_products.length).toBeGreaterThan(0);
+      // top products = delivered items only
+      const deliveredIds = new Set(
+        (await db.col.orders().find({ store_id: store, status: "delivered" }).toArray()).flatMap(
+          (o) => o.items.map((i) => i.product_id),
+        ),
+      );
+      for (const p of a.top_products as { key: string }[])
+        expect(deliveredIds.has(p.key)).toBe(true);
+      expect(a.status.map((b: { key: string }) => b.key)).toEqual([
+        "confirmed",
+        "delivered",
+        "cancelled",
+      ]);
       expect(a.kpis.followers_total).toBe(
         await db.col.storeFollows().countDocuments({ store_id: store }),
       );
@@ -926,6 +954,35 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       );
     });
 
+    it("old Pending/Processing/Shipped orders become Confirmed", async () => {
+      const { payment_trx_key: _k, ...tpl } = (await db.col.orders().findOne({ store_id: store }))!;
+      const ids = ["pending", "processing", "shipped"].map(() => crypto.randomUUID());
+      await db.col.orders().insertMany(
+        ["pending", "processing", "shipped"].map((st, i) => ({
+          ...tpl,
+          _id: ids[i]!,
+          status: st as never,
+          payment: { method: "cod" as const, status: "cod" as const },
+        })),
+      );
+      // the API already shows them as Confirmed…
+      const list = (await seller.get("/api/seller/orders")).body as {
+        id: string;
+        status: string;
+      }[];
+      for (const id of ids) expect(list.find((o) => o.id === id)!.status).toBe("confirmed");
+      // …and the one-time migration rewrites them (idempotent)
+      expect(await db.migrateOrderStatuses()).toBe(3);
+      expect(await db.migrateOrderStatuses()).toBe(0);
+      expect(await db.col.orders().countDocuments({ _id: { $in: ids }, status: "confirmed" })).toBe(
+        3,
+      );
+      // a seller can deliver a formerly "shipped" order
+      const r = await post(seller, `/api/seller/orders/${ids[2]}/status`, { status: "delivered" });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      await db.col.orders().deleteMany({ _id: { $in: ids } });
+    });
+
     it("admin analytics: admins only, platform-wide totals", async () => {
       expect((await seller.get("/api/admin/analytics")).status).toBe(403);
       const r = await admin.get("/api/admin/analytics?range=30d");
@@ -934,7 +991,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       const orders = await db.col.orders().find({}).toArray();
       const gmv =
         Math.round(
-          orders.filter((o) => o.status !== "cancelled").reduce((n, o) => n + o.subtotal, 0) * 100,
+          orders.filter((o) => o.status === "delivered").reduce((n, o) => n + o.subtotal, 0) * 100,
         ) / 100;
       expect(a.kpis.orders.value).toBe(orders.length);
       expect(a.kpis.gmv.value).toBe(gmv);

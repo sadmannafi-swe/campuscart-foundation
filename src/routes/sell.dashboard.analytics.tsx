@@ -81,7 +81,7 @@ function Body({ a }: { a: SellerAnalytics }) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <KpiTile
           index={0}
-          label="Sales"
+          label="Sold (delivered)"
           kpi={k.sales}
           format={taka}
           icon={<TrendingUp className="size-4" />}
@@ -101,13 +101,23 @@ function Body({ a }: { a: SellerAnalytics }) {
           format={taka}
           icon={<ShoppingBag className="size-4" />}
         />
-        <KpiTile index={3} label="Units sold" kpi={k.units} icon={<Package className="size-4" />} />
+        <KpiTile
+          index={3}
+          label="Units sold (delivered)"
+          kpi={k.units}
+          icon={<Package className="size-4" />}
+        />
         <KpiTile
           index={4}
-          label="Earnings (delivered)"
-          kpi={k.delivered_revenue}
+          label="Pending money (confirmed)"
+          kpi={{ value: k.pending_money, previous: k.pending_money }}
           format={taka}
           icon={<Wallet className="size-4" />}
+          badge={
+            <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] font-bold text-warning">
+              {k.pending_orders} to deliver
+            </span>
+          }
         />
         <KpiTile
           index={5}
@@ -136,7 +146,7 @@ function Body({ a }: { a: SellerAnalytics }) {
 
       <Panel
         title="Sales over time"
-        hint="Orders that weren't cancelled, by order date."
+        hint="Delivered orders only, by delivery date. Confirmed orders are pending money."
         delay={120}
       >
         <TrendChart data={a.sales_series} format={taka} name="Sales" />
@@ -153,10 +163,14 @@ function Body({ a }: { a: SellerAnalytics }) {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title="Top products" hint="By sales this period." delay={220}>
+        <Panel title="Top products" hint="By delivered sales this period." delay={220}>
           <HBarList items={a.top_products} format={taka} extra={(b) => `${b.extra} sold`} />
         </Panel>
-        <Panel title="Order status" hint="Where this period's orders are now." delay={240}>
+        <Panel
+          title="Order status"
+          hint="Orders placed this period: Confirmed = pending money, Delivered = sold."
+          delay={240}
+        >
           <HBarList items={a.status} format={int} extra={(b) => taka(b.extra ?? 0)} />
         </Panel>
       </div>
@@ -220,8 +234,8 @@ function Body({ a }: { a: SellerAnalytics }) {
           />
           <MiniStat
             icon={<Banknote className="size-4" />}
-            label="Earnings this period"
-            value={taka(k.delivered_revenue.value)}
+            label="Sold this period"
+            value={taka(k.sales.value)}
           />
           <MiniStat
             icon={<CreditCard className="size-4" />}

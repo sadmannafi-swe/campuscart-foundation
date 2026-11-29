@@ -13,15 +13,13 @@ export type OrderStatus = OrderStatusT;
 export const orderStatuses: OrderStatus[] = ORDER_STATUSES;
 
 export const orderStatusMeta: Record<OrderStatus, { label: string; className: string }> = {
-  pending: { label: "Pending", className: "bg-warning/15 text-warning-foreground" },
-  confirmed: { label: "Confirmed", className: "bg-primary-soft text-primary" },
-  processing: { label: "Processing", className: "bg-primary-soft text-primary" },
-  shipped: { label: "Shipped", className: "bg-primary-soft text-primary" },
+  // Confirmed = placed, not yet delivered: the seller's pending money.
+  confirmed: { label: "Confirmed", className: "bg-warning/15 text-warning" },
   delivered: { label: "Delivered", className: "bg-accent-soft text-accent" },
   cancelled: { label: "Cancelled", className: "bg-destructive/10 text-destructive" },
 };
 
-/** Forward-only: delivered/cancelled are final (mirrors the server rule). */
+/** Confirmed → Delivered / Cancelled; delivered and cancelled are final (as on the server). */
 export function allowedOrderStatuses(current: OrderStatus): OrderStatus[] {
   return orderStatuses.filter((s) => canMoveOrder(current, s));
 }

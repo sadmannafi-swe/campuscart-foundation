@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import type { Order } from "../../shared/types";
+import { normalizeOrderStatus, type Order } from "../../shared/types";
 import type { ClientSession } from "mongodb";
 import { variantLabel, variantPrice } from "../../shared/variants";
 import {
@@ -39,6 +39,8 @@ ordersRouter.use(requireUser);
 export function orderToApi(o: OrderDoc): Order {
   const { items, payment_trx_key: _trxKey, ...rest } = o;
   const api = toApi(rest);
+  // Older rows may still say pending/processing/shipped: they are Confirmed now.
+  api.status = normalizeOrderStatus(rest.status);
   return {
     ...api,
     order_items: items.map((i) => ({ ...i, order_id: o._id, created_at: api.created_at })),
@@ -270,7 +272,7 @@ ordersRouter.post("/orders", async (req, res) => {
           subtotal,
           shipping_fee: 0,
           total: subtotal,
-          status: "pending",
+          status: "confirmed",
           items,
           // A submitted TrxID is only a claim: the seller verifies it before it counts as paid.
           payment:
@@ -363,12 +365,15 @@ ordersRouter.post("/orders/:id/cancel", async (req, res) => {
   const order = await col
     .orders()
     .findOneAndUpdate(
-      { _id: req.params["id"], buyer_id: me(req).id, status: "pending" },
+      { _id: req.params["id"], buyer_id: me(req).id, status: "confirmed" },
       { $set: { status: "cancelled", updated_at: new Date() } },
       { returnDocument: "after" },
     );
   if (!order)
-    throw new HttpError(409, "Only pending orders can be cancelled. Please contact the seller.");
+    throw new HttpError(
+      409,
+      "Only confirmed orders can be cancelled. Delivered or cancelled orders can't change.",
+    );
   await restockOrder(order);
   await notifyStatusChange(order, "cancelled");
   res.json(orderToApi(order));

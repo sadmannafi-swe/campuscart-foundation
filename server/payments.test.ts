@@ -104,7 +104,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
   async function order(
     storeId: string,
     subtotal: number,
-    status: "delivered" | "cancelled" | "pending",
+    status: "delivered" | "cancelled" | "confirmed",
     at: Date,
     extra: { refunded_amount?: number; shipping_fee?: number } = {},
   ) {
@@ -176,7 +176,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     await order(storeA, 6000, "delivered", dhaka(2027, 1, 3, 12), { shipping_fee: 120 });
     await order(storeA, 4500, "delivered", dhaka(2027, 1, 31, 23, 59), { refunded_amount: 500 });
     await order(storeA, 8000, "cancelled", dhaka(2027, 1, 20)); // excluded
-    await order(storeA, 3000, "pending", dhaka(2027, 1, 21)); // not completed: excluded
+    await order(storeA, 3000, "confirmed", dhaka(2027, 1, 21)); // not completed: excluded
     await order(storeA, 900, "delivered", dhaka(2027, 2, 1, 0, 5)); // February, not January
     // B (created Jan 15): ৳5,000 counted; a sale dated before the store existed is never charged.
     await order(storeB, 9999, "delivered", dhaka(2027, 1, 10));

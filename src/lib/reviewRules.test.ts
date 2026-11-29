@@ -13,12 +13,9 @@ describe("purchase review rules", () => {
   it("allows the purchasing buyer after delivery", () => {
     expect(canWriteReview(purchase)).toBe(true);
   });
-  it.each(["pending", "confirmed", "processing", "shipped", "cancelled"])(
-    "rejects %s orders",
-    (status) => {
-      expect(canWriteReview({ ...purchase, status })).toBe(false);
-    },
-  );
+  it.each(["confirmed", "cancelled"])("rejects %s orders", (status) => {
+    expect(canWriteReview({ ...purchase, status })).toBe(false);
+  });
   it("rejects a different buyer or a signed-out visitor", () => {
     expect(canWriteReview({ ...purchase, userId: "buyer-b" })).toBe(false);
     expect(canWriteReview({ ...purchase, userId: undefined })).toBe(false);

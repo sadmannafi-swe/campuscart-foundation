@@ -31,6 +31,7 @@ import type {
   ReportReason,
   ReportStatus,
   ReportTarget,
+  OrderStatus,
 } from "../../shared/types";
 
 /**
@@ -201,7 +202,7 @@ export interface OrderDoc {
   subtotal: number;
   shipping_fee: number;
   total: number;
-  status: "pending" | "confirmed" | "processing" | "shipped" | "delivered" | "cancelled";
+  status: OrderStatus;
   /** Set when the seller marks the order delivered (earnings date). */
   delivered_at?: Date | null;
   /** Part of the subtotal given back to the buyer; deducted from fee-eligible sales. */
@@ -788,12 +789,25 @@ async function validatorsNeeded(): Promise<boolean> {
  * index added in a later release). createIndex is idempotent on the server, so
  * two instances racing here is harmless.
  */
+/** Pending / Processing / Shipped orders become Confirmed (no-op once migrated). */
+export async function migrateOrderStatuses(): Promise<number> {
+  const r = await getDb()
+    .collection("orders")
+    .updateMany(
+      { status: { $in: ["pending", "processing", "shipped"] } },
+      { $set: { status: "confirmed" } },
+    );
+  return r.modifiedCount;
+}
+
 export function ensureIndexes(): Promise<void> {
   indexesReady ??= (async () => {
     const [missing, needValidators] = await Promise.all([missingIndexes(), validatorsNeeded()]);
     // Validators go first so a new module collection is created with its validator
     // (createIndex would otherwise create it without one).
     if (needValidators) await ensureValidators();
+    // One-time, idempotent: the order lifecycle is now Confirmed → Delivered / Cancelled.
+    await migrateOrderStatuses();
     await Promise.all(
       missing.map((s) =>
         getDb()

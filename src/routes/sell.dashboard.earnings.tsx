@@ -24,7 +24,7 @@ function SellerEarnings() {
   const cards = [
     { label: "Total Earnings", value: formatPrice(data?.total_earnings ?? 0) },
     { label: "This Month", value: formatPrice(data?.this_month ?? 0) },
-    { label: "Awaiting Delivery", value: formatPrice(data?.awaiting_delivery ?? 0) },
+    { label: "Pending money", value: formatPrice(data?.awaiting_delivery ?? 0) },
     { label: "Completed Orders", value: String(data?.delivered_orders ?? 0) },
   ];
 

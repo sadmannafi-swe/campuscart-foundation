@@ -43,8 +43,11 @@ interface Window {
 
 export interface SellerAnalytics extends Window {
   kpis: {
+    /** delivered orders' value, by delivery date — only delivered counts as sold */
     sales: Kpi;
-    delivered_revenue: Kpi;
+    /** value / count of Confirmed orders not yet delivered (right now) */
+    pending_money: number;
+    pending_orders: number;
     orders: Kpi;
     avg_order_value: Kpi;
     units: Kpi;
@@ -73,7 +76,10 @@ export interface SellerAnalytics extends Window {
 
 export interface AdminAnalytics extends Window {
   kpis: {
+    /** delivered orders' value, by delivery date */
     gmv: Kpi;
+    pending_money: number;
+    pending_orders: number;
     orders: Kpi;
     avg_order_value: Kpi;
     platform_revenue: Kpi;

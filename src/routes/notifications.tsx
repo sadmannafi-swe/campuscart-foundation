@@ -61,7 +61,7 @@ function BuyerNotificationsPage() {
             className="mt-6"
             icon={<Bell className="size-8 text-primary" aria-hidden="true" />}
             title="You're all caught up"
-            description="Updates about your orders — confirmed, shipped, delivered or cancelled — will show up here."
+            description="Updates about your orders — confirmed, delivered or cancelled — will show up here."
           />
         ) : (
           <ul className="mt-5 space-y-2">

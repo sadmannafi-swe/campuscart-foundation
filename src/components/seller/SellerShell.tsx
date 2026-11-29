@@ -90,7 +90,8 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
   const unread = notes.filter((n) => !n.read_at).length;
   const unreadMessages = useUnreadChatTotal(user?.id, "seller");
   const { data: sellerOrders = [] } = useSellerOrders(user?.id);
-  const pendingOrders = sellerOrders.filter((o) => o.status === "pending").length;
+  // Confirmed orders still to deliver (their value is the seller's pending money).
+  const pendingOrders = sellerOrders.filter((o) => o.status === "confirmed").length;
   const countFor = (to: string) =>
     to === "/sell/dashboard/messages"
       ? unreadMessages
@@ -276,7 +277,7 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
                               ? "bg-warning text-white"
                               : "bg-destructive text-destructive-foreground",
                           )}
-                          aria-label={`${countFor(item.to)} ${item.to === "/sell/dashboard/orders" ? "pending" : "unread"}`}
+                          aria-label={`${countFor(item.to)} ${item.to === "/sell/dashboard/orders" ? "to deliver" : "unread"}`}
                         >
                           {countFor(item.to) > 9 ? "9+" : countFor(item.to)}
                         </span>

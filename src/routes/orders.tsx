@@ -184,7 +184,7 @@ function OrdersPage() {
                     </div>
                   </div>
                   <OrderPaymentInfo order={order} />
-                  {order.status === "pending" && (
+                  {order.status === "confirmed" && (
                     <div className="mt-3 flex justify-end">
                       <Button
                         size="sm"

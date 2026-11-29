@@ -3,23 +3,22 @@ import type { OrderPayment, PaymentMethods } from "./sellerPayments";
 /** API data shapes shared by the Express server and the React client. Dates are ISO strings. */
 
 export type StoreStatus = "pending" | "approved" | "rejected" | "suspended";
-export type OrderStatus =
-  "pending" | "confirmed" | "processing" | "shipped" | "delivered" | "cancelled";
-export const ORDER_STATUSES: OrderStatus[] = [
-  "pending",
-  "confirmed",
-  "processing",
-  "shipped",
-  "delivered",
-  "cancelled",
-];
+/**
+ * Three order states: an order is Confirmed when placed (its value is the seller's
+ * "pending money"), then the seller marks it Delivered (counts as sold / earnings) or
+ * it is Cancelled. Delivered and Cancelled are final.
+ */
+export type OrderStatus = "confirmed" | "delivered" | "cancelled";
+export const ORDER_STATUSES: OrderStatus[] = ["confirmed", "delivered", "cancelled"];
+/** Statuses older orders may still carry; they all mean "confirmed" now. */
+export const LEGACY_OPEN_STATUSES = ["pending", "processing", "shipped"] as const;
+export const normalizeOrderStatus = (s: string): OrderStatus =>
+  s === "delivered" || s === "cancelled" ? s : "confirmed";
 
-/** Forward-only lifecycle: delivered/cancelled are final, cancel allowed until then. */
+/** Confirmed → Delivered or Cancelled; delivered/cancelled are final. */
 export function canMoveOrder(from: OrderStatus, to: OrderStatus): boolean {
   if (from === to) return true;
-  if (from === "delivered" || from === "cancelled") return false;
-  if (to === "cancelled") return true;
-  return ORDER_STATUSES.indexOf(to) > ORDER_STATUSES.indexOf(from);
+  return from === "confirmed";
 }
 
 export interface Profile {
@@ -209,7 +208,7 @@ export interface SellerEarnings {
   total_earnings: number;
   this_month: number;
   delivered_orders: number;
-  /** Value of orders still in progress (pending → shipped); not counted as earnings. */
+  /** Pending money: value of Confirmed orders not yet delivered; not counted as earnings. */
   awaiting_delivery: number;
   transactions: EarningsTransaction[];
 }
@@ -276,10 +275,7 @@ export interface AdminApplication {
 
 export interface StoreOrderSummary {
   total: number;
-  pending: number;
   confirmed: number;
-  processing: number;
-  shipped: number;
   delivered: number;
   cancelled: number;
   deliveredSales: number;

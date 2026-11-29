@@ -115,10 +115,7 @@ adminRouter.get("/orders", async (_req, res) => {
   for (const { order } of list) {
     const s = (summaries[order.store_id] ??= {
       total: 0,
-      pending: 0,
       confirmed: 0,
-      processing: 0,
-      shipped: 0,
       delivered: 0,
       cancelled: 0,
       deliveredSales: 0,

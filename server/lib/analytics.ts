@@ -12,7 +12,12 @@ import type {
   SellerAnalytics,
   SeriesPoint,
 } from "../../shared/analytics";
-import { PLATFORM_FEE_PERCENT } from "../../shared/types";
+import {
+  ORDER_STATUSES,
+  PLATFORM_FEE_PERCENT,
+  normalizeOrderStatus,
+  type OrderStatus,
+} from "../../shared/types";
 import { col, type OrderDoc } from "./db";
 
 const DHAKA = 6 * 3600_000;
@@ -133,16 +138,19 @@ function kpi<T>(
 
 const sum = <T>(xs: T[], f: (x: T) => number) => xs.reduce((n, x) => n + f(x), 0);
 const live = (o: OrderDoc) => o.status !== "cancelled";
-const salesOf = (os: OrderDoc[]) => sum(os.filter(live), (o) => o.subtotal);
-const aov = (os: OrderDoc[]) => {
-  const l = os.filter(live);
-  return l.length ? salesOf(l) / l.length : 0;
-};
+/** Only delivered orders count as sold; they're dated by when they were delivered. */
+const isDelivered = (o: OrderDoc) => o.status === "delivered";
+const deliveredAt = (o: OrderDoc) => o.delivered_at ?? o.updated_at;
+const valueOf = (os: OrderDoc[]) => sum(os, (o) => o.subtotal);
+const aov = (os: OrderDoc[]) => (os.length ? valueOf(os) / os.length : 0);
+/** Older rows may still say pending/processing/shipped: those are Confirmed now. */
+const statusOf = (o: OrderDoc) => normalizeOrderStatus(o.status);
+const isConfirmed = (o: OrderDoc) => statusOf(o) === "confirmed";
 const cancelRate = (os: OrderDoc[]) =>
   os.length ? (os.filter((o) => o.status === "cancelled").length / os.length) * 100 : 0;
 const repeatRate = (os: OrderDoc[]) => {
   const per = new Map<string, number>();
-  for (const o of os.filter(live)) per.set(o.buyer_id, (per.get(o.buyer_id) ?? 0) + 1);
+  for (const o of os) per.set(o.buyer_id, (per.get(o.buyer_id) ?? 0) + 1);
   return per.size ? ([...per.values()].filter((n) => n > 1).length / per.size) * 100 : 0;
 };
 
@@ -169,25 +177,14 @@ const CATEGORY_NAMES: Record<string, string> = {
   services: "Student Services",
 };
 
-const STATUS_ORDER = [
-  "pending",
-  "confirmed",
-  "processing",
-  "shipped",
-  "delivered",
-  "cancelled",
-] as const;
-const STATUS_LABEL: Record<string, string> = {
-  pending: "Pending",
-  confirmed: "Confirmed",
-  processing: "Processing",
-  shipped: "Shipped",
-  delivered: "Delivered",
+const STATUS_LABEL: Record<OrderStatus, string> = {
+  confirmed: "Confirmed (pending money)",
+  delivered: "Delivered (sold)",
   cancelled: "Cancelled",
 };
 function statusBreakdown(os: OrderDoc[]): Breakdown[] {
-  return STATUS_ORDER.map((s) => {
-    const xs = os.filter((o) => o.status === s);
+  return ORDER_STATUSES.map((s) => {
+    const xs = os.filter((o) => statusOf(o) === s);
     return {
       key: s,
       label: STATUS_LABEL[s]!,
@@ -209,9 +206,10 @@ function paymentBreakdown(os: OrderDoc[]): Breakdown[] {
     return { key: k, label, value: m.length, extra: money(sum(m, (o) => o.subtotal)) };
   });
 }
+/** Best sellers among the given (delivered) orders. */
 function topProducts(os: OrderDoc[], limit = 6): Breakdown[] {
   const by = new Map<string, Breakdown>();
-  for (const o of os.filter(live))
+  for (const o of os)
     for (const i of o.items) {
       const k = i.product_id ?? i.product_name;
       const b = by.get(k) ?? { key: k, label: i.product_name, value: 0, extra: 0 };
@@ -252,6 +250,15 @@ export async function sellerAnalytics(
       .project<{ _id: string; first_message_at: Date }>({ first_message_at: 1 })
       .toArray(),
   ]);
+  const openOrders = (
+    await col
+      .orders()
+      .find(
+        { store_id: storeId, status: { $nin: ["delivered", "cancelled"] } },
+        { projection: { subtotal: 1, status: 1 } },
+      )
+      .toArray()
+  ).filter(isConfirmed);
   const reviews = await col
     .reviews()
     .find(
@@ -283,14 +290,10 @@ export async function sellerAnalytics(
     .filter((m) => m >= 0);
 
   const created = (o: OrderDoc) => o.created_at;
-  const delivered = orders.filter((o) => o.status === "delivered");
+  const delivered = orders.filter(isDelivered);
   const curOrders = orders.filter((o) => inCur(w, o.created_at));
-  const deliveredRevenue = kpi(
-    w,
-    delivered,
-    (o) => o.delivered_at ?? o.updated_at,
-    (xs) => sum(xs, (o) => o.subtotal),
-  );
+  const curDelivered = delivered.filter((o) => inCur(w, deliveredAt(o)));
+  const sales = kpi(w, delivered, deliveredAt, valueOf);
 
   // cumulative followers per bucket
   const followsBefore = follows.filter((f) => f.created_at < w.from).length;
@@ -309,15 +312,16 @@ export async function sellerAnalytics(
     from: w.from.toISOString(),
     to: w.to.toISOString(),
     kpis: {
-      sales: kpi(w, orders, created, salesOf),
-      delivered_revenue: deliveredRevenue,
+      sales,
+      pending_money: money(valueOf(openOrders)),
+      pending_orders: openOrders.length,
       orders: kpi(w, orders, created, (xs) => xs.length),
-      avg_order_value: kpi(w, orders, created, aov),
-      units: kpi(w, orders, created, (xs) =>
-        sum(xs.filter(live), (o) => sum(o.items, (i) => i.quantity)),
+      avg_order_value: kpi(w, delivered, deliveredAt, aov),
+      units: kpi(w, delivered, deliveredAt, (xs) =>
+        sum(xs, (o) => sum(o.items, (i) => i.quantity)),
       ),
       cancel_rate: kpi(w, orders, created, cancelRate),
-      repeat_buyer_rate: kpi(w, orders, created, repeatRate),
+      repeat_buyer_rate: kpi(w, delivered, deliveredAt, repeatRate),
       new_followers: kpi(
         w,
         follows,
@@ -341,18 +345,18 @@ export async function sellerAnalytics(
       ),
       avg_response_minutes: waits.length ? Math.round(sum(waits, (m) => m) / waits.length) : null,
       est_fee: {
-        value: money((deliveredRevenue.value * PLATFORM_FEE_PERCENT) / 100),
-        previous: money((deliveredRevenue.previous * PLATFORM_FEE_PERCENT) / 100),
+        value: money((sales.value * PLATFORM_FEE_PERCENT) / 100),
+        previous: money((sales.previous * PLATFORM_FEE_PERCENT) / 100),
       },
       active_products: products.filter((p) => p.is_active).length,
       out_of_stock_products: products.filter((p) => p.is_active && !p.in_stock).length,
     },
-    sales_series: series(w, orders.filter(live), created, (o) => o.subtotal),
+    sales_series: series(w, delivered, deliveredAt, (o) => o.subtotal),
     orders_series: series(w, orders, created),
     followers_series: followersSeries,
     status: statusBreakdown(curOrders),
     payments: paymentBreakdown(curOrders),
-    top_products: topProducts(curOrders),
+    top_products: topProducts(curDelivered),
     rating_distribution: [5, 4, 3, 2, 1].map((s) => ({
       key: String(s),
       label: `${s}★`,
@@ -369,7 +373,9 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
   const [orders, users, stores, payments, convs, totalUsers, liveProducts] = await Promise.all([
     col
       .orders()
-      .find({ created_at: { $gte: w.prevFrom } })
+      .find({
+        $or: [{ created_at: { $gte: w.prevFrom } }, { delivered_at: { $gte: w.prevFrom } }],
+      })
       .limit(50000)
       .toArray(),
     col
@@ -396,10 +402,19 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
   ]);
   const created = (o: OrderDoc) => o.created_at;
   const cur = orders.filter((o) => inCur(w, o.created_at));
+  const delivered = orders.filter(isDelivered);
+  const curDelivered = delivered.filter((o) => inCur(w, deliveredAt(o)));
+  const open = await col
+    .orders()
+    .aggregate<{ n: number; v: number }>([
+      { $match: { status: { $nin: ["delivered", "cancelled"] } } },
+      { $group: { _id: null, n: { $sum: 1 }, v: { $sum: "$subtotal" } } },
+    ])
+    .toArray();
   const storeName = new Map(stores.map((s) => [s._id, s.name]));
 
   const productIds = [
-    ...new Set(cur.flatMap((o) => o.items.map((i) => i.product_id)).filter(Boolean)),
+    ...new Set(curDelivered.flatMap((o) => o.items.map((i) => i.product_id)).filter(Boolean)),
   ] as string[];
   const prodCat = new Map(
     (
@@ -413,7 +428,7 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
 
   const group = (key: (o: OrderDoc) => string, label: (k: string) => string, limit = 8) => {
     const by = new Map<string, Breakdown>();
-    for (const o of cur.filter(live)) {
+    for (const o of curDelivered) {
       const k = key(o);
       const b = by.get(k) ?? { key: k, label: label(k), value: 0, extra: 0 };
       b.value = money(b.value + o.subtotal);
@@ -423,7 +438,7 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
     return [...by.values()].sort((a, b) => b.value - a.value).slice(0, limit);
   };
   const catBy = new Map<string, Breakdown>();
-  for (const o of cur.filter(live))
+  for (const o of curDelivered)
     for (const i of o.items) {
       const k = (i.product_id && prodCat.get(i.product_id)) || "other";
       const b = catBy.get(k) ?? { key: k, label: catName.get(k) ?? "Other", value: 0, extra: 0 };
@@ -445,9 +460,11 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
     from: w.from.toISOString(),
     to: w.to.toISOString(),
     kpis: {
-      gmv: kpi(w, orders, created, salesOf),
+      gmv: kpi(w, delivered, deliveredAt, valueOf),
+      pending_money: money(open[0]?.v ?? 0),
+      pending_orders: open[0]?.n ?? 0,
       orders: kpi(w, orders, created, (xs) => xs.length),
-      avg_order_value: kpi(w, orders, created, aov),
+      avg_order_value: kpi(w, delivered, deliveredAt, aov),
       platform_revenue: kpi(w, payments, payAt, (xs) => sum(xs, (p) => p.verified_amount ?? 0)),
       new_users: kpi(w, users, userAt, (xs) => xs.length),
       new_stores: kpi(w, stores, storeAt, (xs) => xs.length),
@@ -465,7 +482,7 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
       pending_stores: stores.filter((s) => s.status === "pending").length,
       live_products: liveProducts,
     },
-    gmv_series: series(w, orders.filter(live), created, (o) => o.subtotal),
+    gmv_series: series(w, delivered, deliveredAt, (o) => o.subtotal),
     orders_series: series(w, orders, created),
     users_series: series(w, users, userAt),
     stores_series: series(w, stores, storeAt),
@@ -476,7 +493,7 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
       (o) => o.store_id,
       (k) => storeName.get(k) ?? "Store",
     ),
-    top_products: topProducts(cur, 8),
+    top_products: topProducts(curDelivered, 8),
     categories: [...catBy.values()].sort((a, b) => b.value - a.value),
     universities: group(
       (o) => o.university_slug,

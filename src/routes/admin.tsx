@@ -419,21 +419,15 @@ function StoreOrders({
 }) {
   const s = summary ?? {
     total: 0,
-    pending: 0,
     confirmed: 0,
-    processing: 0,
-    shipped: 0,
     delivered: 0,
     cancelled: 0,
     deliveredSales: 0,
   };
   const cells: Array<[string, string | number]> = [
     ["Total Orders", s.total],
-    ["Pending", s.pending],
-    ["Confirmed", s.confirmed],
-    ["Processing", s.processing],
-    ["Shipped", s.shipped],
-    ["Delivered", s.delivered],
+    ["Confirmed (pending)", s.confirmed],
+    ["Delivered (sold)", s.delivered],
     ["Cancelled", s.cancelled],
     ["Delivered Sales", formatPrice(s.deliveredSales)],
   ];
