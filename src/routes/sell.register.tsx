@@ -46,13 +46,12 @@ export const Route = createFileRoute("/sell/register")({
       { title: "Create Seller Account — CampusCart" },
       {
         name: "description",
-        content:
-          "Select your university, create your CampusCart seller account and open your student store.",
+        content: "Create your DIU CampusCart seller account and open your student store.",
       },
       { property: "og:title", content: "Create Seller Account — CampusCart" },
       {
         property: "og:description",
-        content: "Select your university and open a store in your CampusCart marketplace.",
+        content: "Open a store in the DIU CampusCart marketplace.",
       },
       { name: "robots", content: "noindex" },
     ],
@@ -63,14 +62,16 @@ export const Route = createFileRoute("/sell/register")({
 /** Must match the API's store schema (server/routes/seller.ts). */
 const STORE_DESC_MIN = 10;
 
-type Step = "university" | "account" | "store";
+type Step = "account" | "store";
+
+/** CampusCart runs for Daffodil International University only. */
+const UNIVERSITY = "diu";
 
 export default function SellerRegister() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { seller, store, refetch } = useSellerAccount();
-  const [step, setStep] = useState<Step>("university");
-  const [university, setUniversity] = useState<string>("");
+  const [step, setStep] = useState<Step>("account");
 
   // Resume where the seller left off.
   const activeStep: Step = store ? "store" : seller ? "store" : step;
@@ -84,23 +85,14 @@ export default function SellerRegister() {
       <div className="mx-auto w-full max-w-md px-4 py-8">
         <Stepper current={activeStep} />
 
-        {activeStep === "university" && (
-          <UniversityStep
-            value={university}
-            onChange={setUniversity}
-            onContinue={() => setStep("account")}
-          />
-        )}
-
         {activeStep === "account" && !seller && (
           <AccountStep
-            universitySlug={university}
+            universitySlug={UNIVERSITY}
             existingUserId={user?.id ?? null}
             onDone={async () => {
               await refetch();
               setStep("store");
             }}
-            onBack={() => setStep("university")}
           />
         )}
 
@@ -126,7 +118,6 @@ export default function SellerRegister() {
 
 function Stepper({ current }: { current: Step }) {
   const steps: Array<{ id: Step; label: string }> = [
-    { id: "university", label: "University" },
     { id: "account", label: "Account" },
     { id: "store", label: "Store" },
   ];
@@ -157,76 +148,14 @@ function Stepper({ current }: { current: Step }) {
   );
 }
 
-function UniversityStep({
-  value,
-  onChange,
-  onContinue,
-}: {
-  value: string;
-  onChange: (slug: string) => void;
-  onContinue: () => void;
-}) {
-  const { data: universities = [], isLoading } = useUniversities();
-
-  return (
-    <div>
-      <div className="text-center">
-        <h1 className="text-xl font-semibold">Select Your University</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Choose the university where you want to open your store
-        </p>
-      </div>
-
-      <div className="mt-5 space-y-3">
-        {isLoading && <p className="text-sm text-muted-foreground">Loading universities…</p>}
-        {universities.map((uni) => {
-          const selected = value === uni.slug;
-          return (
-            <button
-              key={uni.slug}
-              type="button"
-              onClick={() => onChange(uni.slug)}
-              className={cn(
-                "flex w-full items-center gap-3 rounded-2xl border bg-surface p-3 text-left transition-colors",
-                selected ? "border-primary bg-primary-soft/40" : "border-border",
-              )}
-            >
-              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-soft text-xs font-semibold text-primary">
-                {uni.short_name}
-              </span>
-              <span className="min-w-0 flex-1 text-sm font-semibold">
-                {uni.name} ({uni.short_name})
-              </span>
-              <span
-                className={cn(
-                  "grid size-5 shrink-0 place-items-center rounded-full border",
-                  selected ? "border-primary bg-primary text-primary-foreground" : "border-border",
-                )}
-              >
-                {selected && <Check className="size-3" />}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      <Button className="mt-6 w-full" disabled={!value} onClick={onContinue}>
-        Continue
-      </Button>
-    </div>
-  );
-}
-
 function AccountStep({
   universitySlug,
   existingUserId,
   onDone,
-  onBack,
 }: {
   universitySlug: string;
   existingUserId: string | null;
   onDone: () => Promise<void>;
-  onBack: () => void;
 }) {
   const { user: accountUser } = useAuth();
   // Signed-in users register with their verified account e-mail (locked).
@@ -245,11 +174,6 @@ function AccountStep({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!universitySlug) {
-      toast.error("Select your university first.");
-      onBack();
-      return;
-    }
     setBusy(true);
     try {
       if (!existingUserId) {
@@ -468,14 +392,7 @@ function AccountStep({
         </div>
 
         <div className="flex gap-2">
-          <Button type="button" variant="outline" className="flex-1" onClick={onBack}>
-            Back
-          </Button>
-          <Button
-            type="submit"
-            className="flex-[2]"
-            disabled={busy || !department || !batch.trim()}
-          >
+          <Button type="submit" className="flex-1" disabled={busy || !department || !batch.trim()}>
             {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
             Create Account
           </Button>

@@ -1,9 +1,9 @@
 # CampusCart
 
-**Your Campus. Your Marketplace.** — a multi-campus student marketplace where
-verified university students open stores and sell to students on their campus.
-DIU (Daffodil International University) is live; NSU, BRAC, DU and EWU are
-prepared as "coming soon" marketplaces.
+**Your Campus. Your Marketplace.** — the student marketplace of DIU (Daffodil
+International University), where verified DIU students open stores and sell to
+students on campus. The site opens straight on the DIU marketplace (`/` → `/diu`)
+and seller sign-up is for DIU only.
 
 Live: <https://campuscart-foundation.vercel.app/>
 
@@ -151,12 +151,29 @@ seller submits — only an admin's confirmation does that.
 - **Billing job** (`/api/cron/billing`, Vercel Cron daily at 00:05 Dhaka, needs
   `CRON_SECRET`): invoices closed months, marks overdue fees, ends promotions. It
   is idempotent (unique invoice per store and month), and the seller/admin payment
-  pages run the same check too. Admins can also press **Run billing check**.
-- **Admin:** `/admin/payments` — pending verification, all stores (filters: paid,
-  unpaid, submitted, overdue, suspended, active promotion), per-store month view and
-  history, promotions, bKash/Nagad numbers, audit log of every admin action.
+  pages run the same check too (concurrent requests wait for the one in progress;
+  no in-memory timers). Admins can also press **Run billing check**.
+- **Month statuses** (decided by the API, never the browser): **Upcoming** (the
+  sales month is still running — "You cannot pay this month's platform fee yet.
+  Payment will be available next month."), **Due**, **Pending verification**
+  (submitted, not paid yet), **Paid**, **Overdue**, **No fee** (no eligible sales,
+  the free launch month, or before the store opened), Waived.
+- **Amounts:** a fee submission always records the bill's exact fee (a promotion,
+  its package price); whatever amount the browser sends is ignored. One open
+  payment per bill and one use per TrxID (unique indexes).
+- **Seller:** Seller Dashboard → **Payments** (`/sell/dashboard/payments`): Month +
+  Year selectors show any month's eligible sales, 5% fee, status, payment window,
+  deadline and the one action that applies (`GET /api/seller/payments/month`), plus
+  all bills and payment history. The dashboard pops up the oldest due/overdue fee
+  (`GET /api/seller/payments/outstanding`) with a **Pay Platform Fee** button that
+  opens `/sell/dashboard/payments?month=YYYY-MM&pay=1` with the form ready.
+- **Admin:** `/admin/payments` → **Monthly fees** (`GET /api/admin/payments/monthly`):
+  choose a month and year to see every seller's eligible sales, fee, status,
+  deadline, payment date, method and TrxID, with filters (All, Paid, Unpaid, Pending
+  verification, Overdue, No fee), month totals and **Review payment** (approve /
+  reject). Also: pending verification, all stores, per-store history, promotions,
+  bKash/Nagad numbers and the audit log of every action.
   **Set the bKash/Nagad numbers there first** — sellers see only enabled methods.
-- **Seller:** Seller Dashboard → **Payments** (`/sell/dashboard/payments`).
 
 Collections: `platform_invoices`, `payment_submissions`, `featured_promotions`,
 `payment_config`, `payment_audit_log`, `billing_runs`.

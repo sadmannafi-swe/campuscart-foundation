@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowDown,
@@ -27,6 +27,8 @@ import {
 } from "@shared/types";
 import { SellerShell } from "@/components/seller/SellerShell";
 import { PaymentForm, type PaymentTarget } from "@/components/payments/PaymentForm";
+import { FIRST_MONTH, addMonth, dhakaMonthKey, isMonthKey } from "@/lib/months";
+import { SellerMonthFee } from "@/components/payments/SellerMonthFee";
 import { useCountUp } from "@/components/analytics/Charts";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
@@ -46,9 +48,26 @@ import {
 } from "@/lib/payments";
 import { cn } from "@/lib/utils";
 
+interface PaymentsSearch {
+  /** sales month to show in the monthly fee picker (YYYY-MM) */
+  month?: string | undefined;
+  /** open the payment form for that month straight away (from the dashboard popup) */
+  pay?: boolean | undefined;
+}
+
 export const Route = createFileRoute("/sell/dashboard/payments")({
+  validateSearch: (s: Record<string, unknown>): PaymentsSearch => ({
+    month: isMonthKey(s["month"]) ? s["month"] : undefined,
+    pay: s["pay"] === true || s["pay"] === "1" || s["pay"] === 1 ? true : undefined,
+  }),
   component: SellerPaymentsPage,
 });
+
+/** By default: last month — the newest month whose fee can be paid. */
+const defaultFeeMonth = () => {
+  const prev = addMonth(dhakaMonthKey(), -1);
+  return prev < FIRST_MONTH ? FIRST_MONTH : prev;
+};
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -99,6 +118,21 @@ function SellerPaymentsPage() {
   const { user } = useAuth();
   const { data, isLoading, isError } = useSellerPayments(user?.id);
   const [target, setTarget] = useState<PaymentTarget | null>(null);
+  const search = Route.useSearch();
+  const navigate = useNavigate({ from: "/sell/dashboard/payments" });
+  // Local state answers at once; the URL follows so the choice survives a refresh.
+  const [feeMonth, setFeeMonthState] = useState(() => search.month ?? defaultFeeMonth());
+  const setFeeMonth = (month: string) => {
+    setFeeMonthState(month);
+    void navigate({ search: { month }, replace: true, resetScroll: false });
+  };
+
+  // Coming from the dashboard popup: bring the chosen month into view.
+  useEffect(() => {
+    if (!search.month || !data) return;
+    document.getElementById("pay-bills")?.scrollIntoView({ block: "start" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!data]);
 
   const payInvoice = (inv: PlatformInvoice) =>
     setTarget({
@@ -131,7 +165,19 @@ function SellerPaymentsPage() {
             </div>
           )}
           <FeeExplainer data={data} />
-          <BillsSection data={data} onPay={payInvoice} />
+          <BillsSection
+            data={data}
+            onPay={payInvoice}
+            picker={
+              <SellerMonthFee
+                userId={user?.id}
+                month={feeMonth}
+                onMonthChange={setFeeMonth}
+                autoPay={!!search.pay}
+                onPay={setTarget}
+              />
+            }
+          />
           <PromotionsSection data={data} onPay={setTarget} />
           <HistorySection data={data} />
         </div>
@@ -538,9 +584,11 @@ function FeeCalculator({ initial }: { initial: number }) {
 function BillsSection({
   data,
   onPay,
+  picker,
 }: {
   data: SellerPaymentsOverview;
   onPay: (inv: PlatformInvoice) => void;
+  picker: ReactNode;
 }) {
   const [all, setAll] = useState(false);
   const list = all ? data.invoices : data.invoices.slice(0, 4);
@@ -549,9 +597,11 @@ function BillsSection({
       <SectionTitle
         id="bills-h"
         icon={<Receipt className="size-4" />}
-        title="Monthly bills"
-        hint="One bill per month for the previous month's delivered sales."
+        title="Monthly platform fee"
+        hint="Each month's fee is paid in the next month, from the 1st to the 10th."
       />
+      {picker}
+      <p className="mb-2 mt-4 text-xs font-semibold text-muted-foreground">All your bills</p>
       {data.invoices.length === 0 ? (
         <div className="card-surface px-4 py-8 text-center text-sm text-muted-foreground">
           No bills yet. Your first bill appears on the 1st after a month with delivered sales.

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, CheckCircle2, Copy, Loader2 } from "lucide-react";
+import { CheckCircle2, Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import type { PaymentMethod, PaymentMethodOption } from "@shared/types";
 import {
@@ -23,9 +23,9 @@ export type PaymentTarget =
 
 /**
  * bKash/Nagad payment submission. Store and seller details are attached by the
- * server from the signed-in account, so they're not fields here. The expected amount
- * comes from the server and is prefilled; the seller may change it, and a different
- * amount is shown to them (and flagged for the admin).
+ * server from the signed-in account, so they're not fields here. The amount is the
+ * bill (or package price) from the server and can't be changed: the server records
+ * exactly that amount whatever the browser sends.
  */
 export function PaymentForm({
   target,
@@ -40,7 +40,6 @@ export function PaymentForm({
   const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [sender, setSender] = useState("");
   const [trx, setTrx] = useState("");
-  const [amount, setAmount] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,14 +48,11 @@ export function PaymentForm({
     setMethod(methods[0]?.method ?? null);
     setSender("");
     setTrx("");
-    setAmount(String(target.expected));
     setConfirmed(false);
     setError(null);
   }, [target, methods]);
 
   const receiver = methods.find((m) => m.method === method);
-  const amountNum = Number(amount);
-  const differs = target && amount !== "" && Math.abs(amountNum - target.expected) > 0.001;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -71,7 +67,7 @@ export function PaymentForm({
         method,
         sender_phone: sender,
         trx_id: trx,
-        amount: amountNum,
+        amount: target.expected,
         confirmed,
       });
       toast.success("Payment Submitted — Waiting for Admin Verification.");
@@ -97,9 +93,23 @@ export function PaymentForm({
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="rounded-xl bg-bloom-soft p-3 text-center">
               <p className="text-xs font-medium text-muted-foreground">Amount to send</p>
-              <p className="font-display text-2xl font-semibold">
-                {formatPrice(target?.expected ?? 0)}
-              </p>
+              <div className="flex items-center justify-center gap-2">
+                <p className="font-display text-2xl font-semibold" data-testid="pay-amount">
+                  {formatPrice(target?.expected ?? 0)}
+                </p>
+                <button
+                  type="button"
+                  aria-label="Copy amount"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(String(target?.expected ?? ""));
+                    toast.success("Amount copied");
+                  }}
+                  className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-surface hover:text-foreground"
+                >
+                  <Copy className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">Send exactly this amount.</p>
             </div>
 
             <fieldset>
@@ -183,29 +193,6 @@ export function PaymentForm({
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="pay-amount">Amount you sent (৳)</Label>
-              <Input
-                id="pay-amount"
-                type="number"
-                inputMode="decimal"
-                min="1"
-                step="0.01"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="text-base"
-                required
-              />
-              {differs && target && (
-                <p className="flex items-start gap-1.5 text-xs text-warning-foreground">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  This is {formatPrice(Math.abs(amountNum - target.expected))}{" "}
-                  {amountNum > target.expected ? "more" : "less"} than the expected{" "}
-                  {formatPrice(target.expected)}. The admin will check the amount received.
-                </p>
-              )}
-            </div>
-
             <label className="flex items-start gap-2.5 rounded-xl bg-muted/60 p-3 text-sm">
               <Checkbox
                 checked={confirmed}
@@ -213,7 +200,7 @@ export function PaymentForm({
                 className="mt-0.5"
               />
               <span>
-                I have sent {amount ? formatPrice(amountNum) : "the money"} to the{" "}
+                I have sent {formatPrice(target?.expected ?? 0)} to the{" "}
                 {receiver
                   ? `${methodLabel(receiver.method)} number ${receiver.number}`
                   : "number above"}

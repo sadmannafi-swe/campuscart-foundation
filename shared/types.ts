@@ -764,6 +764,86 @@ export interface MonthlySales {
   invoice: PlatformInvoice | null;
 }
 
+/**
+ * A month's platform fee as sellers and admins see it:
+ * - upcoming: the sales month is still running (or hasn't started), so the fee can't be paid yet;
+ * - due: payable now (from the 1st of the next month until the end of the 10th);
+ * - pending_verification: a payment was submitted and waits for an admin (not paid yet);
+ * - paid: an admin verified the payment;
+ * - overdue: unpaid after the deadline;
+ * - no_fee: nothing to pay (no eligible sales, the free launch month, or before the store existed);
+ * - waived: an admin waived the fee.
+ */
+export type MonthlyFeeStatus =
+  "upcoming" | "due" | "pending_verification" | "paid" | "overdue" | "no_fee" | "waived";
+
+export interface SellerFeeMonth {
+  month: string; // YYYY-MM sales month (Dhaka)
+  billable: boolean;
+  eligible_sales: number;
+  order_count: number;
+  commission_percent: number;
+  /** the fee (an estimate while the month is still running) */
+  fee: number;
+  status: MonthlyFeeStatus;
+  /** true only when the seller can submit a payment right now */
+  payable: boolean;
+  /** first instant payment is accepted: 00:00 on the 1st of the next month, Dhaka */
+  payable_from: string;
+  /** exclusive end of the deadline: 00:00 on the 11th of the next month, Dhaka */
+  due_at: string;
+  /** what to tell the seller (why they can't pay, why there's no fee, …) */
+  message: string | null;
+  invoice: PlatformInvoice | null;
+  /** the latest payment submitted for this month's bill */
+  submission: SellerPaymentSubmission | null;
+}
+
+/** Unpaid platform fees the seller must pay now, oldest first (for the dashboard popup). */
+export interface SellerOutstandingFees {
+  fees: SellerFeeMonth[];
+  total: number;
+}
+
+export interface AdminMonthlyFeeRow {
+  store_id: string;
+  store_name: string;
+  seller_id: string;
+  seller_name: string;
+  store_status: StoreStatus;
+  fee_suspended: boolean;
+  eligible_sales: number;
+  order_count: number;
+  fee: number;
+  status: MonthlyFeeStatus;
+  invoice_id: string | null;
+  paid_at: string | null;
+  paid_amount: number | null;
+  /** the payment shown: the verified one when paid, else the latest submitted */
+  submission: AdminPaymentSubmission | null;
+}
+
+export interface AdminMonthlyFees {
+  month: string;
+  /** false while the sales month is still running (fees are estimates, nothing payable) */
+  closed: boolean;
+  payable_from: string;
+  due_at: string;
+  rows: AdminMonthlyFeeRow[];
+  summary: {
+    sellers_with_sales: number;
+    fees_generated: number;
+    fees_collected: number;
+    paid_count: number;
+    fees_unpaid: number;
+    unpaid_count: number;
+    fees_pending: number;
+    pending_count: number;
+    overdue_count: number;
+    no_fee_count: number;
+  };
+}
+
 export interface PaymentAuditEntry {
   id: string;
   actor_id: string;

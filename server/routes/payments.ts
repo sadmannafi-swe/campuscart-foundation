@@ -12,8 +12,14 @@ import { Router } from "express";
 import { z } from "zod";
 import {
   BILLING_START_MONTH,
+  PLATFORM_FEE_PERCENT,
   PROMOTION_PACKAGES,
+  type AdminMonthlyFeeRow,
+  type AdminMonthlyFees,
   type AdminPaymentsOverview,
+  type MonthlyFeeStatus,
+  type SellerFeeMonth,
+  type SellerOutstandingFees,
   type SellerFeaturing,
   type AdminPaymentSubmission,
   type AdminPromotion,
@@ -38,6 +44,9 @@ import {
   invoiceToApi,
   isMonthKey,
   money,
+  deadlineLabel,
+  dueAt,
+  invoiceStoreMonth,
   monthEnd,
   monthKeyOf,
   monthLabel,
@@ -211,6 +220,110 @@ async function monthSummary(store: StoreDoc, key: string, now: Date): Promise<Mo
   };
 }
 
+// ---- Monthly fee status (shared by the seller and admin views) -------------------------
+
+export const CANT_PAY_YET =
+  "You cannot pay this month's platform fee yet. Payment will be available next month.";
+
+/** A closed month's bill → the status people see. */
+function invoiceFeeStatus(inv: {
+  display_status: PaymentDisplayStatus;
+  overdue: boolean;
+  fee: number;
+}): MonthlyFeeStatus {
+  switch (inv.display_status) {
+    case "paid":
+      return "paid";
+    case "waived":
+      return "waived";
+    case "submitted":
+      return "pending_verification";
+    case "not_due":
+      return "no_fee";
+    default:
+      if (inv.fee <= 0) return "no_fee";
+      return inv.overdue ? "overdue" : "due";
+  }
+}
+
+/**
+ * Status of one month for one store, decided here (never by the browser):
+ * months before billing starts and months the store didn't exist → No fee; the
+ * running month and later → Upcoming (never payable); a closed month → its bill.
+ */
+function monthStatus(
+  key: string,
+  now: Date,
+  billable: boolean,
+  invoice: { display_status: PaymentDisplayStatus; overdue: boolean; fee: number } | null,
+): { status: MonthlyFeeStatus; message: string | null } {
+  const current = monthKeyOf(now);
+  if (key < BILLING_START_MONTH)
+    return {
+      status: "no_fee",
+      message:
+        key === addMonths(BILLING_START_MONTH, -1)
+          ? `${monthLabel(key)} is CampusCart's free launch month — no platform fee.`
+          : `No platform fee before ${monthLabel(BILLING_START_MONTH)}.`,
+    };
+  if (!billable) return { status: "no_fee", message: "Your store wasn't open in this month." };
+  if (key === current) return { status: "upcoming", message: CANT_PAY_YET };
+  if (key > current)
+    return {
+      status: "upcoming",
+      message: `This month hasn't started yet. Its fee can be paid from 1 ${monthLabel(addMonths(key, 1))}.`,
+    };
+  if (!invoice)
+    return { status: "no_fee", message: "No eligible sales in this month — nothing to pay." };
+  const status = invoiceFeeStatus(invoice);
+  const message =
+    status === "no_fee"
+      ? "No eligible sales in this month — nothing to pay."
+      : status === "overdue"
+        ? `The deadline (${deadlineLabel(key)}) has passed. Pay now to keep your store published.`
+        : status === "pending_verification"
+          ? "Your payment is waiting for CampusCart to verify it. It isn't marked paid until then."
+          : status === "waived"
+            ? "CampusCart waived this fee."
+            : null;
+  return { status, message };
+}
+
+/** One month of one store's platform fee, for the seller. */
+async function sellerFeeMonth(store: StoreDoc, key: string, now: Date): Promise<SellerFeeMonth> {
+  let summary = await monthSummary(store, key, now);
+  // A closed, billable month should always have its bill: create it now if the
+  // monthly job hasn't reached this store yet (idempotent — one bill per month).
+  if (!summary.invoice && summary.billable && key < monthKeyOf(now) && key >= BILLING_START_MONTH) {
+    await invoiceStoreMonth(store, key);
+    summary = await monthSummary(store, key, now);
+  }
+  const { status, message } = monthStatus(key, now, summary.billable, summary.invoice);
+  const sub = summary.invoice
+    ? await col
+        .paymentSubmissions()
+        .find({ invoice_id: summary.invoice.id })
+        .sort({ submitted_at: -1 })
+        .limit(1)
+        .next()
+    : null;
+  return {
+    month: key,
+    billable: summary.billable && key >= BILLING_START_MONTH,
+    eligible_sales: summary.eligible_sales,
+    order_count: summary.order_count,
+    commission_percent: summary.invoice?.commission_percent ?? PLATFORM_FEE_PERCENT,
+    fee: key < BILLING_START_MONTH ? 0 : summary.fee,
+    status,
+    payable: (status === "due" || status === "overdue") && !!summary.invoice,
+    payable_from: monthEnd(key).toISOString(),
+    due_at: dueAt(key).toISOString(),
+    message,
+    invoice: summary.invoice,
+    submission: sub ? sellerSubmission(sub) : null,
+  };
+}
+
 // ---- Seller ------------------------------------------------------------------------------
 
 export const sellerPaymentsRouter = Router();
@@ -259,6 +372,34 @@ sellerPaymentsRouter.get("/payments", async (req, res) => {
     promotions: promotions.map((p) => promotionToApi(p, names, now)),
     submissions: submissions.map(sellerSubmission),
   };
+  res.json(out);
+});
+
+/** One month's fee, chosen with the Month/Year selectors. */
+sellerPaymentsRouter.get("/payments/month", async (req, res) => {
+  const store = await myStore(me(req).id);
+  const month = req.query["month"];
+  if (!isMonthKey(month) || month < "2020-01" || month > "2100-12")
+    throw badRequest("Choose a month and year.");
+  await sweepQuietly();
+  res.json(await sellerFeeMonth(store, month, new Date()));
+});
+
+/** Platform fees to pay now (due or overdue, not waiting for verification), oldest first. */
+sellerPaymentsRouter.get("/payments/outstanding", async (req, res) => {
+  const store = await myStore(me(req).id);
+  await sweepQuietly();
+  const now = new Date();
+  const bills = await col
+    .invoices()
+    .find({ store_id: store._id, status: { $in: ["pending", "rejected"] }, fee: { $gt: 0 } })
+    .sort({ billing_month: 1 })
+    .limit(24)
+    .toArray();
+  const fees = (
+    await Promise.all(bills.map((b) => sellerFeeMonth(store, b.billing_month, now)))
+  ).filter((f) => f.payable);
+  const out: SellerOutstandingFees = { fees, total: money(fees.reduce((n, f) => n + f.fee, 0)) };
   res.json(out);
 });
 
@@ -422,7 +563,8 @@ const submitSchema = z.object({
   method: z.enum(["bkash", "nagad"]),
   sender_phone: z.string().trim().max(20),
   trx_id: z.string().trim().max(40),
-  amount: z.number().positive("Enter the amount you sent").max(1_000_000),
+  /** ignored: the amount is always the bill / package price, set here */
+  amount: z.number().positive().max(1_000_000).optional(),
   confirmed: z.literal(true, {
     errorMap: () => ({ message: "Please confirm that you have sent the money." }),
   }),
@@ -454,6 +596,9 @@ sellerPaymentsRouter.post("/payments", async (req, res) => {
       throw new HttpError(409, "A payment for this fee is already waiting for verification.");
     if (invoice.status !== "pending" && invoice.status !== "rejected")
       throw new HttpError(409, "This platform fee doesn't need a payment.");
+    if (invoice.fee <= 0) throw new HttpError(409, "There is no fee to pay for this month.");
+    // No same-month payment: bills exist only for months that have ended (the monthly
+    // job and sellerFeeMonth bill closed months only), so the running month has none.
   } else {
     if (!body.promotion_id) throw badRequest("Choose the promotion you are paying for.");
     promo = await col.promotions().findOne({ _id: body.promotion_id, store_id: store._id });
@@ -486,7 +631,8 @@ sellerPaymentsRouter.post("/payments", async (req, res) => {
     receiver_number: option.number,
     trx_id: trx,
     expected_amount: invoice ? invoice.fee : promo!.price,
-    submitted_amount: money(body.amount),
+    // never what the browser says: the bill or the package price
+    submitted_amount: invoice ? invoice.fee : promo!.price,
     status: "pending_verification",
     open_key: obligation,
     trx_key: `${body.method}:${trx}`,
@@ -652,6 +798,101 @@ adminPaymentsRouter.get("/overview", async (_req, res) => {
     stores: rows,
     pending_count: pending.length,
     revenue,
+  };
+  res.json(out);
+});
+
+/** Every seller's platform fee for one month: the admin's monthly tracking table. */
+adminPaymentsRouter.get("/monthly", async (req, res) => {
+  const month = req.query["month"];
+  if (!isMonthKey(month) || month < "2020-01" || month > "2100-12")
+    throw badRequest("Choose a month and year.");
+  await sweepQuietly();
+  const now = new Date();
+  const closed = month < monthKeyOf(now);
+  const [stores, invoices, sales] = await Promise.all([
+    col
+      .stores()
+      .find({ created_at: { $lt: monthEnd(month) } })
+      .sort({ name: 1 })
+      .limit(5000)
+      .toArray(),
+    col.invoices().find({ billing_month: month }).toArray(),
+    salesByStore(monthStart(month), monthEnd(month)),
+  ]);
+  const invByStore = new Map(invoices.map((i) => [i.store_id, i]));
+  const [sellers, subs] = await Promise.all([
+    col
+      .sellers()
+      .find(
+        { _id: { $in: [...new Set(stores.map((s) => s.seller_id))] } },
+        { projection: { full_name: 1 } },
+      )
+      .toArray(),
+    col
+      .paymentSubmissions()
+      .find({ invoice_id: { $in: invoices.map((i) => i._id) } })
+      .sort({ submitted_at: -1 })
+      .toArray(),
+  ]);
+  const sellerName = new Map(sellers.map((s) => [s._id, s.full_name]));
+  const noNames = new Map<string, string>();
+  const rows: AdminMonthlyFeeRow[] = [];
+  for (const store of stores) {
+    const inv = invByStore.get(store._id);
+    // Stores that never opened and have no bill aren't sellers for this month.
+    if (!inv && store.status !== "approved" && store.status !== "suspended") continue;
+    const period = billingPeriod(store.created_at, month);
+    const apiInv = inv ? invoiceToApi(inv, now) : null;
+    const { status } = monthStatus(month, now, !!period, apiInv);
+    const liveSales = sales.get(store._id) ?? 0;
+    const forInvoice = inv ? subs.filter((x) => x.invoice_id === inv._id) : [];
+    const shown =
+      forInvoice.find((x) => x.status === "confirmed") ??
+      forInvoice.find((x) => x.status === "pending_verification") ??
+      forInvoice[0] ??
+      null;
+    rows.push({
+      store_id: store._id,
+      store_name: store.name,
+      seller_id: store.seller_id,
+      seller_name: sellerName.get(store.seller_id) ?? "Seller",
+      store_status: store.status,
+      fee_suspended: !!store.fee_suspension,
+      eligible_sales: inv?.eligible_sales ?? liveSales,
+      order_count: inv?.order_count ?? 0,
+      fee: inv?.fee ?? (period && month >= BILLING_START_MONTH ? feeFor(liveSales) : 0),
+      status,
+      invoice_id: inv?._id ?? null,
+      paid_at: inv?.paid_at?.toISOString() ?? null,
+      paid_amount: inv?.paid_amount ?? null,
+      submission: shown ? adminSubmission(shown, noNames) : null,
+    });
+  }
+  const sum = (xs: AdminMonthlyFeeRow[], f: (r: AdminMonthlyFeeRow) => number) =>
+    money(xs.reduce((n, r) => n + f(r), 0));
+  const by = (st: MonthlyFeeStatus[]) => rows.filter((r) => st.includes(r.status));
+  const paid = by(["paid"]);
+  const unpaid = by(["due", "overdue"]);
+  const pending = by(["pending_verification"]);
+  const out: AdminMonthlyFees = {
+    month,
+    closed,
+    payable_from: monthEnd(month).toISOString(),
+    due_at: dueAt(month).toISOString(),
+    rows,
+    summary: {
+      sellers_with_sales: rows.filter((r) => r.eligible_sales > 0).length,
+      fees_generated: closed ? sum(rows, (r) => (r.status === "upcoming" ? 0 : r.fee)) : 0,
+      fees_collected: sum(paid, (r) => r.paid_amount ?? r.fee),
+      paid_count: paid.length,
+      fees_unpaid: sum(unpaid, (r) => r.fee),
+      unpaid_count: unpaid.length,
+      fees_pending: sum(pending, (r) => r.fee),
+      pending_count: pending.length,
+      overdue_count: by(["overdue"]).length,
+      no_fee_count: by(["no_fee"]).length,
+    },
   };
   res.json(out);
 });

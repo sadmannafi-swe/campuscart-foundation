@@ -193,7 +193,10 @@ export { monthLabel };
 // ---- Invoices -------------------------------------------------------------------------
 
 /** Generate (once) the invoice of one store for one closed month. Returns it if new. */
-async function invoiceStoreMonth(store: StoreDoc, key: string): Promise<PlatformInvoiceDoc | null> {
+export async function invoiceStoreMonth(
+  store: StoreDoc,
+  key: string,
+): Promise<PlatformInvoiceDoc | null> {
   const period = billingPeriod(store.created_at, key);
   if (!period) return null;
   const { sales, orders } = await eligibleSales(store._id, period.start, period.end);
@@ -466,13 +469,33 @@ const SWEEP_EVERY_MS = 5 * 60_000;
  * the cron; payment pages also call it (at most every few minutes per instance) so
  * nothing waits for the next cron if it was delayed.
  */
-export async function runBillingSweep(now = new Date(), opts: { force?: boolean } = {}) {
+type SweepResult = { invoices: number; overdue: number; expired: number };
+let inflight: Promise<SweepResult> | null = null;
+
+export async function runBillingSweep(
+  now = new Date(),
+  opts: { force?: boolean } = {},
+): Promise<SweepResult | null> {
+  // A sweep already running (e.g. two dashboard requests at once): wait for it, so the
+  // caller never reads bills before this month's have been created.
+  if (inflight && !opts.force) {
+    await inflight.catch(() => null);
+    return null;
+  }
   if (!opts.force && Date.now() - lastSweep < SWEEP_EVERY_MS) return null;
   lastSweep = Date.now();
-  const invoices = await generateInvoices(now);
-  const overdue = await markOverdue(now);
-  const expired = await expirePromotions(now);
-  return { invoices, overdue, expired };
+  const run = (async () => {
+    const invoices = await generateInvoices(now);
+    const overdue = await markOverdue(now);
+    const expired = await expirePromotions(now);
+    return { invoices, overdue, expired };
+  })();
+  inflight = run;
+  try {
+    return await run;
+  } finally {
+    if (inflight === run) inflight = null;
+  }
 }
 
 /** Test helper: allow the next sweep to run immediately. */

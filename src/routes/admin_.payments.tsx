@@ -11,13 +11,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  AdminMonthlyFeeRow,
   AdminRevenue,
   AdminPaymentSubmission,
   AdminStorePaymentRow,
   PaymentDisplayStatus,
   PlatformInvoice,
+  MonthlyFeeStatus,
   SubmissionStatus,
 } from "@shared/types";
+import { MonthPicker } from "@/components/payments/MonthPicker";
+import { FIRST_MONTH, addMonth, dhakaMonthKey } from "@/lib/months";
 import { AdminGate } from "@/components/admin/AdminGate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +39,7 @@ import { formatPrice } from "@/lib/format";
 import {
   dhakaDate,
   dhakaDateTime,
+  feeStatusMeta,
   lastDay,
   methodLabel,
   monthName,
@@ -43,6 +48,7 @@ import {
   promotionStatusMeta,
   submissionStatusMeta,
   useAdminAudit,
+  useAdminMonthlyFees,
   useAdminPaymentActions,
   useAdminPaymentConfig,
   useAdminPaymentsOverview,
@@ -84,10 +90,10 @@ function Chip({ className, children }: { className: string; children: React.Reac
   );
 }
 
-type Tab = "pending" | "stores" | "promotions" | "config" | "audit";
+type Tab = "monthly" | "pending" | "stores" | "promotions" | "config" | "audit";
 
 function PaymentsAdmin() {
-  const [tab, setTab] = useState<Tab>("pending");
+  const [tab, setTab] = useState<Tab>("monthly");
   const [storeId, setStoreId] = useState<string | null>(null);
   const { data: overview } = useAdminPaymentsOverview();
   const { runBilling } = useAdminPaymentActions();
@@ -97,6 +103,7 @@ function PaymentsAdmin() {
     !(config.bkash_enabled && config.bkash_number) &&
     !(config.nagad_enabled && config.nagad_number);
   const tabs: Array<{ id: Tab; label: string }> = [
+    { id: "monthly", label: "Monthly fees" },
     {
       id: "pending",
       label: `Pending verification${overview?.pending_count ? ` (${overview.pending_count})` : ""}`,
@@ -186,6 +193,7 @@ function PaymentsAdmin() {
         </div>
 
         <div className="mt-4">
+          {tab === "monthly" && <MonthlyFeesPanel onOpenStore={setStoreId} />}
           {tab === "pending" && <SubmissionsPanel onOpenStore={setStoreId} />}
           {tab === "stores" && <StoresPanel onOpenStore={setStoreId} />}
           {tab === "promotions" && <PromotionsPanel onOpenStore={setStoreId} />}
@@ -195,6 +203,361 @@ function PaymentsAdmin() {
       </div>
       <StoreDetail storeId={storeId} onClose={() => setStoreId(null)} />
     </div>
+  );
+}
+
+// ---- Monthly platform fees ---------------------------------------------------------------
+
+const MONTHLY_FILTERS: Array<[string, string, MonthlyFeeStatus[] | null]> = [
+  ["all", "All Sellers", null],
+  ["paid", "Paid", ["paid"]],
+  ["unpaid", "Unpaid", ["due", "overdue"]],
+  ["pending", "Pending Verification", ["pending_verification"]],
+  ["overdue", "Overdue", ["overdue"]],
+  ["no_fee", "No Fee", ["no_fee", "waived"]],
+];
+
+const defaultAdminMonth = () => {
+  const prev = addMonth(dhakaMonthKey(), -1);
+  return prev < FIRST_MONTH ? FIRST_MONTH : prev;
+};
+
+/** Every seller's fee for a chosen month: totals, status filters and the review action. */
+function MonthlyFeesPanel({ onOpenStore }: { onOpenStore: (id: string) => void }) {
+  const [month, setMonth] = useState(defaultAdminMonth);
+  const [filter, setFilter] = useState("all");
+  const [q, setQ] = useState("");
+  const [review, setReview] = useState<AdminMonthlyFeeRow | null>(null);
+  const { data, isLoading, isError, isFetching } = useAdminMonthlyFees(month);
+  const ready = data && data.month === month;
+  const rows = ready ? data.rows : [];
+  const want = MONTHLY_FILTERS.find((f) => f[0] === filter)?.[2] ?? null;
+  const needle = q.trim().toLowerCase();
+  const shown = rows.filter(
+    (r) =>
+      (!want || want.includes(r.status)) &&
+      (!needle ||
+        r.store_name.toLowerCase().includes(needle) ||
+        r.seller_name.toLowerCase().includes(needle) ||
+        r.seller_id.toLowerCase().includes(needle) ||
+        (r.submission?.trx_id ?? "").toLowerCase().includes(needle)),
+  );
+  // Close the review once the payment is approved or rejected (the list refetches).
+  useEffect(() => {
+    if (!review || !ready) return;
+    const now = rows.find((r) => r.store_id === review.store_id);
+    if (now?.status !== "pending_verification") setReview(null);
+  }, [rows, review, ready]);
+  const count = (st: MonthlyFeeStatus[] | null) =>
+    st ? rows.filter((r) => st.includes(r.status)).length : rows.length;
+  const sm = ready ? data.summary : null;
+  const lastDayOfDeadline = ready
+    ? dhakaDate(new Date(new Date(data.due_at).getTime() - 1).toISOString())
+    : "";
+
+  return (
+    <section data-testid="monthly-fees" className="space-y-4">
+      <div className="card-surface flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold">Platform fees for {monthName(month)} sales</p>
+          <p className="text-xs text-muted-foreground">
+            {!ready
+              ? "Loading…"
+              : data.closed
+                ? `Payable 1–10 ${monthName(addMonth(month, 1))} · deadline ${lastDayOfDeadline}`
+                : "This month is still running — fees are estimates and nobody can pay yet."}
+          </p>
+        </div>
+        <MonthPicker idPrefix="adm-fee" value={month} onChange={setMonth} className="sm:w-80" />
+      </div>
+
+      {isError && (
+        <p className="card-surface p-6 text-center text-sm text-destructive">
+          Couldn't load this month.
+        </p>
+      )}
+
+      {sm && (
+        <div
+          className={cn(
+            "grid grid-cols-2 gap-3 transition-opacity sm:grid-cols-3 lg:grid-cols-6",
+            isFetching && "opacity-70",
+          )}
+          data-testid="monthly-summary"
+        >
+          <SummaryTile label="Sellers with sales" value={String(sm.sellers_with_sales)} />
+          <SummaryTile label="Fees generated" value={formatPrice(sm.fees_generated)} />
+          <SummaryTile
+            label={`Collected · ${sm.paid_count}`}
+            value={formatPrice(sm.fees_collected)}
+            tone="text-accent"
+          />
+          <SummaryTile
+            label={`Unpaid · ${sm.unpaid_count}`}
+            value={formatPrice(sm.fees_unpaid)}
+            tone="text-destructive"
+          />
+          <SummaryTile
+            label={`Pending verification · ${sm.pending_count}`}
+            value={formatPrice(sm.fees_pending)}
+            tone="text-basha"
+          />
+          <SummaryTile
+            label="Overdue sellers"
+            value={String(sm.overdue_count)}
+            tone={sm.overdue_count ? "text-destructive" : undefined}
+          />
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filter sellers">
+          {MONTHLY_FILTERS.map(([id, label, st]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
+              className={cn(
+                "shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                filter === id
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-surface hover:bg-muted",
+              )}
+            >
+              {label} <span className="opacity-70">{ready ? count(st) : ""}</span>
+            </button>
+          ))}
+        </div>
+        <div className="relative sm:ml-auto sm:w-64">
+          <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Store, seller, ID or TrxID"
+            className="h-9 pl-8 text-sm"
+            aria-label="Search sellers"
+          />
+        </div>
+      </div>
+
+      {isLoading && !ready ? (
+        <div className="card-surface h-48 animate-pulse" />
+      ) : ready && shown.length === 0 ? (
+        <p className="card-surface p-6 text-center text-sm text-muted-foreground">
+          No sellers match this filter for {monthName(month)}.
+        </p>
+      ) : (
+        <>
+          {/* phones: one card per seller */}
+          <ul className="space-y-2 md:hidden" data-testid="monthly-cards">
+            {shown.map((r) => (
+              <li key={r.store_id} className="card-surface p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenStore(r.store_id)}
+                    className="min-w-0 text-left"
+                  >
+                    <p className="truncate text-sm font-semibold">{r.store_name}</p>
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {r.seller_name} · ID {r.seller_id.slice(0, 8)}
+                    </p>
+                  </button>
+                  <FeeChip status={r.status} />
+                </div>
+                <dl className="mt-2.5 grid grid-cols-3 gap-2 text-xs">
+                  <MiniFact label="Sales" value={formatPrice(r.eligible_sales)} />
+                  <MiniFact label="Fee (5%)" value={formatPrice(r.fee)} strong />
+                  <MiniFact label="Paid on" value={r.paid_at ? dhakaDate(r.paid_at) : "—"} />
+                </dl>
+                {r.submission && (
+                  <p className="mt-2 truncate text-[11px] text-muted-foreground">
+                    {methodLabel(r.submission.method)} · TrxID{" "}
+                    <span className="font-mono font-semibold text-foreground">
+                      {r.submission.trx_id}
+                    </span>
+                  </p>
+                )}
+                <RowAction
+                  r={r}
+                  onReview={setReview}
+                  onOpenStore={onOpenStore}
+                  className="mt-2.5 w-full"
+                />
+              </li>
+            ))}
+          </ul>
+
+          {/* tablets and up: the full table */}
+          <div className="card-surface hidden overflow-x-auto md:block">
+            <table className="w-full text-sm" data-testid="monthly-table">
+              <thead className="bg-muted/50 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2.5 font-semibold">Seller / Store</th>
+                  <th className="px-3 py-2.5 font-semibold">Seller ID</th>
+                  <th className="px-3 py-2.5 text-right font-semibold">Eligible sales</th>
+                  <th className="px-3 py-2.5 text-right font-semibold">Fee (5%)</th>
+                  <th className="px-3 py-2.5 font-semibold">Status</th>
+                  <th className="px-3 py-2.5 font-semibold">Deadline</th>
+                  <th className="px-3 py-2.5 font-semibold">Paid on</th>
+                  <th className="px-3 py-2.5 font-semibold">Method</th>
+                  <th className="px-3 py-2.5 font-semibold">TrxID</th>
+                  <th className="px-3 py-2.5 font-semibold">
+                    <span className="sr-only">Action</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {shown.map((r) => (
+                  <tr key={r.store_id} data-store={r.store_id} className="hover:bg-muted/30">
+                    <td className="max-w-48 px-3 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenStore(r.store_id)}
+                        className="block max-w-full truncate text-left font-semibold hover:text-primary"
+                      >
+                        {r.store_name}
+                      </button>
+                      <span className="block truncate text-[11px] text-muted-foreground">
+                        {r.seller_name}
+                        {r.fee_suspended && " · unpublished (unpaid fee)"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px]" title={r.seller_id}>
+                      {r.seller_id.slice(0, 8)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">
+                      {formatPrice(r.eligible_sales)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                      {formatPrice(r.fee)}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <FeeChip status={r.status} />
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-xs">
+                      {r.fee > 0 ? lastDayOfDeadline : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-xs">
+                      {r.paid_at ? dhakaDate(r.paid_at) : "—"}
+                    </td>
+                    <td className="px-3 py-2.5 text-xs">
+                      {r.submission ? methodLabel(r.submission.method) : "—"}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px]">
+                      {r.submission?.trx_id ?? "—"}
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <RowAction r={r} onReview={setReview} onOpenStore={onOpenStore} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <Sheet open={!!review} onOpenChange={(o) => !o && setReview(null)}>
+        <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+          <SheetHeader>
+            <SheetTitle>Review payment</SheetTitle>
+            <SheetDescription>
+              {review ? `${review.store_name} · ${monthName(month)} platform fee` : ""}
+            </SheetDescription>
+          </SheetHeader>
+          {review?.submission && (
+            <ul className="mt-4">
+              <SubmissionCard
+                key={review.submission.id + review.submission.status}
+                s={review.submission}
+                onOpenStore={(id) => {
+                  setReview(null);
+                  onOpenStore(id);
+                }}
+              />
+            </ul>
+          )}
+        </SheetContent>
+      </Sheet>
+    </section>
+  );
+}
+
+function FeeChip({ status }: { status: MonthlyFeeStatus }) {
+  const meta = feeStatusMeta[status];
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold",
+        meta.className,
+      )}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+function SummaryTile({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone?: string | undefined;
+}) {
+  return (
+    <div className="card-surface p-3">
+      <p className={cn("font-display text-lg font-semibold tabular-nums", tone)}>{value}</p>
+      <p className="text-[11px] leading-tight text-muted-foreground">{label}</p>
+    </div>
+  );
+}
+
+function MiniFact({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className="rounded-lg bg-muted/40 px-2 py-1.5">
+      <dt className="text-[10px] text-muted-foreground">{label}</dt>
+      <dd className={cn("tabular-nums", strong ? "font-display font-semibold" : "font-medium")}>
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+function RowAction({
+  r,
+  onReview,
+  onOpenStore,
+  className,
+}: {
+  r: AdminMonthlyFeeRow;
+  onReview: (r: AdminMonthlyFeeRow) => void;
+  onOpenStore: (id: string) => void;
+  className?: string;
+}) {
+  if (r.status === "pending_verification" && r.submission)
+    return (
+      <Button
+        size="sm"
+        className={className}
+        onClick={() => onReview(r)}
+        data-testid="review-payment"
+      >
+        Review payment
+      </Button>
+    );
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className={className}
+      onClick={() => onOpenStore(r.store_id)}
+    >
+      Details
+    </Button>
   );
 }
 

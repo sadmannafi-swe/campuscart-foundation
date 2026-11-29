@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { SellerAnalytics } from "@shared/analytics";
 import { SellerShell, StoreAvatar } from "@/components/seller/SellerShell";
+import { UnpaidFeePopup } from "@/components/seller/UnpaidFeePopup";
 import { Delta, TrendChart, taka, useCountUp } from "@/components/analytics/Charts";
 import { storeStatusMeta, useSellerAccount, useSellerProducts } from "@/lib/seller";
 import { useAuth } from "@/lib/auth";
@@ -68,6 +69,7 @@ function DashboardOverview() {
 
   return (
     <SellerShell title="Dashboard">
+      {store && <UnpaidFeePopup userId={user?.id} />}
       <div className="flex items-center gap-3">
         <StoreAvatar
           logoPath={store?.logo_path ?? null}

@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  AdminMonthlyFees,
   AdminPaymentsOverview,
   AdminPaymentSubmission,
   AdminPromotion,
   AdminStorePayments,
+  MonthlyFeeStatus,
   MonthlySales,
   PaymentAuditEntry,
   PaymentConfig,
@@ -11,6 +13,8 @@ import type {
   PaymentMethod,
   PromotionStatus,
   SellerFeaturing,
+  SellerFeeMonth,
+  SellerOutstandingFees,
   SellerPaymentsOverview,
   SellerPaymentSubmission,
   SellerPromotion,
@@ -66,6 +70,17 @@ export const paymentStatusMeta: Record<PaymentDisplayStatus, { label: string; cl
     waived: { label: "Waived", className: "bg-muted text-muted-foreground" },
   };
 
+/** The five statuses sellers and admins see for a month's platform fee (+ the two in between). */
+export const feeStatusMeta: Record<MonthlyFeeStatus, { label: string; className: string }> = {
+  upcoming: { label: "Upcoming", className: "bg-muted text-muted-foreground" },
+  due: { label: "Due", className: "bg-warning/15 text-warning-foreground" },
+  pending_verification: { label: "Pending verification", className: "bg-basha-soft text-basha" },
+  paid: { label: "Paid", className: "bg-accent-soft text-accent" },
+  overdue: { label: "Overdue", className: "bg-destructive/10 text-destructive" },
+  no_fee: { label: "No fee", className: "bg-muted text-muted-foreground" },
+  waived: { label: "Waived", className: "bg-muted text-muted-foreground" },
+};
+
 export const submissionStatusMeta: Record<SubmissionStatus, { label: string; className: string }> =
   {
     pending_verification: {
@@ -107,6 +122,25 @@ export function useSellerPayments(userId: string | undefined) {
     enabled: !!userId,
     refetchInterval: 60_000,
     queryFn: () => api<SellerPaymentsOverview>("/seller/payments"),
+  });
+}
+
+/** One month's fee, as picked with the Month/Year selectors. */
+export function useSellerFeeMonth(userId: string | undefined, month: string | null) {
+  return useQuery({
+    queryKey: ["seller-payments", "month", userId, month],
+    enabled: !!userId && !!month,
+    queryFn: () => api<SellerFeeMonth>(`/seller/payments/month?month=${month}`),
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** Unpaid fees from previous months (oldest first) — drives the dashboard popup. */
+export function useSellerOutstandingFees(userId: string | undefined) {
+  return useQuery({
+    queryKey: ["seller-payments", "outstanding", userId],
+    enabled: !!userId,
+    queryFn: () => api<SellerOutstandingFees>("/seller/payments/outstanding"),
   });
 }
 
@@ -176,6 +210,14 @@ export function useAdminPaymentsOverview() {
     queryKey: ["admin-payments", "overview"],
     refetchInterval: 30_000,
     queryFn: () => api<AdminPaymentsOverview>("/admin/payments/overview"),
+  });
+}
+
+export function useAdminMonthlyFees(month: string) {
+  return useQuery({
+    queryKey: ["admin-payments", "monthly", month],
+    queryFn: () => api<AdminMonthlyFees>(`/admin/payments/monthly?month=${month}`),
+    placeholderData: (prev) => prev,
   });
 }
 

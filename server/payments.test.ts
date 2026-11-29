@@ -338,14 +338,14 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     expect(noConfirm.status).toBe(400);
   });
 
-  it("flags a different amount, blocks duplicates and other stores' bills", async () => {
+  it("records the bill's exact fee whatever amount is sent, blocks duplicates and other stores' bills", async () => {
     let r = await post(sB, "/api/seller/payments", {
       type: "platform_fee",
       invoice_id: inv[storeB]!.id,
       method: "nagad",
       sender_phone: "01898765432",
       trx_id: "NGD0001X",
-      amount: 200, // expected 250
+      amount: 200, // ignored: the server always records the bill's fee (250)
       confirmed: true,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -390,8 +390,8 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     const b = pending.body.find((s: { id: string }) => s.id === subB);
     expect(b).toMatchObject({
       expected_amount: 250,
-      submitted_amount: 200,
-      amount_difference: -50,
+      submitted_amount: 250,
+      amount_difference: 0,
       seller_email: "b@diu.edu.bd",
       method: "nagad",
       sender_phone: "01898765432",
