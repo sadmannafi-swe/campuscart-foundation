@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Loader2, RotateCcw } from "lucide-react";
+import { Bot, ChevronRight, Loader2, RotateCcw } from "lucide-react";
+import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AUTO_REPLY_MAX, type AutoReplySettings as Settings } from "@shared/sellerPayments";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,7 @@ export function AutoReplySettings() {
   const preview = message.replaceAll("{buyer_name}", "Nadia");
 
   return (
-    <section className="card-surface mb-4 p-4" aria-labelledby="ar-h" data-testid="auto-reply">
+    <section className="card-surface p-4" aria-labelledby="ar-h" data-testid="auto-reply">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary">
@@ -126,5 +127,41 @@ export function AutoReplySettings() {
         </span>
       </div>
     </section>
+  );
+}
+
+/** Compact Auto-Reply entry for the Messages list: shows On/Off, opens the settings page. */
+export function AutoReplyLink() {
+  const { data } = useQuery({
+    queryKey: ["seller-auto-reply"],
+    queryFn: () => api<Saved>("/seller/auto-reply"),
+  });
+  const on = !!data?.enabled;
+  return (
+    <Link
+      to="/sell/dashboard/messages/auto-reply"
+      className="card-surface group mb-3 flex items-center gap-3 px-3 py-2.5 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+      data-testid="auto-reply-link"
+    >
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary">
+        <Bot className="size-4" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1 text-sm font-semibold">Auto-Reply</span>
+      {data && (
+        <span
+          className={
+            on
+              ? "rounded-full bg-accent/12 px-2 py-0.5 text-[11px] font-bold text-accent"
+              : "rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground"
+          }
+        >
+          {on ? "On" : "Off"}
+        </span>
+      )}
+      <ChevronRight
+        className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+        aria-hidden="true"
+      />
+    </Link>
   );
 }

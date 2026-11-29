@@ -69,6 +69,7 @@ import { Route as SellDashboardSettingsRouteImport } from './routes/sell.dashboa
 import { Route as SellDashboardStoreRouteImport } from './routes/sell.dashboard.store'
 import { Route as BloodRequestsRequestIdEditRouteImport } from './routes/blood.requests.$requestId_.edit'
 import { Route as SellDashboardMessagesConversationIdRouteImport } from './routes/sell.dashboard.messages_.$conversationId'
+import { Route as SellDashboardMessagesAutoReplyRouteImport } from './routes/sell.dashboard.messages_.auto-reply'
 import { Route as SellDashboardProductsIndexRouteImport } from './routes/sell.dashboard.products.index'
 import { Route as SellDashboardProductsProductIdRouteImport } from './routes/sell.dashboard.products.$productId'
 import { Route as SellDashboardProductsNewRouteImport } from './routes/sell.dashboard.products.new'
@@ -376,6 +377,12 @@ const SellDashboardMessagesConversationIdRoute =
     path: '/messages/$conversationId',
     getParentRoute: () => SellDashboardRoute,
   } as any)
+const SellDashboardMessagesAutoReplyRoute =
+  SellDashboardMessagesAutoReplyRouteImport.update({
+    id: '/messages_/auto-reply',
+    path: '/messages/auto-reply',
+    getParentRoute: () => SellDashboardRoute,
+  } as any)
 const SellDashboardProductsIndexRoute =
   SellDashboardProductsIndexRouteImport.update({
     id: '/products/',
@@ -456,6 +463,7 @@ export interface FileRoutesByFullPath {
   '/sell/dashboard/': typeof SellDashboardIndexRoute
   '/blood/requests/$requestId/edit': typeof BloodRequestsRequestIdEditRoute
   '/sell/dashboard/messages/$conversationId': typeof SellDashboardMessagesConversationIdRoute
+  '/sell/dashboard/messages/auto-reply': typeof SellDashboardMessagesAutoReplyRoute
   '/sell/dashboard/products/$productId': typeof SellDashboardProductsProductIdRoute
   '/sell/dashboard/products/new': typeof SellDashboardProductsNewRoute
   '/sell/dashboard/products/': typeof SellDashboardProductsIndexRoute
@@ -520,6 +528,7 @@ export interface FileRoutesByTo {
   '/sell/dashboard': typeof SellDashboardIndexRoute
   '/blood/requests/$requestId/edit': typeof BloodRequestsRequestIdEditRoute
   '/sell/dashboard/messages/$conversationId': typeof SellDashboardMessagesConversationIdRoute
+  '/sell/dashboard/messages/auto-reply': typeof SellDashboardMessagesAutoReplyRoute
   '/sell/dashboard/products/$productId': typeof SellDashboardProductsProductIdRoute
   '/sell/dashboard/products/new': typeof SellDashboardProductsNewRoute
   '/sell/dashboard/products': typeof SellDashboardProductsIndexRoute
@@ -586,6 +595,7 @@ export interface FileRoutesById {
   '/sell/dashboard/': typeof SellDashboardIndexRoute
   '/blood/requests/$requestId_/edit': typeof BloodRequestsRequestIdEditRoute
   '/sell/dashboard/messages_/$conversationId': typeof SellDashboardMessagesConversationIdRoute
+  '/sell/dashboard/messages_/auto-reply': typeof SellDashboardMessagesAutoReplyRoute
   '/sell/dashboard/products/$productId': typeof SellDashboardProductsProductIdRoute
   '/sell/dashboard/products/new': typeof SellDashboardProductsNewRoute
   '/sell/dashboard/products/': typeof SellDashboardProductsIndexRoute
@@ -653,6 +663,7 @@ export interface FileRouteTypes {
     | '/sell/dashboard/'
     | '/blood/requests/$requestId/edit'
     | '/sell/dashboard/messages/$conversationId'
+    | '/sell/dashboard/messages/auto-reply'
     | '/sell/dashboard/products/$productId'
     | '/sell/dashboard/products/new'
     | '/sell/dashboard/products/'
@@ -717,6 +728,7 @@ export interface FileRouteTypes {
     | '/sell/dashboard'
     | '/blood/requests/$requestId/edit'
     | '/sell/dashboard/messages/$conversationId'
+    | '/sell/dashboard/messages/auto-reply'
     | '/sell/dashboard/products/$productId'
     | '/sell/dashboard/products/new'
     | '/sell/dashboard/products'
@@ -782,6 +794,7 @@ export interface FileRouteTypes {
     | '/sell/dashboard/'
     | '/blood/requests/$requestId_/edit'
     | '/sell/dashboard/messages_/$conversationId'
+    | '/sell/dashboard/messages_/auto-reply'
     | '/sell/dashboard/products/$productId'
     | '/sell/dashboard/products/new'
     | '/sell/dashboard/products/'
@@ -1260,6 +1273,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SellDashboardMessagesConversationIdRouteImport
       parentRoute: typeof SellDashboardRoute
     }
+    '/sell/dashboard/messages_/auto-reply': {
+      id: '/sell/dashboard/messages_/auto-reply'
+      path: '/messages/auto-reply'
+      fullPath: '/sell/dashboard/messages/auto-reply'
+      preLoaderRoute: typeof SellDashboardMessagesAutoReplyRouteImport
+      parentRoute: typeof SellDashboardRoute
+    }
     '/sell/dashboard/products/': {
       id: '/sell/dashboard/products/'
       path: '/products'
@@ -1297,6 +1317,7 @@ interface SellDashboardRouteChildren {
   SellDashboardStoreRoute: typeof SellDashboardStoreRoute
   SellDashboardIndexRoute: typeof SellDashboardIndexRoute
   SellDashboardMessagesConversationIdRoute: typeof SellDashboardMessagesConversationIdRoute
+  SellDashboardMessagesAutoReplyRoute: typeof SellDashboardMessagesAutoReplyRoute
   SellDashboardProductsProductIdRoute: typeof SellDashboardProductsProductIdRoute
   SellDashboardProductsNewRoute: typeof SellDashboardProductsNewRoute
   SellDashboardProductsIndexRoute: typeof SellDashboardProductsIndexRoute
@@ -1316,6 +1337,7 @@ const SellDashboardRouteChildren: SellDashboardRouteChildren = {
   SellDashboardIndexRoute: SellDashboardIndexRoute,
   SellDashboardMessagesConversationIdRoute:
     SellDashboardMessagesConversationIdRoute,
+  SellDashboardMessagesAutoReplyRoute: SellDashboardMessagesAutoReplyRoute,
   SellDashboardProductsProductIdRoute: SellDashboardProductsProductIdRoute,
   SellDashboardProductsNewRoute: SellDashboardProductsNewRoute,
   SellDashboardProductsIndexRoute: SellDashboardProductsIndexRoute,

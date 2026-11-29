@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { SellerShell } from "@/components/seller/SellerShell";
-import { AutoReplySettings } from "@/components/seller/AutoReplySettings";
+import { AutoReplyLink } from "@/components/seller/AutoReplySettings";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { useAuth } from "@/lib/auth";
 import { useSellerConversations, useUnreadChatCounts } from "@/lib/chat";
@@ -30,7 +30,7 @@ function SellerMessagesPage() {
 
   return (
     <SellerShell title="Messages">
-      <AutoReplySettings />
+      <AutoReplyLink />
       <div className="card-surface overflow-hidden">
         {isLoading ? (
           <p className="px-6 py-14 text-center text-sm text-muted-foreground">Loading…</p>
