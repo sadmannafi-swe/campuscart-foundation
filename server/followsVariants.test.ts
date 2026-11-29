@@ -634,6 +634,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         phone: "01700000000",
         address: "Hall 2",
         payment_method: "bkash",
+        payer_number: "01811 223344",
         trx_ids: { [store]: "ABC12345XY" },
       });
       expect(r.status).toBe(400);
@@ -645,6 +646,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         phone: "01700000000",
         address: "Hall 2",
         payment_method: "bkash",
+        payer_number: "01811223344",
       });
       expect(r.status).toBe(400);
       expect(r.body.error).toMatch(/TrxID/);
@@ -676,6 +678,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         phone: "01700000000",
         address: "Hall 2",
         payment_method: "bkash",
+        payer_number: "01811 223344",
         trx_ids: { [store]: "trx 1111 aaaa", [otherStore]: "TRX2222BBBB" },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
@@ -691,6 +694,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         account_number: "01883240000",
         amount: 1120,
         trx_id: "TRX1111AAAA",
+        payer_number: "01811223344",
         status: "pending_verification",
       });
       expect(orders.find((o) => o.store_id === otherStore)!.payment).toMatchObject({
@@ -706,6 +710,23 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(JSON.stringify(view)).not.toContain("payment_trx_key");
     });
 
+    it("online payment needs the buyer's own wallet number", async () => {
+      for (const payer of [undefined, "", "0181122", "01211223344"]) {
+        const r = await post(buyer, "/api/orders", {
+          university: "diu",
+          items: [{ product_id: shirt, variant_id: await vid("M"), quantity: 1 }],
+          name: "Buyer",
+          phone: "01700000000",
+          address: "Hall 2",
+          payment_method: "nagad",
+          ...(payer === undefined ? {} : { payer_number: payer }),
+          trx_ids: { [store]: "NGD5555XYZ" },
+        });
+        expect(r.status, String(payer)).toBe(400);
+        expect(r.body.error).toMatch(/Nagad number you paid from/);
+      }
+    });
+
     it("a TrxID can't be reused for another order", async () => {
       const r = await post(buyer2, "/api/orders", {
         university: "diu",
@@ -714,6 +735,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         phone: "01700000000",
         address: "Hall 4",
         payment_method: "bkash",
+        payer_number: "01811 223344",
         trx_ids: { [store]: "TRX1111AAAA" },
       });
       expect(r.status).toBe(409);

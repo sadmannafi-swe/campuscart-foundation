@@ -69,6 +69,8 @@ export interface OrderPayment {
   account_number?: string | null;
   amount?: number | null;
   trx_id?: string | null;
+  /** The buyer's own bKash/Nagad number the payment was sent from. */
+  payer_number?: string | null;
   status: PaymentStatus;
   submitted_at?: string | null;
   verified_at?: string | null;

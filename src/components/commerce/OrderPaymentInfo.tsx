@@ -62,6 +62,12 @@ export function OrderPaymentInfo({ order, seller = false }: { order: Order; sell
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
         <dt className="text-muted-foreground">TrxID</dt>
         <dd className="font-semibold tabular-nums">{p.trx_id}</dd>
+        {p.payer_number && (
+          <>
+            <dt className="text-muted-foreground">Paid from</dt>
+            <dd className="font-semibold tabular-nums">{p.payer_number}</dd>
+          </>
+        )}
         {p.account_type && (
           <>
             <dt className="text-muted-foreground">Paid to</dt>
@@ -88,8 +94,8 @@ export function OrderPaymentInfo({ order, seller = false }: { order: Order; sell
             Not received
           </Button>
           <p className="w-full text-[11px] text-muted-foreground">
-            Check your {WALLET_LABEL[p.method]} statement for this TrxID and amount before
-            verifying.
+            Check your {WALLET_LABEL[p.method]} statement for this TrxID, amount and sender number
+            before verifying.
           </p>
         </div>
       )}

@@ -22,7 +22,7 @@ import {
   type ResolvedLine,
 } from "@/lib/cart";
 import { variantLabel } from "@shared/variants";
-import { TRX_ID, normalizeTrxId } from "@shared/sellerPayments";
+import { TRX_ID, WALLET_NUMBER, normalizeTrxId } from "@shared/sellerPayments";
 import {
   CheckoutPayment,
   useCheckoutPaymentOptions,
@@ -130,6 +130,7 @@ function CheckoutPage() {
   const pay = useCheckoutPaymentOptions(orderable, !!user);
   const [chosenMethod, setChosenMethod] = useState<CheckoutMethod>("cod");
   const [trxIds, setTrxIds] = useState<Record<string, string>>({});
+  const [payerNumber, setPayerNumber] = useState("");
   // A wallet stops being offered if the cart changes: fall back to cash on delivery.
   const method: CheckoutMethod =
     chosenMethod !== "cod" && pay.wallets.includes(chosenMethod) ? chosenMethod : "cod";
@@ -145,6 +146,10 @@ function CheckoutPage() {
     if (orderable.length === 0) return;
     if (name.trim().length < 2 || phone.trim().length < 6 || address.trim().length < 3) {
       toast.error("Please fill in your name, phone and delivery address.");
+      return;
+    }
+    if (method !== "cod" && !WALLET_NUMBER.test(payerNumber)) {
+      toast.error("Enter the 11-digit number you paid from.");
       return;
     }
     if (
@@ -171,6 +176,7 @@ function CheckoutPage() {
         payment_method: method,
         ...(method !== "cod"
           ? {
+              payer_number: payerNumber,
               trx_ids: Object.fromEntries(
                 orderStores.map((sid) => [sid, normalizeTrxId(trxIds[sid] ?? "")]),
               ),
@@ -347,6 +353,8 @@ function CheckoutPage() {
                 method={method}
                 onMethod={setChosenMethod}
                 trxIds={trxIds}
+                payerNumber={payerNumber}
+                onPayerNumber={setPayerNumber}
                 onTrxId={(sid, trx) => setTrxIds((t) => ({ ...t, [sid]: trx }))}
               />
             </div>

@@ -6,6 +6,7 @@ import { variantLabel, variantPrice } from "../../shared/variants";
 import {
   TRX_ID,
   WALLETS,
+  WALLET_NUMBER,
   normalizeTrxId,
   type PaymentMethods,
   type StorePaymentOptions,
@@ -66,6 +67,8 @@ const placeSchema = z.object({
   payment_method: z.enum(["cod", ...WALLETS]).default("cod"),
   /** Online payment: the buyer's TrxID for each store's order (store id → TrxID). */
   trx_ids: z.record(z.string(), z.string().max(40)).default({}),
+  /** Online payment: the buyer's wallet number they paid from (11 digits). */
+  payer_number: z.string().max(20).optional(),
 });
 
 /**
@@ -165,6 +168,11 @@ ordersRouter.post("/orders", async (req, res) => {
       // ordered from it, and the buyer must give a TrxID per store. Otherwise it's COD.
       const wallet: Wallet | null = body.payment_method === "cod" ? null : body.payment_method;
       const trxFor = new Map<string, string>();
+      const payerNumber = (body.payer_number ?? "").replace(/[\s-]/g, "");
+      if (wallet && !WALLET_NUMBER.test(payerNumber))
+        throw badRequest(
+          `Enter the ${wallet === "bkash" ? "bKash" : "Nagad"} number you paid from (11 digits, e.g. 01712345678)`,
+        );
       if (wallet) {
         for (const st of stores) {
           const acc = walletsFor(
@@ -273,6 +281,7 @@ ordersRouter.post("/orders", async (req, res) => {
                   account_number: acc.number,
                   amount: subtotal,
                   trx_id: trxFor.get(store._id)!,
+                  payer_number: payerNumber,
                   status: "pending_verification",
                   submitted_at: now,
                   verified_at: null,

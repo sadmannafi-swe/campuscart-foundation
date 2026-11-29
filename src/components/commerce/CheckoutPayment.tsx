@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { Banknote, Smartphone } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Banknote, Check, Copy, Smartphone } from "lucide-react";
+import { toast } from "sonner";
 import {
   ACCOUNT_TYPE_ACTION,
   ACCOUNT_TYPE_LABEL,
   WALLETS,
   WALLET_LABEL,
+  WALLET_NUMBER,
   paymentInstruction,
   type StorePaymentOptions,
   type Wallet,
@@ -48,6 +51,8 @@ export function CheckoutPayment({
   onMethod,
   trxIds,
   onTrxId,
+  payerNumber,
+  onPayerNumber,
 }: {
   items: CartItem[];
   options: StorePaymentOptions[];
@@ -56,6 +61,8 @@ export function CheckoutPayment({
   onMethod: (m: CheckoutMethod) => void;
   trxIds: Record<string, string>;
   onTrxId: (storeId: string, trx: string) => void;
+  payerNumber: string;
+  onPayerNumber: (n: string) => void;
 }) {
   const choices: { id: CheckoutMethod; label: string; hint: string }[] = [
     { id: "cod", label: "Cash on Delivery", hint: "Pay the seller on delivery or pickup." },
@@ -120,9 +127,17 @@ export function CheckoutPayment({
               <p className="text-sm font-semibold">
                 Pay {opt.store_name}: {formatPrice(amount)}
               </p>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+              <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-sm">
                 <dt className="text-muted-foreground">{WALLET_LABEL[method]} number</dt>
-                <dd className="font-semibold tabular-nums">{acc.number}</dd>
+                <dd className="flex items-center gap-2 font-semibold tabular-nums">
+                  {acc.number}
+                  <CopyButton value={acc.number} label={`${WALLET_LABEL[method]} number`} />
+                </dd>
+                <dt className="text-muted-foreground">Amount</dt>
+                <dd className="flex items-center gap-2 font-semibold tabular-nums">
+                  {formatPrice(amount)}
+                  <CopyButton value={String(Math.round(amount * 100) / 100)} label="amount" />
+                </dd>
                 <dt className="text-muted-foreground">Account type</dt>
                 <dd className="font-semibold">{ACCOUNT_TYPE_LABEL[acc.account_type]}</dd>
                 <dt className="text-muted-foreground">Use</dt>
@@ -146,11 +161,89 @@ export function CheckoutPayment({
           );
         })}
       {method !== "cod" && (
+        <div className="wiz-rise space-y-1.5">
+          <Label htmlFor="payer-number">Your {WALLET_LABEL[method]} number</Label>
+          <Input
+            id="payer-number"
+            type="tel"
+            inputMode="numeric"
+            autoComplete="tel"
+            value={payerNumber}
+            onChange={(e) => onPayerNumber(e.target.value.replace(/\D/g, "").slice(0, 11))}
+            placeholder="01XXXXXXXXX"
+            aria-invalid={payerNumber !== "" && !WALLET_NUMBER.test(payerNumber)}
+            aria-describedby="payer-number-hint"
+            required
+          />
+          <p
+            id="payer-number-hint"
+            className={cn(
+              "text-[11px]",
+              payerNumber !== "" && !WALLET_NUMBER.test(payerNumber)
+                ? "text-destructive"
+                : "text-muted-foreground",
+            )}
+          >
+            {payerNumber !== "" && !WALLET_NUMBER.test(payerNumber)
+              ? `Enter all 11 digits (${payerNumber.length}/11).`
+              : `The ${WALLET_LABEL[method]} number you're paying from, so the seller can match your payment.`}
+          </p>
+        </div>
+      )}
+
+      {method !== "cod" && (
         <p className="text-[11px] text-muted-foreground">
           The seller confirms your payment by checking the TrxID. Your order shows as paid only
           after the seller verifies it.
         </p>
       )}
     </section>
+  );
+}
+
+/** Copies a value (wallet number / amount) for pasting into the bKash or Nagad app. */
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      // Older browsers / insecure contexts: fall back to a hidden textarea.
+      const ta = document.createElement("textarea");
+      ta.value = value;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (!ok) return void toast.error("Couldn't copy — please copy it by hand.");
+    }
+    setCopied(true);
+    toast.success(`Copied ${label}`);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1600);
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      aria-label={`Copy ${label}`}
+      className={cn(
+        "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors active:scale-95",
+        copied
+          ? "chip-pop border-accent/40 bg-accent/10 text-accent"
+          : "border-border bg-surface text-primary hover:border-primary/40",
+      )}
+    >
+      {copied ? (
+        <Check className="size-3.5" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3.5" aria-hidden="true" />
+      )}
+      {copied ? "Copied" : "Copy"}
+    </button>
   );
 }
