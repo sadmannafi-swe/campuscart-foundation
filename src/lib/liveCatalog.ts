@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type { PublicProduct, PublicStore, PublicStoreSummary } from "@shared/types";
 import { api } from "@/lib/api";
 import { thumbUrl } from "@/lib/uploads";
@@ -67,6 +67,21 @@ async function fetchLiveProducts(university: string): Promise<Product[]> {
   const rows = await api<PublicProduct[]>(`/products?university=${encodeURIComponent(university)}`);
   const now = Date.now();
   return rows.map((row) => liveProductFromApi(row, now));
+}
+
+/**
+ * Re-load a marketplace's listings past the CDN cache (a distinct URL), e.g. right after a
+ * seller publishes, so "View product" finds the new listing immediately.
+ */
+export async function refreshLiveProducts(qc: QueryClient, university: string): Promise<void> {
+  const rows = await api<PublicProduct[]>(
+    `/products?university=${encodeURIComponent(university)}&fresh=${Date.now()}`,
+  );
+  const now = Date.now();
+  qc.setQueryData(
+    ["live-products", university],
+    rows.map((row) => liveProductFromApi(row, now)),
+  );
 }
 
 /** Live listings of the current university marketplace (server-filtered). */

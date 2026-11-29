@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { ChevronDown, Plus, Ruler, Trash2, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChevronDown, Minus, Plus, Ruler, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   CUSTOM_VARIANT_SUGGESTIONS,
   MAX_DIMENSIONS,
+  MAX_STOCK,
   MAX_VARIANTS,
   PRODUCT_TYPES,
   VOLUME_UNITS,
@@ -23,7 +24,7 @@ import { cn } from "@/lib/utils";
 /* State                                                                              */
 /* ---------------------------------------------------------------------------------- */
 
-interface RowState {
+export interface RowState {
   id?: string | undefined;
   price: string;
   stock: string;
@@ -41,10 +42,10 @@ export interface VariantState {
 }
 
 const SEP = "\u0001";
-const comboKey = (values: string[]) => values.map((v) => v.toLowerCase()).join(SEP);
+export const comboKey = (values: string[]) => values.map((v) => v.toLowerCase()).join(SEP);
 
 /** Every combination of the dimensions' values, in order. */
-function combinations(dims: VariantDimension[]): string[][] {
+export function combinations(dims: VariantDimension[]): string[][] {
   if (dims.length === 0 || dims.some((d) => d.values.length === 0)) return [];
   return dims.reduce<string[][]>(
     (acc, d) => acc.flatMap((prefix) => d.values.map((v) => [...prefix, v])),
@@ -139,10 +140,400 @@ export function variantPayload(s: VariantState): VariantPayload | string {
 }
 
 /* ---------------------------------------------------------------------------------- */
-/* Editor                                                                             */
+/* Step: options (what it comes in)                                                   */
 /* ---------------------------------------------------------------------------------- */
 
-export function VariantEditor({
+const SWATCH: Record<string, string> = {
+  black: "#111827",
+  white: "#ffffff",
+  navy: "#1f2f5c",
+  grey: "#9ca3af",
+  gray: "#9ca3af",
+  red: "#dc2626",
+  blue: "#2563eb",
+  green: "#16a34a",
+  maroon: "#7a1f2b",
+  yellow: "#facc15",
+  pink: "#ec4899",
+  purple: "#7c3aed",
+  brown: "#8b5a2b",
+  orange: "#f97316",
+  beige: "#e8d9c0",
+  cream: "#f5ecd7",
+  silver: "#c0c4cc",
+  gold: "#d4a72c",
+};
+
+/** A chip that pops when it's switched on. */
+function Chip({
+  on,
+  onClick,
+  children,
+  dashed,
+  label,
+}: {
+  on?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+  dashed?: boolean;
+  label?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={dashed ? undefined : !!on}
+      aria-label={label}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-10 min-w-12 items-center justify-center gap-1.5 rounded-xl border-[1.5px] px-3.5 text-sm font-semibold transition-[background-color,border-color,color,transform] duration-200 active:scale-95",
+        on
+          ? "chip-pop border-primary bg-primary text-primary-foreground"
+          : "border-border bg-surface hover:border-primary/40",
+        dashed && "border-dashed text-primary",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * "What is it?" (smart template) and the option chips: tap the sizes / colours / volumes
+ * the seller has. Values outside the suggestions are added with "+ Other".
+ */
+export function OptionsEditor({
+  value: s,
+  onChange,
+}: {
+  value: VariantState;
+  onChange: (next: VariantState) => void;
+}) {
+  const template = productTypeById(s.typeId);
+  const setDims = (dims: VariantDimension[]) => onChange({ ...s, dims });
+  const setDim = (i: number, d: Partial<VariantDimension>) =>
+    setDims(s.dims.map((x, j) => (j === i ? { ...x, ...d } : x)));
+
+  function chooseType(typeId: string) {
+    if (typeId === s.typeId) return;
+    const t = productTypeById(typeId);
+    const hasData = s.dims.some((d) => d.values.length > 0);
+    if (hasData && !window.confirm("Switch product type? The options you picked will be cleared."))
+      return;
+    onChange({
+      ...s,
+      typeId,
+      dims: t.dimensions.map((d) => ({ name: d.name, kind: d.kind, values: [] })),
+      chart: t.sizeChart ? s.chart : null,
+    });
+  }
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="mb-2 text-sm font-semibold">What is it?</p>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Product type">
+          {PRODUCT_TYPES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={s.typeId === t.id}
+              onClick={() => chooseType(t.id)}
+              className={cn(
+                "rounded-full border-[1.5px] px-3 py-1.5 text-xs font-semibold transition-colors",
+                s.typeId === t.id
+                  ? "chip-pop border-primary bg-primary-soft text-primary"
+                  : "border-border bg-surface text-muted-foreground hover:border-primary/40",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {s.dims.map((d, i) => (
+        <DimensionChips
+          key={`${d.name}-${i}`}
+          index={i}
+          dim={d}
+          suggestions={template.dimensions.find((t) => t.name === d.name)?.suggestions ?? []}
+          onChange={(patch) => setDim(i, patch)}
+          onRemove={() => setDims(s.dims.filter((_, j) => j !== i))}
+        />
+      ))}
+
+      {s.dims.length < MAX_DIMENSIONS && (
+        <AddOption
+          existing={s.dims.map((d) => d.name.toLowerCase())}
+          onAdd={(name, kind) => setDims([...s.dims, { name, kind, values: [] }])}
+        />
+      )}
+    </div>
+  );
+}
+
+function DimensionChips({
+  index,
+  dim,
+  suggestions,
+  onChange,
+  onRemove,
+}: {
+  index: number;
+  dim: VariantDimension;
+  suggestions: readonly string[];
+  onChange: (patch: Partial<VariantDimension>) => void;
+  onRemove: () => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [unit, setUnit] = useState<string>("ml");
+  const isVolume = dim.kind === "volume";
+  const has = (v: string) => dim.values.some((x) => x.toLowerCase() === v.toLowerCase());
+  const toggle = (v: string) =>
+    onChange({
+      values: has(v)
+        ? dim.values.filter((x) => x.toLowerCase() !== v.toLowerCase())
+        : [...dim.values, v],
+    });
+  // Suggestions first, then the seller's own values, without duplicates.
+  const pool = [
+    ...suggestions,
+    ...dim.values.filter((v) => !suggestions.some((x) => x.toLowerCase() === v.toLowerCase())),
+  ];
+
+  function addDraft() {
+    let v = draft.trim().slice(0, 30);
+    if (!v) return;
+    if (isVolume) {
+      const parsed = parseVolume(/^\d+(\.\d+)?$/.test(v) ? `${v} ${unit}` : v);
+      if (!parsed) return;
+      v = formatVolume(parsed);
+    }
+    if (!has(v)) onChange({ values: [...dim.values, v] });
+    setDraft("");
+  }
+
+  return (
+    <section
+      className="wiz-rise rounded-2xl border border-border bg-surface p-4"
+      style={{ animationDelay: `${index * 60}ms` }}
+      aria-label={`${dim.name} options`}
+    >
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-semibold">{dim.name}</h3>
+        <span className="text-[11px] text-muted-foreground">
+          {dim.values.length ? `${dim.values.length} selected` : "tap the ones you have"}
+        </span>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${dim.name}`}
+          className="ml-auto grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive"
+        >
+          <Trash2 className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {pool.map((v) => (
+          <Chip key={v} on={has(v)} onClick={() => toggle(v)}>
+            {dim.kind === "color" && SWATCH[v.toLowerCase()] && (
+              <i
+                className="size-3.5 rounded-full border border-black/15"
+                style={{ background: SWATCH[v.toLowerCase()] }}
+                aria-hidden="true"
+              />
+            )}
+            {v}
+          </Chip>
+        ))}
+        {!adding && (
+          <Chip dashed onClick={() => setAdding(true)} label={`Add another ${dim.name}`}>
+            <Plus className="size-3.5" aria-hidden="true" />
+            {isVolume ? "Add volume" : "Other"}
+          </Chip>
+        )}
+      </div>
+      {adding && (
+        <div className="wiz-rise mt-3 flex gap-2">
+          <Input
+            autoFocus
+            aria-label={isVolume ? "Volume amount" : `New ${dim.name}`}
+            value={draft}
+            inputMode={isVolume ? "decimal" : "text"}
+            placeholder={isVolume ? "Amount, e.g. 6" : `Type a ${dim.name.toLowerCase()}`}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addDraft();
+              }
+            }}
+            className="h-10"
+          />
+          {isVolume && (
+            <select
+              aria-label="Unit"
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
+              className="h-10 rounded-md border border-input bg-background px-2 text-sm"
+            >
+              {VOLUME_UNITS.map((u) => (
+                <option key={u} value={u}>
+                  {u === "l" ? "L" : u}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button type="button" className="h-10" onClick={addDraft}>
+            Add
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-10 px-2"
+            aria-label="Close"
+            onClick={() => {
+              setAdding(false);
+              setDraft("");
+            }}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AddOption({
+  existing,
+  onAdd,
+}: {
+  existing: string[];
+  onAdd: (name: string, kind: VariantKind) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [custom, setCustom] = useState("");
+  const options: { name: string; kind: VariantKind }[] = [
+    { name: "Size", kind: "size" as const },
+    { name: "Volume", kind: "volume" as const },
+    ...CUSTOM_VARIANT_SUGGESTIONS.map((name) => ({
+      name,
+      kind: (name === "Color" ? "color" : "custom") as VariantKind,
+    })),
+  ].filter((o) => !existing.includes(o.name.toLowerCase()));
+
+  if (!open)
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="flex w-full items-start gap-2 rounded-2xl text-left border-[1.5px] border-dashed border-border bg-surface px-4 py-3 text-sm font-semibold text-primary transition-colors hover:border-primary/40"
+      >
+        <Plus className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span>
+          Add another option
+          <span className="block text-xs font-normal text-muted-foreground">
+            Colour, material, volume…
+          </span>
+        </span>
+      </button>
+    );
+  return (
+    <div className="wiz-rise space-y-2 rounded-2xl border border-border bg-surface p-4">
+      <p className="text-sm font-semibold">Add an option</p>
+      <div className="flex flex-wrap gap-2">
+        {options.map((o) => (
+          <Chip
+            key={o.name}
+            onClick={() => {
+              onAdd(o.name, o.kind);
+              setOpen(false);
+            }}
+          >
+            + {o.name}
+          </Chip>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <Input
+          aria-label="Custom option name"
+          value={custom}
+          placeholder="Or type one, e.g. Flavour"
+          onChange={(e) => setCustom(e.target.value.slice(0, 30))}
+          className="h-10"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          className="h-10"
+          disabled={!custom.trim() || existing.includes(custom.trim().toLowerCase())}
+          onClick={() => {
+            onAdd(custom.trim(), "custom");
+            setCustom("");
+            setOpen(false);
+          }}
+        >
+          Add
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------------------- */
+/* Step: price & stock                                                                */
+/* ---------------------------------------------------------------------------------- */
+
+/** − [n] + with a little bump when the number changes. */
+function Stepper({
+  value,
+  onChange,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+}) {
+  const n = Number(value) || 0;
+  const set = (x: number) => onChange(String(Math.max(0, Math.min(MAX_STOCK, x))));
+  return (
+    <div className="flex h-10 items-center overflow-hidden rounded-xl border-[1.5px] border-border bg-surface">
+      <button
+        type="button"
+        aria-label={`Less ${label}`}
+        onClick={() => set(n - 1)}
+        disabled={n <= 0}
+        className="grid h-full w-9 place-items-center text-primary transition-colors hover:bg-muted disabled:opacity-30"
+      >
+        <Minus className="size-4" aria-hidden="true" />
+      </button>
+      <input
+        key={value}
+        aria-label={`Stock for ${label}`}
+        type="number"
+        inputMode="numeric"
+        min={0}
+        value={value}
+        placeholder="0"
+        onChange={(e) => onChange(e.target.value.replace(/[^\d]/g, "").slice(0, 6))}
+        className="num-bump h-full w-11 bg-transparent text-center text-sm font-semibold outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+      />
+      <button
+        type="button"
+        aria-label={`More ${label}`}
+        onClick={() => set(n + 1)}
+        className="grid h-full w-9 place-items-center text-primary transition-colors hover:bg-muted"
+      >
+        <Plus className="size-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+export function PriceStockEditor({
   value: s,
   onChange,
   basePrice,
@@ -151,103 +542,163 @@ export function VariantEditor({
   onChange: (next: VariantState) => void;
   basePrice: string;
 }) {
+  const [showSku, setShowSku] = useState(() => Object.values(s.rows).some((r) => r.sku));
+  const [fill, setFill] = useState("");
   const template = productTypeById(s.typeId);
   const combos = combinations(s.dims);
+  const perVariant = s.pricing === "per_variant";
+  const empty: RowState = { price: "", stock: "", sku: "" };
+  const setRow = (k: string, row: RowState) => onChange({ ...s, rows: { ...s.rows, [k]: row } });
+  const fillAll = () => {
+    const rows = { ...s.rows };
+    for (const values of combos) {
+      const k = comboKey(values);
+      rows[k] = { ...(rows[k] ?? empty), stock: fill };
+    }
+    onChange({ ...s, rows });
+  };
   const hasSize = s.dims.some((d) => d.kind === "size");
-
-  const setDims = (dims: VariantDimension[]) => onChange({ ...s, dims });
-  const setDim = (i: number, d: Partial<VariantDimension>) =>
-    setDims(s.dims.map((x, j) => (j === i ? { ...x, ...d } : x)));
-
-  function chooseType(typeId: string) {
-    const t = productTypeById(typeId);
-    const hasData = s.dims.some((d) => d.values.length > 0);
-    if (
-      hasData &&
-      typeId !== s.typeId &&
-      !window.confirm("Switch product type? The options you added will be replaced.")
-    )
-      return;
-    onChange({
-      ...s,
-      typeId,
-      dims:
-        hasData && typeId === s.typeId
-          ? s.dims
-          : t.dimensions.map((d) => ({ name: d.name, kind: d.kind, values: [] })),
-      chart: t.sizeChart ? s.chart : null,
-    });
-  }
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1.5">
-        <Label htmlFor="p-type">Product type</Label>
-        <select
-          id="p-type"
-          value={s.typeId}
-          onChange={(e) => chooseType(e.target.value)}
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+      <div>
+        <p className="mb-2 text-sm font-semibold">Price for each variant</p>
+        <div
+          role="radiogroup"
+          aria-label="Variant pricing"
+          className="relative grid grid-cols-2 rounded-xl bg-muted p-1"
         >
-          {PRODUCT_TYPES.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.label}
-            </option>
+          <span
+            aria-hidden="true"
+            className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-surface shadow-sm transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)]"
+            style={{ transform: perVariant ? "translateX(100%)" : "none" }}
+          />
+          {(
+            [
+              ["same", `Same price for all${basePrice ? ` · ৳${basePrice}` : ""}`],
+              ["per_variant", "Different price per variant"],
+            ] as const
+          ).map(([v, text]) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={s.pricing === v}
+              onClick={() => onChange({ ...s, pricing: v })}
+              className={cn(
+                "relative z-10 rounded-lg px-2 py-2 text-xs font-semibold transition-colors",
+                s.pricing === v ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {text}
+            </button>
           ))}
-        </select>
-        <p className="text-[11px] text-muted-foreground">
-          Picks the right options for you (sizes, volume…). Variants are always optional.
+        </div>
+        <p className="mt-1.5 text-[11px] text-muted-foreground">
+          {perVariant
+            ? `An empty price uses the product price${basePrice ? ` (৳${basePrice})` : ""}.`
+            : "Every variant sells at the product price."}
         </p>
       </div>
 
-      <section
-        className="space-y-3 rounded-xl border border-border p-3"
-        aria-labelledby="variants-h"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h3 id="variants-h" className="text-sm font-semibold">
-            Options &amp; variants{" "}
-            <span className="font-normal text-muted-foreground">(optional)</span>
-          </h3>
-          {s.dims.length > 0 && (
-            <button
-              type="button"
-              className="text-xs font-semibold text-destructive hover:underline"
-              onClick={() => onChange({ ...s, dims: [], chart: null })}
-            >
-              Remove all
-            </button>
-          )}
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-semibold">
+          Stock{" "}
+          <span className="font-normal text-muted-foreground">· {combos.length} variants</span>
+        </p>
+        <div className="flex items-center gap-1.5">
+          <Input
+            aria-label="Stock for all variants"
+            type="number"
+            min={0}
+            inputMode="numeric"
+            placeholder="Set all"
+            value={fill}
+            onChange={(e) => setFill(e.target.value)}
+            className="h-8 w-24 text-xs"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs"
+            disabled={fill === ""}
+            onClick={fillAll}
+          >
+            Apply
+          </Button>
         </div>
+      </div>
 
-        {s.dims.map((d, i) => (
-          <DimensionEditor
-            key={i}
-            dim={d}
-            suggestions={template.dimensions.find((t) => t.name === d.name)?.suggestions ?? []}
-            onChange={(patch) => setDim(i, patch)}
-            onRemove={() => setDims(s.dims.filter((_, j) => j !== i))}
-          />
-        ))}
+      <ul className="divide-y divide-border rounded-2xl border border-border bg-surface px-3">
+        {combos.map((values, i) => {
+          const k = comboKey(values);
+          const row = s.rows[k] ?? empty;
+          const label = values.join(" / ");
+          const soldOut = row.stock !== "" && Number(row.stock) === 0;
+          return (
+            <li
+              key={k}
+              data-testid="variant-row"
+              className="wiz-rise py-2.5"
+              style={{ animationDelay: `${Math.min(i, 12) * 35}ms` }}
+            >
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold">{label}</p>
+                  {soldOut && (
+                    <span className="mt-0.5 inline-block rounded-full bg-destructive/10 px-2 py-px text-[10px] font-bold text-destructive">
+                      Sold out
+                    </span>
+                  )}
+                </div>
+                {perVariant && (
+                  <div className="wiz-rise relative">
+                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-muted-foreground">
+                      ৳
+                    </span>
+                    <Input
+                      aria-label={`Price for ${label}`}
+                      type="number"
+                      min={0}
+                      inputMode="decimal"
+                      placeholder={basePrice || "Price"}
+                      value={row.price}
+                      onChange={(e) => setRow(k, { ...row, price: e.target.value })}
+                      className="h-10 w-[5.5rem] pl-6 text-sm font-semibold"
+                    />
+                  </div>
+                )}
+                <Stepper
+                  label={label}
+                  value={row.stock}
+                  onChange={(stock) => setRow(k, { ...row, stock })}
+                />
+              </div>
+              {showSku && (
+                <Input
+                  aria-label={`SKU for ${label}`}
+                  placeholder="SKU code (optional)"
+                  maxLength={40}
+                  value={row.sku}
+                  onChange={(e) => setRow(k, { ...row, sku: e.target.value })}
+                  className="wiz-rise mt-2 h-9 text-xs"
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
 
-        {s.dims.length < MAX_DIMENSIONS && (
-          <AddDimension
-            existing={s.dims.map((d) => d.name.toLowerCase())}
-            onAdd={(name, kind) => setDims([...s.dims, { name, kind, values: [] }])}
-          />
-        )}
-
-        {combos.length > 0 && (
-          <VariantMatrix
-            combos={combos}
-            rows={s.rows}
-            basePrice={basePrice}
-            pricing={s.pricing}
-            onPricing={(pricing) => onChange({ ...s, pricing })}
-            onRow={(k, row) => onChange({ ...s, rows: { ...s.rows, [k]: row } })}
-          />
-        )}
-      </section>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setShowSku((v) => !v)}
+          className="text-xs font-semibold text-primary hover:underline"
+        >
+          {showSku ? "Hide SKU codes" : "Add SKU codes (optional)"}
+        </button>
+      </div>
 
       {(template.sizeChart || hasSize) && (
         <SizeChartEditor
@@ -261,348 +712,7 @@ export function VariantEditor({
   );
 }
 
-function DimensionEditor({
-  dim,
-  suggestions,
-  onChange,
-  onRemove,
-}: {
-  dim: VariantDimension;
-  suggestions: readonly string[];
-  onChange: (patch: Partial<VariantDimension>) => void;
-  onRemove: () => void;
-}) {
-  const [draft, setDraft] = useState("");
-  const [unit, setUnit] = useState<string>("ml");
-  const isVolume = dim.kind === "volume";
-  const has = (v: string) => dim.values.some((x) => x.toLowerCase() === v.toLowerCase());
-
-  function add(raw: string) {
-    let v = raw.trim().slice(0, 30);
-    if (!v) return;
-    if (isVolume) {
-      const parsed = parseVolume(/^\d+(\.\d+)?$/.test(v) ? `${v} ${unit}` : v);
-      if (!parsed) return;
-      v = formatVolume(parsed);
-    }
-    if (!has(v)) onChange({ values: [...dim.values, v] });
-    setDraft("");
-  }
-
-  return (
-    <div className="rounded-lg bg-muted/40 p-3">
-      <div className="flex items-center gap-2">
-        <Input
-          aria-label="Option name"
-          value={dim.name}
-          onChange={(e) => onChange({ name: e.target.value.slice(0, 30) })}
-          className="h-9 max-w-44 font-semibold"
-        />
-        <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
-          {dim.kind}
-        </span>
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label={`Remove ${dim.name || "option"}`}
-          className="ml-auto grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-background hover:text-destructive"
-        >
-          <Trash2 className="size-4" aria-hidden="true" />
-        </button>
-      </div>
-
-      {dim.values.length > 0 && (
-        <ul className="mt-2 flex flex-wrap gap-1.5" aria-label={`${dim.name} values`}>
-          {dim.values.map((v) => (
-            <li
-              key={v}
-              className="flex items-center gap-1 rounded-full bg-background px-2.5 py-1 text-xs font-medium shadow-sm"
-            >
-              {v}
-              <button
-                type="button"
-                aria-label={`Remove ${v}`}
-                onClick={() => onChange({ values: dim.values.filter((x) => x !== v) })}
-                className="text-muted-foreground hover:text-destructive"
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {suggestions.filter((v) => !has(v)).length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {suggestions
-            .filter((v) => !has(v))
-            .map((v) => (
-              <button
-                key={v}
-                type="button"
-                onClick={() => add(v)}
-                className="rounded-full border border-dashed border-primary/40 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary-soft/50"
-              >
-                + {v}
-              </button>
-            ))}
-        </div>
-      )}
-
-      <div className="mt-2 flex gap-2">
-        <Input
-          aria-label={isVolume ? "Volume amount" : `Add ${dim.name || "value"}`}
-          value={draft}
-          inputMode={isVolume ? "decimal" : "text"}
-          placeholder={
-            isVolume ? "Amount, e.g. 6" : dim.kind === "size" ? "Custom size" : "Add a value"
-          }
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              add(draft);
-            }
-          }}
-          className="h-9"
-        />
-        {isVolume && (
-          <select
-            aria-label="Unit"
-            value={unit}
-            onChange={(e) => setUnit(e.target.value)}
-            className="h-9 rounded-md border border-input bg-background px-2 text-sm"
-          >
-            {VOLUME_UNITS.map((u) => (
-              <option key={u} value={u}>
-                {u === "l" ? "L" : u}
-              </option>
-            ))}
-          </select>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9"
-          onClick={() => add(draft)}
-        >
-          <Plus className="size-4" aria-hidden="true" />
-          Add
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function AddDimension({
-  existing,
-  onAdd,
-}: {
-  existing: string[];
-  onAdd: (name: string, kind: VariantKind) => void;
-}) {
-  const [custom, setCustom] = useState("");
-  const options: { name: string; kind: VariantKind }[] = [
-    { name: "Size", kind: "size" as const },
-    { name: "Volume", kind: "volume" as const },
-    ...CUSTOM_VARIANT_SUGGESTIONS.map((name) => ({
-      name,
-      kind: (name === "Color" ? "color" : "custom") as VariantKind,
-    })),
-  ].filter((o) => !existing.includes(o.name.toLowerCase()));
-
-  return (
-    <div className="space-y-2">
-      <p className="text-xs font-medium text-muted-foreground">Add an option</p>
-      <div className="flex flex-wrap gap-1.5">
-        {options.map((o) => (
-          <button
-            key={o.name}
-            type="button"
-            onClick={() => onAdd(o.name, o.kind)}
-            className="rounded-full border border-border px-2.5 py-1 text-xs font-medium hover:border-primary/50 hover:text-primary"
-          >
-            + {o.name}
-          </button>
-        ))}
-      </div>
-      <div className="flex gap-2">
-        <Input
-          aria-label="Custom option name"
-          value={custom}
-          placeholder="Custom option, e.g. Flavour"
-          onChange={(e) => setCustom(e.target.value.slice(0, 30))}
-          className="h-9"
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-9"
-          disabled={!custom.trim() || existing.includes(custom.trim().toLowerCase())}
-          onClick={() => {
-            onAdd(custom.trim(), "custom");
-            setCustom("");
-          }}
-        >
-          Add
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function VariantMatrix({
-  combos,
-  rows,
-  basePrice,
-  pricing,
-  onPricing,
-  onRow,
-}: {
-  combos: string[][];
-  rows: Record<string, RowState>;
-  basePrice: string;
-  pricing: "same" | "per_variant";
-  onPricing: (p: "same" | "per_variant") => void;
-  onRow: (key: string, row: RowState) => void;
-}) {
-  const perVariant = pricing === "per_variant";
-  const empty: RowState = { price: "", stock: "", sku: "" };
-  const fillStock = (stock: string) => {
-    for (const values of combos) {
-      const k = comboKey(values);
-      const row = rows[k] ?? empty;
-      if (row.stock.trim() === "") onRow(k, { ...row, stock });
-    }
-  };
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-semibold">
-          {combos.length} variant{combos.length === 1 ? "" : "s"}
-        </p>
-        <QuickFill onFill={fillStock} />
-      </div>
-      <div
-        role="radiogroup"
-        aria-label="Variant pricing"
-        className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
-      >
-        {(
-          [
-            ["same", "Same price for all"],
-            ["per_variant", "Different price per variant"],
-          ] as const
-        ).map(([value, text]) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={pricing === value}
-            onClick={() => onPricing(value)}
-            className={cn(
-              "rounded-md px-2 py-1.5 text-xs font-semibold text-muted-foreground transition-colors",
-              pricing === value && "bg-background text-foreground shadow-sm",
-            )}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
-      <p className="text-[11px] text-muted-foreground">
-        {perVariant
-          ? `Set a price for each variant; an empty price uses the product price${basePrice ? ` (৳${basePrice})` : ""}.`
-          : `Every variant sells at the product price${basePrice ? ` (৳${basePrice})` : ""}.`}{" "}
-        Set stock to 0 for options you don't have right now.
-      </p>
-      <ul className="space-y-2">
-        {combos.map((values) => {
-          const k = comboKey(values);
-          const row = rows[k] ?? empty;
-          const label = values.join(" / ");
-          return (
-            <li
-              key={k}
-              className={cn(
-                "grid grid-cols-2 gap-2 rounded-lg border border-border p-2 sm:items-center",
-                perVariant
-                  ? "sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr_1fr]"
-                  : "sm:grid-cols-[minmax(0,1.3fr)_1fr_1fr]",
-              )}
-              data-testid="variant-row"
-            >
-              <p className="col-span-2 text-sm font-semibold sm:col-span-1">{label}</p>
-              {perVariant && (
-                <Input
-                  aria-label={`Price for ${label}`}
-                  type="number"
-                  min={0}
-                  step="1"
-                  inputMode="decimal"
-                  placeholder={basePrice ? `৳${basePrice}` : "Price"}
-                  value={row.price}
-                  onChange={(e) => onRow(k, { ...row, price: e.target.value })}
-                  className="h-9"
-                />
-              )}
-              <Input
-                aria-label={`Stock for ${label}`}
-                type="number"
-                min={0}
-                step="1"
-                inputMode="numeric"
-                placeholder="Stock"
-                required
-                value={row.stock}
-                onChange={(e) => onRow(k, { ...row, stock: e.target.value })}
-                className="h-9"
-              />
-              <Input
-                aria-label={`SKU for ${label}`}
-                placeholder="SKU (optional)"
-                maxLength={40}
-                value={row.sku}
-                onChange={(e) => onRow(k, { ...row, sku: e.target.value })}
-                className="col-span-2 h-9 sm:col-span-1"
-              />
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-function QuickFill({ onFill }: { onFill: (stock: string) => void }) {
-  const [v, setV] = useState("");
-  return (
-    <div className="flex items-center gap-1.5">
-      <Input
-        aria-label="Stock for all empty variants"
-        type="number"
-        min={0}
-        placeholder="Stock for all"
-        value={v}
-        onChange={(e) => setV(e.target.value)}
-        className="h-8 w-32 text-xs"
-      />
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-8 text-xs"
-        disabled={v === ""}
-        onClick={() => onFill(v)}
-      >
-        Fill empty
-      </Button>
-    </div>
-  );
-}
-
-function SizeChartEditor({
+export function SizeChartEditor({
   chart,
   defaultColumns,
   sizes,
