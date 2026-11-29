@@ -227,8 +227,47 @@ chatRouter.post("/chat/conversations/:id/messages", async (req, res) => {
       },
     },
   );
+  if (role === "buyer" && !c.first_message_at) await sendAutoReply(c, now);
   res.status(201).json({ id });
 });
+
+/**
+ * The store's auto-reply, once per conversation, right after the buyer's first message.
+ * Only Marketplace product chats (stores), only when the seller switched it on. The
+ * conversation is claimed with a compare-and-set and the message carries a unique key,
+ * so concurrent first messages can never produce two auto-replies.
+ */
+async function sendAutoReply(c: ConversationDoc, after: Date) {
+  if ((c.kind && c.kind !== "product") || !c.store_id) return;
+  const store = await col
+    .stores()
+    .findOne({ _id: c.store_id }, { projection: { auto_reply: 1, user_id: 1 } });
+  const ar = store?.auto_reply;
+  if (!store || !ar?.enabled || !ar.message.trim() || store.user_id !== c.seller_user_id) return;
+  const claimed = await col
+    .conversations()
+    .updateOne(
+      { _id: c._id, auto_replied_at: { $in: [null] } },
+      { $set: { auto_replied_at: after } },
+    );
+  if (claimed.modifiedCount !== 1) return;
+  const at = new Date(after.getTime() + 1); // always listed after the buyer's message
+  try {
+    await col.messages().insertOne({
+      _id: newId(),
+      conversation_id: c._id,
+      sender_id: c.seller_user_id,
+      sender_role: "seller",
+      body: ar.message.replaceAll("{buyer_name}", c.buyer_name || "there").slice(0, 1200),
+      read_at: null,
+      created_at: at,
+      auto_reply: true,
+      auto_reply_key: c._id,
+    });
+  } catch (err) {
+    if ((err as { code?: number }).code !== 11000) throw err;
+  }
+}
 
 chatRouter.post("/chat/conversations/:id/read", async (req, res) => {
   const u = me(req);

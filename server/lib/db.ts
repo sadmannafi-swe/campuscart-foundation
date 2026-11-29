@@ -1,5 +1,5 @@
 import type { ProductVariant, SizeChart, VariantDimension } from "../../shared/variants";
-import type { OrderPayment, PaymentMethods } from "../../shared/sellerPayments";
+import type { AutoReplySettings, OrderPayment, PaymentMethods } from "../../shared/sellerPayments";
 import { attachDatabasePool } from "@vercel/functions/db-connections";
 import {
   MongoClient,
@@ -136,6 +136,8 @@ export interface StoreDoc {
   whatsapp?: string | null;
   /** Optional bKash / Nagad accounts buyers pay into (owner + admins only, and buyers at checkout). */
   payment_methods?: PaymentMethods | null;
+  /** Automatic first reply to new buyer conversations (off when absent). */
+  auto_reply?: AutoReplySettings | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -259,6 +261,8 @@ export interface ConversationDoc {
   kind?: ChatKind;
   context_id?: string | null;
   context_subtitle?: string | null;
+  /** Set once when the store's auto-reply was sent (claims it: never twice). */
+  auto_replied_at?: Date | null;
 }
 
 export interface MessageDoc {
@@ -269,6 +273,10 @@ export interface MessageDoc {
   body: string;
   read_at: Date | null;
   created_at: Date;
+  /** True for the store's automatic reply (shown with an "Auto-reply" label). */
+  auto_reply?: boolean;
+  /** = conversation_id on auto-replies; unique, so a conversation has at most one. */
+  auto_reply_key?: string;
 }
 
 export interface EmailJobDoc {
@@ -705,6 +713,7 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("conversations", { buyer_id: 1, product_id: 1 }, true),
   ix("conversations", { seller_user_id: 1, last_message_at: -1 }),
   ix("messages", { conversation_id: 1, created_at: 1 }),
+  lockIx("messages", "auto_reply_key"),
   ix("email_outbox", { kind: 1, order_id: 1 }, true),
   ix("email_outbox", { status: 1, created_at: 1 }),
   ix("preowned_listings", { university_slug: 1, moderation: 1, status: 1, created_at: -1 }),

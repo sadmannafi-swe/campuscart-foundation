@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, Send } from "lucide-react";
+import { ArrowLeft, Bot, Check, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/format";
@@ -291,6 +291,18 @@ export function ChatThread({
                   mine ? cn("rounded-br-md", styles.bubble) : "rounded-bl-md bg-surface",
                 )}
               >
+                {m.auto_reply && (
+                  <p
+                    className={cn(
+                      "mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide",
+                      mine ? "opacity-75" : "text-muted-foreground",
+                    )}
+                    data-testid="auto-reply-label"
+                  >
+                    <Bot className="size-3" aria-hidden="true" />
+                    Auto-reply
+                  </p>
+                )}
                 <p className="whitespace-pre-line break-words">{m.body}</p>
                 <p
                   className={cn(

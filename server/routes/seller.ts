@@ -10,6 +10,9 @@ import { PRODUCT_CONDITIONS, STORE_CATEGORIES, universityBySlug } from "../../sh
 import { isValidEmail } from "../../shared/email/mime";
 import {
   ACCOUNT_TYPES,
+  AUTO_REPLY_MAX,
+  DEFAULT_AUTO_REPLY,
+  type AutoReplySettings,
   WALLETS,
   WALLET_NUMBER,
   WHATSAPP_DIGITS,
@@ -517,6 +520,42 @@ sellerRouter.get("/earnings", async (req, res) => {
       })),
   };
   res.json(out);
+});
+
+/** The store's auto-reply settings (off with the default text until the seller saves). */
+sellerRouter.get("/auto-reply", async (req, res) => {
+  const store = await requireStore(me(req).id);
+  const out: AutoReplySettings & { default_message: string } = {
+    enabled: store.auto_reply?.enabled ?? false,
+    message: store.auto_reply?.message || DEFAULT_AUTO_REPLY,
+    default_message: DEFAULT_AUTO_REPLY,
+  };
+  res.json(out);
+});
+
+sellerRouter.put("/auto-reply", async (req, res) => {
+  const store = await requireStore(me(req).id);
+  const body = parse(
+    z.object({
+      enabled: z.boolean(),
+      message: z
+        .string()
+        .trim()
+        .min(1, "Write the auto-reply message")
+        .max(AUTO_REPLY_MAX, `Keep the message under ${AUTO_REPLY_MAX} characters`),
+    }),
+    req.body,
+  );
+  await col.stores().updateOne(
+    { _id: store._id },
+    {
+      $set: {
+        auto_reply: { enabled: body.enabled, message: body.message },
+        updated_at: new Date(),
+      },
+    },
+  );
+  res.json({ enabled: body.enabled, message: body.message, default_message: DEFAULT_AUTO_REPLY });
 });
 
 /** Followers of the seller's own store, counted from the follow records. */

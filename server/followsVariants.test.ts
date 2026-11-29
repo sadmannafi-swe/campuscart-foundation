@@ -47,6 +47,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
   const patch = (a: Agent, url: string, body: object) =>
     a.patch(url).set("origin", ORIGIN).send(body);
   const del = (a: Agent, url: string) => a.delete(url).set("origin", ORIGIN);
+  const put = (a: Agent, url: string, body: object) => a.put(url).set("origin", ORIGIN).send(body);
 
   async function signUp(email: string, name: string) {
     const a = agent();
@@ -214,6 +215,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
     },
   };
   let tee: string, attar: string, simple: string;
+  let shirt: string, codOnly: string, otherItem: string;
   type V = {
     id: string;
     options: Record<string, string>;
@@ -493,7 +495,6 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
   // ---- Pricing modes, WhatsApp, seller payment setup, checkout payment ------------
 
   describe("pricing modes, WhatsApp and seller payments", () => {
-    let shirt: string, codOnly: string, otherItem: string;
     const shirtBody = (mode: "same" | "per_variant") => ({
       name: `Polo ${mode}`,
       category: "fashion",
@@ -758,6 +759,119 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(r.body.payment.status).toBe("verified");
       r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "reject" });
       expect(r.status).toBe(409);
+    });
+  });
+
+  // ---- Seller auto-reply ------------------------------------------------------------
+
+  describe("seller auto-reply", () => {
+    const openChat = async (a: Agent, productId: string) => {
+      const r = await post(a, "/api/chat/open", { product_id: productId, university: "diu" });
+      expect([200, 201], JSON.stringify(r.body)).toContain(r.status);
+      return r.body.id as string;
+    };
+    const send = (a: Agent, conv: string, body: string) =>
+      post(a, `/api/chat/conversations/${conv}/messages`, { body });
+    const messages = async (a: Agent, conv: string) =>
+      (await a.get(`/api/chat/conversations/${conv}/messages`)).body as {
+        body: string;
+        sender_role: string;
+        auto_reply?: boolean;
+      }[];
+
+    it("is off by default with the default English message", async () => {
+      const r = await seller.get("/api/seller/auto-reply");
+      expect(r.status).toBe(200);
+      expect(r.body.enabled).toBe(false);
+      expect(r.body.message).toMatch(/^Hello \{buyer_name\},\nThank you for contacting us!/);
+      expect(r.body.message).toContain("We appreciate your patience. Thank you!");
+      expect((await buyer.get("/api/seller/auto-reply")).status).toBe(404); // not a seller
+      expect((await request(app).get("/api/seller/auto-reply")).status).toBe(401);
+    });
+
+    it("validates and saves only the seller's own store", async () => {
+      expect(
+        (await put(seller, "/api/seller/auto-reply", { enabled: true, message: "  " })).status,
+      ).toBe(400);
+      expect(
+        (await put(seller, "/api/seller/auto-reply", { enabled: true, message: "x".repeat(1001) }))
+          .status,
+      ).toBe(400);
+      const def = (await seller.get("/api/seller/auto-reply")).body.default_message as string;
+      const r = await put(seller, "/api/seller/auto-reply", { enabled: true, message: def });
+      expect(r.status).toBe(200);
+      expect((await db.col.stores().findOne({ _id: store }))!.auto_reply).toEqual({
+        enabled: true,
+        message: def,
+      });
+      expect((await db.col.stores().findOne({ _id: otherStore }))!.auto_reply ?? null).toBeNull();
+    });
+
+    let conv1: string;
+    it("replies once, right after the buyer's first message, with the buyer's name", async () => {
+      conv1 = await openChat(buyer, codOnly);
+      // opening a chat alone sends nothing
+      expect(await messages(buyer, conv1)).toHaveLength(0);
+      expect((await send(buyer, conv1, "Is this mug still available?")).status).toBe(201);
+      let list = await messages(buyer, conv1);
+      expect(list).toHaveLength(2);
+      expect(list[0]).toMatchObject({ sender_role: "buyer", body: "Is this mug still available?" });
+      expect(list[1]!.auto_reply).toBe(true);
+      expect(list[1]!.sender_role).toBe("seller");
+      expect(list[1]!.body.startsWith("Hello Buyer One,\nThank you for contacting us!")).toBe(true);
+      expect(list[1]!.body).not.toContain("{buyer_name}");
+      // later messages don't trigger another
+      await send(buyer, conv1, "Can I pick it up today?");
+      await send(seller, conv1, "Yes, after 3 pm.");
+      await send(buyer, conv1, "Great, thanks!");
+      list = await messages(seller, conv1);
+      expect(list).toHaveLength(5);
+      expect(list.filter((m) => m.auto_reply)).toHaveLength(1);
+      // the seller's own auto-reply never counts as unread for the seller
+      const unread = (await seller.get("/api/chat/unread?inbox=seller")).body as Record<
+        string,
+        number
+      >;
+      expect(unread[conv1]).toBe(3);
+    });
+
+    it("concurrent first messages still produce exactly one auto-reply", async () => {
+      const conv = await openChat(buyer2, simple);
+      const rs = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => send(buyer2, conv, `hello ${i}`)),
+      );
+      expect(rs.every((r) => r.status === 201)).toBe(true);
+      const list = await messages(buyer2, conv);
+      expect(list.filter((m) => m.auto_reply)).toHaveLength(1);
+      expect(list.find((m) => m.auto_reply)!.body).toContain("Hello Buyer Two,");
+      expect(
+        await db.col.messages().countDocuments({ conversation_id: conv, auto_reply: true }),
+      ).toBe(1);
+    });
+
+    it("switched off: new conversations get no auto-reply; other stores never do", async () => {
+      const def = (await seller.get("/api/seller/auto-reply")).body.message as string;
+      await put(seller, "/api/seller/auto-reply", { enabled: false, message: def });
+      const conv = await openChat(buyer2, codOnly);
+      await send(buyer2, conv, "Hi!");
+      expect((await messages(buyer2, conv)).filter((m) => m.auto_reply)).toHaveLength(0);
+      const convOther = await openChat(buyer, otherItem);
+      await send(buyer, convOther, "Hi other shop");
+      expect((await messages(buyer, convOther)).filter((m) => m.auto_reply)).toHaveLength(0);
+      // turning it on later doesn't reply to a conversation that already started
+      await put(seller, "/api/seller/auto-reply", {
+        enabled: true,
+        message: "Thanks {buyer_name}!",
+      });
+      await send(buyer2, conv, "Anyone there?");
+      expect((await messages(buyer2, conv)).filter((m) => m.auto_reply)).toHaveLength(0);
+    });
+
+    it("uses the seller's edited message", async () => {
+      const conv = await openChat(buyer2, shirt);
+      await send(buyer2, conv, "Do you have size L?");
+      const auto = (await messages(buyer2, conv)).find((m) => m.auto_reply)!;
+      expect(auto.body).toBe("Thanks Buyer Two!");
     });
   });
 });

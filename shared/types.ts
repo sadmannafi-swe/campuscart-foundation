@@ -261,6 +261,8 @@ export interface ChatMessage {
   body: string;
   read_at: string | null;
   created_at: string;
+  /** the store's automatic first reply */
+  auto_reply?: boolean;
 }
 
 export interface AdminApplication {

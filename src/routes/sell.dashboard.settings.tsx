@@ -7,6 +7,7 @@ import { SellerShell } from "@/components/seller/SellerShell";
 import { OrderEmailSettings } from "@/components/seller/OrderEmailSettings";
 import {
   PaymentMethodsFields,
+  WhatsAppField,
   paymentDraft,
   paymentPayload,
 } from "@/components/seller/ContactPaymentFields";
@@ -25,6 +26,7 @@ import { api, apiPatch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSellerAccount, useUniversities } from "@/lib/seller";
 import type { Store } from "@shared/types";
+import { WHATSAPP_DIGITS } from "@shared/sellerPayments";
 import { departments } from "@/data/departments";
 
 export const Route = createFileRoute("/sell/dashboard/settings")({
@@ -203,6 +205,7 @@ function SellerSettings() {
         shown on your public store, products or reviews. Only you and CampusCart admin can see it.
       </p>
       {seller && <OrderEmailSettings seller={seller} />}
+      {store && <StoreWhatsAppSettings store={store} />}
       {store && <StorePaymentSettings store={store} />}
     </SellerShell>
   );
@@ -253,6 +256,67 @@ function StorePaymentSettings({ store }: { store: Store }) {
         {busy && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
         Save payment methods
       </Button>
+    </form>
+  );
+}
+
+/** Optional WhatsApp number (+880 fixed; 10 digits). Empty removes it. */
+function StoreWhatsAppSettings({ store }: { store: Store }) {
+  const { refreshProfile } = useAuth();
+  const [digits, setDigits] = useState(store.whatsapp ?? "");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setDigits(store.whatsapp ?? ""), [store.whatsapp]);
+
+  async function save(value: string | null) {
+    if (value && !WHATSAPP_DIGITS.test(value))
+      return void toast.error("Enter exactly 10 digits after +880, or leave it empty.");
+    setBusy(true);
+    try {
+      await apiPatch("/seller/store", { whatsapp: value });
+      await refreshProfile();
+      toast.success(value ? "WhatsApp number saved" : "WhatsApp number removed");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save the WhatsApp number");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save(digits || null);
+      }}
+      className="card-surface mt-4 space-y-4 p-4 sm:p-6"
+      data-testid="whatsapp-settings"
+    >
+      <div>
+        <h2 className="font-display text-lg font-semibold">WhatsApp</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Buyers see a WhatsApp button on your product pages that opens a chat with this number.
+        </p>
+      </div>
+      <WhatsAppField id="settings-whatsapp" value={digits} onChange={setDigits} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy || digits === (store.whatsapp ?? "")}>
+          {busy && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+          Save WhatsApp number
+        </Button>
+        {store.whatsapp && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              setDigits("");
+              void save(null);
+            }}
+          >
+            Remove
+          </Button>
+        )}
+      </div>
     </form>
   );
 }

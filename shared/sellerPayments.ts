@@ -39,6 +39,26 @@ export const TRX_ID = /^[A-Z0-9]{8,12}$/;
 
 export const normalizeTrxId = (s: string) => s.replace(/\s+/g, "").toUpperCase();
 
+/** Default seller auto-reply. `{buyer_name}` is replaced with the buyer's name. */
+export const DEFAULT_AUTO_REPLY =
+  "Hello {buyer_name},\nThank you for contacting us! Our seller will respond to your message as soon as possible. Kindly allow us a little time to review your inquiry.\nWe appreciate your patience. Thank you!";
+export const AUTO_REPLY_MAX = 1000;
+
+export interface AutoReplySettings {
+  enabled: boolean;
+  message: string;
+}
+
+/** The buyer's WhatsApp message about a product (name included when known). */
+export function productWhatsAppMessage(
+  productName: string,
+  productUrl: string,
+  buyerName?: string | null,
+): string {
+  const who = buyerName?.trim() ? `Hello! I'm ${buyerName.trim()}.` : "Hello!";
+  return `${who} I'm interested in your product: ${productName}. Could you please provide more details?\nProduct Link: ${productUrl}`;
+}
+
 /** "+880 1883240000" */
 export const formatWhatsApp = (digits: string) => `+880 ${digits}`;
 
