@@ -29,6 +29,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AccountBashaRouteImport } from './routes/account_.basha'
 import { Route as AccountBloodRouteImport } from './routes/account_.blood'
 import { Route as AccountPreownedRouteImport } from './routes/account_.preowned'
+import { Route as AdminAnalyticsRouteImport } from './routes/admin_.analytics'
 import { Route as AdminPaymentsRouteImport } from './routes/admin_.payments'
 import { Route as BashaIndexRouteImport } from './routes/basha.index'
 import { Route as BashaListingIdRouteImport } from './routes/basha.$listingId'
@@ -56,6 +57,7 @@ import { Route as BloodRequestsRequestIdRouteImport } from './routes/blood.reque
 import { Route as BloodRequestsNewRouteImport } from './routes/blood.requests.new'
 import { Route as PreownedListingIdEditRouteImport } from './routes/preowned.$listingId_.edit'
 import { Route as SellDashboardIndexRouteImport } from './routes/sell.dashboard.index'
+import { Route as SellDashboardAnalyticsRouteImport } from './routes/sell.dashboard.analytics'
 import { Route as SellDashboardEarningsRouteImport } from './routes/sell.dashboard.earnings'
 import { Route as SellDashboardHelpRouteImport } from './routes/sell.dashboard.help'
 import { Route as SellDashboardMessagesRouteImport } from './routes/sell.dashboard.messages'
@@ -169,6 +171,11 @@ const AccountBloodRoute = AccountBloodRouteImport.update({
 const AccountPreownedRoute = AccountPreownedRouteImport.update({
   id: '/account_/preowned',
   path: '/account/preowned',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminAnalyticsRoute = AdminAnalyticsRouteImport.update({
+  id: '/admin_/analytics',
+  path: '/admin/analytics',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminPaymentsRoute = AdminPaymentsRouteImport.update({
@@ -306,6 +313,11 @@ const SellDashboardIndexRoute = SellDashboardIndexRouteImport.update({
   path: '/',
   getParentRoute: () => SellDashboardRoute,
 } as any)
+const SellDashboardAnalyticsRoute = SellDashboardAnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
+  getParentRoute: () => SellDashboardRoute,
+} as any)
 const SellDashboardEarningsRoute = SellDashboardEarningsRouteImport.update({
   id: '/earnings',
   path: '/earnings',
@@ -404,6 +416,7 @@ export interface FileRoutesByFullPath {
   '/account/basha': typeof AccountBashaRoute
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
+  '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/payments': typeof AdminPaymentsRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
@@ -430,6 +443,7 @@ export interface FileRoutesByFullPath {
   '/blood/requests/$requestId': typeof BloodRequestsRequestIdRoute
   '/blood/requests/new': typeof BloodRequestsNewRoute
   '/preowned/$listingId/edit': typeof PreownedListingIdEditRoute
+  '/sell/dashboard/analytics': typeof SellDashboardAnalyticsRoute
   '/sell/dashboard/earnings': typeof SellDashboardEarningsRoute
   '/sell/dashboard/help': typeof SellDashboardHelpRoute
   '/sell/dashboard/messages': typeof SellDashboardMessagesRoute
@@ -467,6 +481,7 @@ export interface FileRoutesByTo {
   '/account/basha': typeof AccountBashaRoute
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
+  '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/payments': typeof AdminPaymentsRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
@@ -492,6 +507,7 @@ export interface FileRoutesByTo {
   '/blood/requests/$requestId': typeof BloodRequestsRequestIdRoute
   '/blood/requests/new': typeof BloodRequestsNewRoute
   '/preowned/$listingId/edit': typeof PreownedListingIdEditRoute
+  '/sell/dashboard/analytics': typeof SellDashboardAnalyticsRoute
   '/sell/dashboard/earnings': typeof SellDashboardEarningsRoute
   '/sell/dashboard/help': typeof SellDashboardHelpRoute
   '/sell/dashboard/messages': typeof SellDashboardMessagesRoute
@@ -530,6 +546,7 @@ export interface FileRoutesById {
   '/account_/basha': typeof AccountBashaRoute
   '/account_/blood': typeof AccountBloodRoute
   '/account_/preowned': typeof AccountPreownedRoute
+  '/admin_/analytics': typeof AdminAnalyticsRoute
   '/admin_/payments': typeof AdminPaymentsRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
@@ -556,6 +573,7 @@ export interface FileRoutesById {
   '/blood/requests/$requestId': typeof BloodRequestsRequestIdRoute
   '/blood/requests/new': typeof BloodRequestsNewRoute
   '/preowned/$listingId_/edit': typeof PreownedListingIdEditRoute
+  '/sell/dashboard/analytics': typeof SellDashboardAnalyticsRoute
   '/sell/dashboard/earnings': typeof SellDashboardEarningsRoute
   '/sell/dashboard/help': typeof SellDashboardHelpRoute
   '/sell/dashboard/messages': typeof SellDashboardMessagesRoute
@@ -595,6 +613,7 @@ export interface FileRouteTypes {
     | '/account/basha'
     | '/account/blood'
     | '/account/preowned'
+    | '/admin/analytics'
     | '/admin/payments'
     | '/basha/$listingId'
     | '/basha/new'
@@ -621,6 +640,7 @@ export interface FileRouteTypes {
     | '/blood/requests/$requestId'
     | '/blood/requests/new'
     | '/preowned/$listingId/edit'
+    | '/sell/dashboard/analytics'
     | '/sell/dashboard/earnings'
     | '/sell/dashboard/help'
     | '/sell/dashboard/messages'
@@ -658,6 +678,7 @@ export interface FileRouteTypes {
     | '/account/basha'
     | '/account/blood'
     | '/account/preowned'
+    | '/admin/analytics'
     | '/admin/payments'
     | '/basha/$listingId'
     | '/basha/new'
@@ -683,6 +704,7 @@ export interface FileRouteTypes {
     | '/blood/requests/$requestId'
     | '/blood/requests/new'
     | '/preowned/$listingId/edit'
+    | '/sell/dashboard/analytics'
     | '/sell/dashboard/earnings'
     | '/sell/dashboard/help'
     | '/sell/dashboard/messages'
@@ -720,6 +742,7 @@ export interface FileRouteTypes {
     | '/account_/basha'
     | '/account_/blood'
     | '/account_/preowned'
+    | '/admin_/analytics'
     | '/admin_/payments'
     | '/basha/$listingId'
     | '/basha/new'
@@ -746,6 +769,7 @@ export interface FileRouteTypes {
     | '/blood/requests/$requestId'
     | '/blood/requests/new'
     | '/preowned/$listingId_/edit'
+    | '/sell/dashboard/analytics'
     | '/sell/dashboard/earnings'
     | '/sell/dashboard/help'
     | '/sell/dashboard/messages'
@@ -784,6 +808,7 @@ export interface RootRouteChildren {
   AccountBashaRoute: typeof AccountBashaRoute
   AccountBloodRoute: typeof AccountBloodRoute
   AccountPreownedRoute: typeof AccountPreownedRoute
+  AdminAnalyticsRoute: typeof AdminAnalyticsRoute
   AdminPaymentsRoute: typeof AdminPaymentsRoute
   BashaListingIdRoute: typeof BashaListingIdRoute
   BashaNewRoute: typeof BashaNewRoute
@@ -953,6 +978,13 @@ declare module '@tanstack/react-router' {
       path: '/account/preowned'
       fullPath: '/account/preowned'
       preLoaderRoute: typeof AccountPreownedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin_/analytics': {
+      id: '/admin_/analytics'
+      path: '/admin/analytics'
+      fullPath: '/admin/analytics'
+      preLoaderRoute: typeof AdminAnalyticsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin_/payments': {
@@ -1144,6 +1176,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SellDashboardIndexRouteImport
       parentRoute: typeof SellDashboardRoute
     }
+    '/sell/dashboard/analytics': {
+      id: '/sell/dashboard/analytics'
+      path: '/analytics'
+      fullPath: '/sell/dashboard/analytics'
+      preLoaderRoute: typeof SellDashboardAnalyticsRouteImport
+      parentRoute: typeof SellDashboardRoute
+    }
     '/sell/dashboard/earnings': {
       id: '/sell/dashboard/earnings'
       path: '/earnings'
@@ -1246,6 +1285,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface SellDashboardRouteChildren {
+  SellDashboardAnalyticsRoute: typeof SellDashboardAnalyticsRoute
   SellDashboardEarningsRoute: typeof SellDashboardEarningsRoute
   SellDashboardHelpRoute: typeof SellDashboardHelpRoute
   SellDashboardMessagesRoute: typeof SellDashboardMessagesRoute
@@ -1263,6 +1303,7 @@ interface SellDashboardRouteChildren {
 }
 
 const SellDashboardRouteChildren: SellDashboardRouteChildren = {
+  SellDashboardAnalyticsRoute: SellDashboardAnalyticsRoute,
   SellDashboardEarningsRoute: SellDashboardEarningsRoute,
   SellDashboardHelpRoute: SellDashboardHelpRoute,
   SellDashboardMessagesRoute: SellDashboardMessagesRoute,
@@ -1305,6 +1346,7 @@ const rootRouteChildren: RootRouteChildren = {
   AccountBashaRoute: AccountBashaRoute,
   AccountBloodRoute: AccountBloodRoute,
   AccountPreownedRoute: AccountPreownedRoute,
+  AdminAnalyticsRoute: AdminAnalyticsRoute,
   AdminPaymentsRoute: AdminPaymentsRoute,
   BashaListingIdRoute: BashaListingIdRoute,
   BashaNewRoute: BashaNewRoute,

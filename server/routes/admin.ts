@@ -14,6 +14,8 @@ import { universityBySlug } from "../../shared/universities";
 import { assertOwnImageUrl, signedPrivateUrl, signUpload } from "../lib/cloudinary";
 import { col, toApi, type EventDoc } from "../lib/db";
 import { badRequest, me, newId, notFound, parse, requireAdmin } from "../lib/http";
+import { adminAnalytics } from "../lib/analytics";
+import { ANALYTICS_RANGES } from "../../shared/analytics";
 import { marketplaceProducts } from "./public";
 import { orderToApi } from "./orders";
 import { publicOwners } from "../lib/modules";
@@ -22,6 +24,12 @@ import { audit } from "../lib/billing";
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
+
+/** Platform-wide analytics (admins only). */
+adminRouter.get("/analytics", async (req, res) => {
+  const range = parse(z.enum(ANALYTICS_RANGES), String(req.query["range"] ?? "30d"));
+  res.json(await adminAnalytics(range));
+});
 
 adminRouter.get("/access", (_req, res) => {
   res.json({ isAdmin: true });

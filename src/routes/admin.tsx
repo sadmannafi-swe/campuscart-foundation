@@ -151,6 +151,18 @@ function AdminConsole() {
     <div className="min-h-screen bg-background">
       <div className="mx-auto w-full max-w-3xl px-4 py-8">
         <Link
+          to="/admin/analytics"
+          className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+        >
+          <span>
+            <span className="block text-sm font-semibold">Platform Analytics</span>
+            <span className="block text-xs text-muted-foreground">
+              GMV, orders, revenue, growth, top stores and categories
+            </span>
+          </span>
+          <span className="text-sm font-medium text-primary">Open →</span>
+        </Link>
+        <Link
           to="/admin/payments"
           className="card-surface mb-6 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
         >

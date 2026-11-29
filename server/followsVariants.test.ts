@@ -874,4 +874,80 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(auto.body).toBe("Thanks Buyer Two!");
     });
   });
+
+  // ---- Analytics ----------------------------------------------------------------------
+
+  describe("analytics", () => {
+    it("seller analytics match the store's own records", async () => {
+      expect((await request(app).get("/api/seller/analytics")).status).toBe(401);
+      expect((await buyer.get("/api/seller/analytics")).status).toBe(404); // not a seller
+      expect((await seller.get("/api/seller/analytics?range=5y")).status).toBe(400);
+      for (const range of ["7d", "30d", "90d", "12m"]) {
+        const r = await seller.get(`/api/seller/analytics?range=${range}`);
+        expect(r.status, range).toBe(200);
+        const a = r.body;
+        expect(a.sales_series).toHaveLength(
+          range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : 12,
+        );
+        const orders = await db.col.orders().find({ store_id: store }).toArray();
+        const live = orders.filter((o) => o.status !== "cancelled");
+        const sales = Math.round(live.reduce((n, o) => n + o.subtotal, 0) * 100) / 100;
+        expect(a.kpis.orders.value).toBe(orders.length);
+        expect(a.kpis.sales.value).toBe(sales);
+        // the series adds up to the KPI, and the heatmap counts every order
+        const seriesTotal = a.sales_series.reduce(
+          (n: number, p: { value: number }) => n + p.value,
+          0,
+        );
+        expect(Math.round(seriesTotal * 100) / 100).toBe(sales);
+        expect(a.heatmap.flat().reduce((n: number, x: number) => n + x, 0)).toBe(orders.length);
+        expect(a.status.reduce((n: number, b: { value: number }) => n + b.value, 0)).toBe(
+          orders.length,
+        );
+      }
+      const a = (await seller.get("/api/seller/analytics?range=30d")).body;
+      const pay = Object.fromEntries(
+        a.payments.map((b: { key: string; value: number }) => [b.key, b.value]),
+      );
+      expect(pay["bkash"]).toBeGreaterThan(0);
+      expect(a.top_products.length).toBeGreaterThan(0);
+      expect(a.kpis.followers_total).toBe(
+        await db.col.storeFollows().countDocuments({ store_id: store }),
+      );
+      expect(a.kpis.conversations.value).toBeGreaterThan(0);
+      expect(a.kpis.avg_response_minutes).not.toBeNull(); // the seller replied in a chat
+      expect(a.kpis.active_products).toBe(
+        await db.col.products().countDocuments({ store_id: store, is_active: true }),
+      );
+      // only this store's orders
+      const other2 = (await other.get("/api/seller/analytics?range=30d")).body;
+      expect(other2.kpis.orders.value).toBe(
+        await db.col.orders().countDocuments({ store_id: otherStore }),
+      );
+    });
+
+    it("admin analytics: admins only, platform-wide totals", async () => {
+      expect((await seller.get("/api/admin/analytics")).status).toBe(403);
+      const r = await admin.get("/api/admin/analytics?range=30d");
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const a = r.body;
+      const orders = await db.col.orders().find({}).toArray();
+      const gmv =
+        Math.round(
+          orders.filter((o) => o.status !== "cancelled").reduce((n, o) => n + o.subtotal, 0) * 100,
+        ) / 100;
+      expect(a.kpis.orders.value).toBe(orders.length);
+      expect(a.kpis.gmv.value).toBe(gmv);
+      expect(a.kpis.active_stores.value).toBe(new Set(orders.map((o) => o.store_id)).size);
+      expect(a.kpis.new_users.value).toBe(await db.col.users().countDocuments({}));
+      expect(a.users_series.reduce((n: number, p: { value: number }) => n + p.value, 0)).toBe(
+        a.kpis.new_users.value,
+      );
+      expect(a.kpis.new_stores.value).toBe(3);
+      expect(a.kpis.approved_stores).toBe(2);
+      expect(a.kpis.pending_stores).toBe(1);
+      expect(a.top_stores.map((s: { label: string }) => s.label)).toContain("Style Hub");
+      expect(a.categories.length).toBeGreaterThan(0);
+    });
+  });
 });

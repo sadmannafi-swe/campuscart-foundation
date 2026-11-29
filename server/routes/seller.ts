@@ -23,6 +23,8 @@ import { col, toApi, type ProductDoc, type SellerDoc, type StoreDoc } from "../l
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
 import { notifyStatusChange } from "../lib/notify";
 import { savePersonalDetails } from "../lib/profile";
+import { sellerAnalytics } from "../lib/analytics";
+import { ANALYTICS_RANGES } from "../../shared/analytics";
 import { normalizeVariants, variantFieldsSchema, variantsInStock } from "../lib/variants";
 import { orderToApi, restockOrder } from "./orders";
 
@@ -556,6 +558,13 @@ sellerRouter.put("/auto-reply", async (req, res) => {
     },
   );
   res.json({ enabled: body.enabled, message: body.message, default_message: DEFAULT_AUTO_REPLY });
+});
+
+/** Analytics for the seller's own store. */
+sellerRouter.get("/analytics", async (req, res) => {
+  const store = await requireStore(me(req).id);
+  const range = parse(z.enum(ANALYTICS_RANGES), String(req.query["range"] ?? "30d"));
+  res.json(await sellerAnalytics(store._id, range));
 });
 
 /** Followers of the seller's own store, counted from the follow records. */

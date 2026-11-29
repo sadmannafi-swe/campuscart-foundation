@@ -114,33 +114,52 @@ function SellerProducts() {
             </p>
           </div>
         )}
-        {shown.map((product) => (
+        {shown.map((product, i) => (
           <ProductRow
             key={product.id}
+            index={i}
             product={product}
             onToggle={() => toggleActive(product)}
             onDelete={() => remove(product)}
           />
         ))}
       </div>
+      {products.length > 3 && (
+        <Link
+          to="/sell/dashboard/products/new"
+          className="fab-in fixed bottom-[5.25rem] right-4 z-30 flex items-center gap-1.5 rounded-full bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-[0_12px_24px_-10px_var(--primary)] lg:hidden"
+        >
+          <Plus className="size-4" aria-hidden="true" /> Add product
+        </Link>
+      )}
     </SellerShell>
   );
 }
 
 function ProductRow({
   product,
+  index,
   onToggle,
   onDelete,
 }: {
   product: SellerProduct;
+  index: number;
   onToggle: () => void;
   onDelete: () => void;
 }) {
   const images = (product.images as string[] | null) ?? [];
   const { data: url } = useSignedUrl(images[0] ?? null);
   const img = useImageFallback(url);
+  const variants = product.variants ?? [];
+  const minPrice = variants.length
+    ? Math.min(...variants.map((v) => v.price ?? Number(product.price)))
+    : Number(product.price);
+  const totalStock = variants.reduce((n, v) => n + v.stock, 0);
   return (
-    <div className="card-surface flex items-center gap-3 p-3">
+    <div
+      className="card-surface an-rise flex items-center gap-3 p-3 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+      style={{ animationDelay: `${Math.min(index, 10) * 45}ms` }}
+    >
       <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-muted">
         {img.showImage && url ? (
           <img src={url} alt="" className="size-full object-cover" onError={img.onError} />
@@ -150,7 +169,23 @@ function ProductRow({
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold">{product.name}</p>
-        <p className="text-sm font-semibold text-primary">{formatPrice(Number(product.price))}</p>
+        <p className="text-sm font-semibold text-primary">
+          {variants.length > 0 && minPrice !== Number(product.price) ? "From " : ""}
+          {formatPrice(variants.length ? minPrice : Number(product.price))}
+          {product.original_price != null && (
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground line-through">
+              {formatPrice(Number(product.original_price))}
+            </span>
+          )}
+        </p>
+        <p className="truncate text-[11px] text-muted-foreground">
+          {variants.length > 0
+            ? `${variants.length} variant${variants.length === 1 ? "" : "s"} · ${totalStock} in stock`
+            : product.in_stock
+              ? "In stock"
+              : "Out of stock"}
+          {product.online_payment ? " · bKash/Nagad" : ""}
+        </p>
       </div>
       <span
         className={cn(
@@ -160,7 +195,13 @@ function ProductRow({
             : "bg-destructive/10 text-destructive",
         )}
       >
-        {!product.is_active ? "Inactive" : product.in_stock ? "In Stock" : "Out of Stock"}
+        {!product.is_active
+          ? "Inactive"
+          : !product.in_stock
+            ? "Out of Stock"
+            : product.original_price != null
+              ? "Offer"
+              : "Active"}
       </span>
       <DropdownMenu>
         <DropdownMenuTrigger

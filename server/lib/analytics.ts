@@ -1,0 +1,487 @@
+/**
+ * Analytics: time windows in Bangladesh time (UTC+6, no DST), bucketing helpers and the
+ * seller / admin reports. Everything is computed from real records (orders, follows,
+ * reviews, conversations, users, stores, verified payments) at request time.
+ */
+import type {
+  AdminAnalytics,
+  AnalyticsRange,
+  Breakdown,
+  Heatmap,
+  Kpi,
+  SellerAnalytics,
+  SeriesPoint,
+} from "../../shared/analytics";
+import { PLATFORM_FEE_PERCENT } from "../../shared/types";
+import { col, type OrderDoc } from "./db";
+
+const DHAKA = 6 * 3600_000;
+const DAY = 86_400_000;
+const money = (n: number) => Math.round(n * 100) / 100;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Dhaka wall-clock parts of an instant. */
+const dk = (d: Date) => new Date(d.getTime() + DHAKA);
+
+export interface Window {
+  range: AnalyticsRange;
+  bucket: "day" | "month";
+  from: Date;
+  to: Date; // exclusive (now)
+  prevFrom: Date;
+  /** bucket start instants (UTC) of the current window */
+  starts: Date[];
+}
+
+/** The current window ending now, its previous twin and its buckets. */
+export function windowFor(range: AnalyticsRange, now = new Date()): Window {
+  const d = dk(now);
+  const todayStart = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - DHAKA,
+  );
+  if (range === "12m") {
+    const starts: Date[] = [];
+    for (let i = 11; i >= 0; i--)
+      starts.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1) - DHAKA));
+    const from = starts[0]!;
+    const prevFrom = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 23, 1) - DHAKA);
+    return { range, bucket: "month", from, to: now, prevFrom, starts };
+  }
+  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
+  const from = new Date(todayStart.getTime() - (days - 1) * DAY);
+  const starts = Array.from({ length: days }, (_, i) => new Date(from.getTime() + i * DAY));
+  return {
+    range,
+    bucket: "day",
+    from,
+    to: now,
+    prevFrom: new Date(from.getTime() - days * DAY),
+    starts,
+  };
+}
+
+/** Index of the bucket an instant falls in (current window), or -1. */
+function bucketIndex(w: Window, t: Date): number {
+  if (t < w.from || t >= w.to) return -1;
+  if (w.bucket === "day") return Math.floor((t.getTime() - w.from.getTime()) / DAY);
+  const a = dk(w.from);
+  const b = dk(t);
+  return (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth());
+}
+/** Same for the previous window (aligned to the current buckets by position). */
+function prevBucketIndex(w: Window, t: Date): number {
+  if (t < w.prevFrom || t >= w.from) return -1;
+  if (w.bucket === "day") return Math.floor((t.getTime() - w.prevFrom.getTime()) / DAY);
+  const a = dk(w.prevFrom);
+  const b = dk(t);
+  return (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth());
+}
+
+function labels(w: Window): { key: string; label: string }[] {
+  return w.starts.map((s) => {
+    const d = dk(s);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
+    return w.bucket === "month"
+      ? {
+          key: `${y}-${String(m + 1).padStart(2, "0")}`,
+          label: `${MONTHS[m]} ${String(y).slice(2)}`,
+        }
+      : {
+          key: `${y}-${String(m + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`,
+          label: `${d.getUTCDate()} ${MONTHS[m]}`,
+        };
+  });
+}
+
+/** Sum `amount(item)` per bucket for current and previous windows. */
+export function series<T>(
+  w: Window,
+  items: T[],
+  at: (x: T) => Date | null | undefined,
+  amount: (x: T) => number = () => 1,
+): SeriesPoint[] {
+  const cur = new Array(w.starts.length).fill(0) as number[];
+  const prev = new Array(w.starts.length).fill(0) as number[];
+  for (const x of items) {
+    const t = at(x);
+    if (!t) continue;
+    const i = bucketIndex(w, t);
+    if (i >= 0 && i < cur.length) cur[i]! += amount(x);
+    else {
+      const j = prevBucketIndex(w, t);
+      if (j >= 0 && j < prev.length) prev[j]! += amount(x);
+    }
+  }
+  return labels(w).map((l, i) => ({ ...l, value: money(cur[i]!), previous: money(prev[i]!) }));
+}
+
+const inCur = (w: Window, t: Date | null | undefined) => !!t && t >= w.from && t < w.to;
+const inPrev = (w: Window, t: Date | null | undefined) => !!t && t >= w.prevFrom && t < w.from;
+
+function kpi<T>(
+  w: Window,
+  items: T[],
+  at: (x: T) => Date | null | undefined,
+  f: (xs: T[]) => number,
+): Kpi {
+  return {
+    value: money(f(items.filter((x) => inCur(w, at(x))))),
+    previous: money(f(items.filter((x) => inPrev(w, at(x))))),
+  };
+}
+
+const sum = <T>(xs: T[], f: (x: T) => number) => xs.reduce((n, x) => n + f(x), 0);
+const live = (o: OrderDoc) => o.status !== "cancelled";
+const salesOf = (os: OrderDoc[]) => sum(os.filter(live), (o) => o.subtotal);
+const aov = (os: OrderDoc[]) => {
+  const l = os.filter(live);
+  return l.length ? salesOf(l) / l.length : 0;
+};
+const cancelRate = (os: OrderDoc[]) =>
+  os.length ? (os.filter((o) => o.status === "cancelled").length / os.length) * 100 : 0;
+const repeatRate = (os: OrderDoc[]) => {
+  const per = new Map<string, number>();
+  for (const o of os.filter(live)) per.set(o.buyer_id, (per.get(o.buyer_id) ?? 0) + 1);
+  return per.size ? ([...per.values()].filter((n) => n > 1).length / per.size) * 100 : 0;
+};
+
+/** Saturday-first rows to match the Bangladesh week. */
+const WEEK_ROW = [1, 2, 3, 4, 5, 6, 0]; // getUTCDay() of Sun..Sat → row (Sat=0)
+export function heatmap(orders: OrderDoc[]): Heatmap {
+  const h = Array.from({ length: 7 }, () => new Array(8).fill(0) as number[]);
+  for (const o of orders) {
+    const d = dk(o.created_at);
+    h[WEEK_ROW[d.getUTCDay()]!]![Math.floor(d.getUTCHours() / 3)]! += 1;
+  }
+  return h;
+}
+
+/** Marketplace categories (slugs as stored on products). */
+const CATEGORY_NAMES: Record<string, string> = {
+  textbooks: "Textbooks & Notes",
+  electronics: "Electronics",
+  stationery: "Stationery",
+  fashion: "Campus Fashion",
+  food: "Food & Snacks",
+  hostel: "Hostel Essentials",
+  sports: "Sports & Fitness",
+  services: "Student Services",
+};
+
+const STATUS_ORDER = [
+  "pending",
+  "confirmed",
+  "processing",
+  "shipped",
+  "delivered",
+  "cancelled",
+] as const;
+const STATUS_LABEL: Record<string, string> = {
+  pending: "Pending",
+  confirmed: "Confirmed",
+  processing: "Processing",
+  shipped: "Shipped",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+};
+function statusBreakdown(os: OrderDoc[]): Breakdown[] {
+  return STATUS_ORDER.map((s) => {
+    const xs = os.filter((o) => o.status === s);
+    return {
+      key: s,
+      label: STATUS_LABEL[s]!,
+      value: xs.length,
+      extra: money(sum(xs, (o) => o.subtotal)),
+    };
+  });
+}
+function paymentBreakdown(os: OrderDoc[]): Breakdown[] {
+  const xs = os.filter(live);
+  return (
+    [
+      ["cod", "Cash on delivery"],
+      ["bkash", "bKash"],
+      ["nagad", "Nagad"],
+    ] as const
+  ).map(([k, label]) => {
+    const m = xs.filter((o) => (o.payment?.method ?? "cod") === k);
+    return { key: k, label, value: m.length, extra: money(sum(m, (o) => o.subtotal)) };
+  });
+}
+function topProducts(os: OrderDoc[], limit = 6): Breakdown[] {
+  const by = new Map<string, Breakdown>();
+  for (const o of os.filter(live))
+    for (const i of o.items) {
+      const k = i.product_id ?? i.product_name;
+      const b = by.get(k) ?? { key: k, label: i.product_name, value: 0, extra: 0 };
+      b.value = money(b.value + i.line_total);
+      b.extra = (b.extra ?? 0) + i.quantity;
+      by.set(k, b);
+    }
+  return [...by.values()].sort((a, b) => b.value - a.value).slice(0, limit);
+}
+
+/* ------------------------------------------------------------------ seller */
+
+export async function sellerAnalytics(
+  storeId: string,
+  range: AnalyticsRange,
+): Promise<SellerAnalytics> {
+  const w = windowFor(range);
+  const [orders, follows, products, convs] = await Promise.all([
+    col
+      .orders()
+      .find({
+        store_id: storeId,
+        $or: [{ created_at: { $gte: w.prevFrom } }, { delivered_at: { $gte: w.prevFrom } }],
+      })
+      .limit(20000)
+      .toArray(),
+    col
+      .storeFollows()
+      .find({ store_id: storeId }, { projection: { created_at: 1 } })
+      .toArray(),
+    col
+      .products()
+      .find({ store_id: storeId }, { projection: { _id: 1, is_active: 1, in_stock: 1 } })
+      .toArray(),
+    col
+      .conversations()
+      .find({ store_id: storeId, first_message_at: { $gte: w.prevFrom } })
+      .project<{ _id: string; first_message_at: Date }>({ first_message_at: 1 })
+      .toArray(),
+  ]);
+  const reviews = await col
+    .reviews()
+    .find(
+      { product_id: { $in: products.map((p) => p._id) } },
+      { projection: { rating: 1, created_at: 1 } },
+    )
+    .toArray();
+
+  // First human reply time per conversation started in the current window.
+  const curConvs = convs.filter((c) => inCur(w, c.first_message_at));
+  const firstReplies = curConvs.length
+    ? await col
+        .messages()
+        .aggregate<{ _id: string; at: Date }>([
+          {
+            $match: {
+              conversation_id: { $in: curConvs.map((c) => c._id) },
+              sender_role: "seller",
+              auto_reply: { $ne: true },
+            },
+          },
+          { $group: { _id: "$conversation_id", at: { $min: "$created_at" } } },
+        ])
+        .toArray()
+    : [];
+  const startedAt = new Map(curConvs.map((c) => [c._id, c.first_message_at]));
+  const waits = firstReplies
+    .map((r) => (r.at.getTime() - (startedAt.get(r._id)?.getTime() ?? r.at.getTime())) / 60000)
+    .filter((m) => m >= 0);
+
+  const created = (o: OrderDoc) => o.created_at;
+  const delivered = orders.filter((o) => o.status === "delivered");
+  const curOrders = orders.filter((o) => inCur(w, o.created_at));
+  const deliveredRevenue = kpi(
+    w,
+    delivered,
+    (o) => o.delivered_at ?? o.updated_at,
+    (xs) => sum(xs, (o) => o.subtotal),
+  );
+
+  // cumulative followers per bucket
+  const followsBefore = follows.filter((f) => f.created_at < w.from).length;
+  const daily = series(w, follows, (f) => f.created_at);
+  let run = followsBefore;
+  const followersSeries = daily.map((p) => ({
+    ...p,
+    value: (run += p.value),
+    previous: p.previous,
+  }));
+
+  const ratings = reviews.map((r) => r.rating);
+  return {
+    range,
+    bucket: w.bucket,
+    from: w.from.toISOString(),
+    to: w.to.toISOString(),
+    kpis: {
+      sales: kpi(w, orders, created, salesOf),
+      delivered_revenue: deliveredRevenue,
+      orders: kpi(w, orders, created, (xs) => xs.length),
+      avg_order_value: kpi(w, orders, created, aov),
+      units: kpi(w, orders, created, (xs) =>
+        sum(xs.filter(live), (o) => sum(o.items, (i) => i.quantity)),
+      ),
+      cancel_rate: kpi(w, orders, created, cancelRate),
+      repeat_buyer_rate: kpi(w, orders, created, repeatRate),
+      new_followers: kpi(
+        w,
+        follows,
+        (f) => f.created_at,
+        (xs) => xs.length,
+      ),
+      followers_total: follows.length,
+      rating: ratings.length ? money(sum(ratings, (r) => r) / ratings.length) : 0,
+      review_count: ratings.length,
+      new_reviews: kpi(
+        w,
+        reviews,
+        (r) => r.created_at,
+        (xs) => xs.length,
+      ),
+      conversations: kpi(
+        w,
+        convs,
+        (c) => c.first_message_at,
+        (xs) => xs.length,
+      ),
+      avg_response_minutes: waits.length ? Math.round(sum(waits, (m) => m) / waits.length) : null,
+      est_fee: {
+        value: money((deliveredRevenue.value * PLATFORM_FEE_PERCENT) / 100),
+        previous: money((deliveredRevenue.previous * PLATFORM_FEE_PERCENT) / 100),
+      },
+      active_products: products.filter((p) => p.is_active).length,
+      out_of_stock_products: products.filter((p) => p.is_active && !p.in_stock).length,
+    },
+    sales_series: series(w, orders.filter(live), created, (o) => o.subtotal),
+    orders_series: series(w, orders, created),
+    followers_series: followersSeries,
+    status: statusBreakdown(curOrders),
+    payments: paymentBreakdown(curOrders),
+    top_products: topProducts(curOrders),
+    rating_distribution: [5, 4, 3, 2, 1].map((s) => ({
+      key: String(s),
+      label: `${s}★`,
+      value: ratings.filter((r) => r === s).length,
+    })),
+    heatmap: heatmap(curOrders),
+  };
+}
+
+/* ------------------------------------------------------------------ admin */
+
+export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalytics> {
+  const w = windowFor(range);
+  const [orders, users, stores, payments, convs, totalUsers, liveProducts] = await Promise.all([
+    col
+      .orders()
+      .find({ created_at: { $gte: w.prevFrom } })
+      .limit(50000)
+      .toArray(),
+    col
+      .users()
+      .find({ createdAt: { $gte: w.prevFrom } }, { projection: { createdAt: 1 } })
+      .toArray(),
+    col
+      .stores()
+      .find({}, { projection: { name: 1, status: 1, created_at: 1, university_slug: 1 } })
+      .toArray(),
+    col
+      .paymentSubmissions()
+      .find(
+        { status: "confirmed", verified_at: { $gte: w.prevFrom } },
+        { projection: { verified_amount: 1, verified_at: 1, type: 1 } },
+      )
+      .toArray(),
+    col
+      .conversations()
+      .find({ first_message_at: { $gte: w.prevFrom } }, { projection: { first_message_at: 1 } })
+      .toArray(),
+    col.users().countDocuments({}),
+    col.products().countDocuments({ is_active: true }),
+  ]);
+  const created = (o: OrderDoc) => o.created_at;
+  const cur = orders.filter((o) => inCur(w, o.created_at));
+  const storeName = new Map(stores.map((s) => [s._id, s.name]));
+
+  const productIds = [
+    ...new Set(cur.flatMap((o) => o.items.map((i) => i.product_id)).filter(Boolean)),
+  ] as string[];
+  const prodCat = new Map(
+    (
+      await col
+        .products()
+        .find({ _id: { $in: productIds } }, { projection: { category: 1 } })
+        .toArray()
+    ).map((p) => [p._id, p.category]),
+  );
+  const catName = new Map(Object.entries(CATEGORY_NAMES));
+
+  const group = (key: (o: OrderDoc) => string, label: (k: string) => string, limit = 8) => {
+    const by = new Map<string, Breakdown>();
+    for (const o of cur.filter(live)) {
+      const k = key(o);
+      const b = by.get(k) ?? { key: k, label: label(k), value: 0, extra: 0 };
+      b.value = money(b.value + o.subtotal);
+      b.extra = (b.extra ?? 0) + 1;
+      by.set(k, b);
+    }
+    return [...by.values()].sort((a, b) => b.value - a.value).slice(0, limit);
+  };
+  const catBy = new Map<string, Breakdown>();
+  for (const o of cur.filter(live))
+    for (const i of o.items) {
+      const k = (i.product_id && prodCat.get(i.product_id)) || "other";
+      const b = catBy.get(k) ?? { key: k, label: catName.get(k) ?? "Other", value: 0, extra: 0 };
+      b.value = money(b.value + i.line_total);
+      b.extra = (b.extra ?? 0) + i.quantity;
+      catBy.set(k, b);
+    }
+
+  const storeAt = (s: { created_at: Date }) => s.created_at;
+  const userAt = (u: Record<string, unknown>) =>
+    u["createdAt"] instanceof Date ? u["createdAt"] : null;
+  const payAt = (p: { verified_at: Date | null }) => p.verified_at;
+  const activeStores = (xs: OrderDoc[]) => new Set(xs.map((o) => o.store_id)).size;
+  const buyers = (xs: OrderDoc[]) => new Set(xs.map((o) => o.buyer_id)).size;
+
+  return {
+    range,
+    bucket: w.bucket,
+    from: w.from.toISOString(),
+    to: w.to.toISOString(),
+    kpis: {
+      gmv: kpi(w, orders, created, salesOf),
+      orders: kpi(w, orders, created, (xs) => xs.length),
+      avg_order_value: kpi(w, orders, created, aov),
+      platform_revenue: kpi(w, payments, payAt, (xs) => sum(xs, (p) => p.verified_amount ?? 0)),
+      new_users: kpi(w, users, userAt, (xs) => xs.length),
+      new_stores: kpi(w, stores, storeAt, (xs) => xs.length),
+      active_stores: kpi(w, orders, created, activeStores),
+      buyers: kpi(w, orders, created, buyers),
+      conversations: kpi(
+        w,
+        convs,
+        (c) => c.first_message_at,
+        (xs) => xs.length,
+      ),
+      cancel_rate: kpi(w, orders, created, cancelRate),
+      total_users: totalUsers,
+      approved_stores: stores.filter((s) => s.status === "approved").length,
+      pending_stores: stores.filter((s) => s.status === "pending").length,
+      live_products: liveProducts,
+    },
+    gmv_series: series(w, orders.filter(live), created, (o) => o.subtotal),
+    orders_series: series(w, orders, created),
+    users_series: series(w, users, userAt),
+    stores_series: series(w, stores, storeAt),
+    revenue_series: series(w, payments, payAt, (p) => p.verified_amount ?? 0),
+    status: statusBreakdown(cur),
+    payments: paymentBreakdown(cur),
+    top_stores: group(
+      (o) => o.store_id,
+      (k) => storeName.get(k) ?? "Store",
+    ),
+    top_products: topProducts(cur, 8),
+    categories: [...catBy.values()].sort((a, b) => b.value - a.value),
+    universities: group(
+      (o) => o.university_slug,
+      (k) => k.toUpperCase(),
+    ),
+    heatmap: heatmap(cur),
+  };
+}

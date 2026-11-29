@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
+  BarChart3,
   Bell,
   CreditCard,
   HelpCircle,
@@ -9,7 +10,7 @@ import {
   LogOut,
   Menu,
   MessageCircle,
-  MoreHorizontal,
+  Plus,
   Package,
   Receipt,
   Settings,
@@ -27,9 +28,12 @@ import { useUnreadChatTotal } from "@/lib/chat";
 import { cn } from "@/lib/utils";
 import { useImageFallback } from "@/lib/useImageFallback";
 import { useTypingOnTouch } from "@/lib/useTypingOnTouch";
+import { useSellerOrders } from "@/lib/orders";
+import { NewOrderAlert, ORDER_LANDED } from "@/components/seller/NewOrderAlert";
 
 const menu = [
   { label: "Dashboard", to: "/sell/dashboard" as const, icon: LayoutGrid },
+  { label: "Analytics", to: "/sell/dashboard/analytics" as const, icon: BarChart3 },
   { label: "Products", to: "/sell/dashboard/products" as const, icon: Package },
   { label: "Orders", to: "/sell/dashboard/orders" as const, icon: Receipt },
   { label: "Messages", to: "/sell/dashboard/messages" as const, icon: MessageCircle },
@@ -42,7 +46,14 @@ const menu = [
   { label: "Settings", to: "/sell/dashboard/settings" as const, icon: Settings },
 ];
 
-const bottomNav = menu.slice(0, 4);
+/** Phone bottom bar: Home · Products · (+ Add) · Orders · Messages. More lives in the ☰ menu. */
+const bottomNav = [
+  { label: "Home", to: "/sell/dashboard" as const, icon: LayoutGrid },
+  { label: "Products", to: "/sell/dashboard/products" as const, icon: Package },
+  null,
+  { label: "Orders", to: "/sell/dashboard/orders" as const, icon: Receipt },
+  { label: "Messages", to: "/sell/dashboard/messages" as const, icon: MessageCircle },
+];
 
 export function StoreAvatar({
   logoPath,
@@ -78,7 +89,21 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
   const { data: notes = [] } = useNotifications(user?.id, "seller");
   const unread = notes.filter((n) => !n.read_at).length;
   const unreadMessages = useUnreadChatTotal(user?.id, "seller");
-  const countFor = (to: string) => (to === "/sell/dashboard/messages" ? unreadMessages : 0);
+  const { data: sellerOrders = [] } = useSellerOrders(user?.id);
+  const pendingOrders = sellerOrders.filter((o) => o.status === "pending").length;
+  const countFor = (to: string) =>
+    to === "/sell/dashboard/messages"
+      ? unreadMessages
+      : to === "/sell/dashboard/orders"
+        ? pendingOrders
+        : 0;
+  // The Orders tab bounces when a new-order parcel lands on it.
+  const [landed, setLanded] = useState(0);
+  useEffect(() => {
+    const on = () => setLanded((n) => n + 1);
+    window.addEventListener(ORDER_LANDED, on);
+    return () => window.removeEventListener(ORDER_LANDED, on);
+  }, []);
   const navigate = useNavigate();
   const typing = useTypingOnTouch();
   const queryClient = useQueryClient();
@@ -101,6 +126,7 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
           key={to}
           to={to}
           onClick={() => setMenuOpen(false)}
+          {...(to === "/sell/dashboard/orders" ? { "data-orders-target": "" } : {})}
           className={cn(
             "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors",
             isActive(to)
@@ -112,7 +138,13 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
           {label}
           {countFor(to) > 0 && (
             <span
-              className="ml-auto grid min-w-5 place-items-center rounded-full bg-destructive px-1.5 text-[11px] font-semibold text-destructive-foreground"
+              key={to === "/sell/dashboard/orders" ? landed : undefined}
+              className={cn(
+                "ml-auto grid min-w-5 place-items-center rounded-full px-1.5 text-[11px] font-semibold",
+                to === "/sell/dashboard/orders"
+                  ? "nav-bump bg-warning text-white"
+                  : "bg-destructive text-destructive-foreground",
+              )}
               aria-label={`${countFor(to)} unread`}
             >
               {countFor(to) > 99 ? "99+" : countFor(to)}
@@ -192,9 +224,12 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
                 is confirmed.
               </Link>
             )}
-            {children}
+            <div key={pathname} className="seller-page">
+              {children}
+            </div>
           </div>
         </main>
+        <NewOrderAlert />
 
         <nav
           aria-label="Seller navigation"
@@ -203,41 +238,61 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
             typing && "hidden",
           )}
         >
-          <ul className="grid grid-cols-5">
-            {bottomNav.map(({ label, to, icon: Icon }) => (
-              <li key={to}>
-                <Link
-                  to={to}
-                  className={cn(
-                    "flex min-h-14 flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium",
-                    isActive(to) ? "text-primary" : "text-muted-foreground",
-                  )}
-                >
-                  <span className="relative">
-                    <Icon className="size-5" aria-hidden="true" />
-                    {countFor(to) > 0 && (
-                      <span
-                        className="absolute -right-2 -top-1.5 grid min-w-4 place-items-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-4 text-destructive-foreground"
-                        aria-label={`${countFor(to)} unread`}
-                      >
-                        {countFor(to) > 9 ? "9+" : countFor(to)}
-                      </span>
+          <ul className="grid grid-cols-5 items-end">
+            {bottomNav.map((item) =>
+              item === null ? (
+                <li key="add" className="flex justify-center">
+                  <Link
+                    to="/sell/dashboard/products/new"
+                    aria-label="Add product"
+                    className="fab-in -mt-5 grid size-14 place-items-center rounded-2xl bg-gradient-to-br from-primary to-[oklch(0.38_0.09_265)] text-primary-foreground shadow-[0_12px_22px_-10px_var(--primary)] ring-4 ring-surface transition-transform active:scale-90"
+                  >
+                    <Plus className="size-6" aria-hidden="true" />
+                  </Link>
+                </li>
+              ) : (
+                <li key={item.to}>
+                  <Link
+                    to={item.to}
+                    {...(item.to === "/sell/dashboard/orders" ? { "data-orders-target": "" } : {})}
+                    className={cn(
+                      "relative flex min-h-14 flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition-colors",
+                      isActive(item.to) ? "text-primary" : "text-muted-foreground",
                     )}
-                  </span>
-                  {label}
-                </Link>
-              </li>
-            ))}
-            <li>
-              <button
-                type="button"
-                onClick={() => setMenuOpen(true)}
-                className="flex min-h-14 w-full flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium text-muted-foreground"
-              >
-                <MoreHorizontal className="size-5" aria-hidden="true" />
-                More
-              </button>
-            </li>
+                  >
+                    <span
+                      key={item.to === "/sell/dashboard/orders" ? landed : undefined}
+                      className={cn(
+                        "relative",
+                        item.to === "/sell/dashboard/orders" && landed > 0 && "nav-bump",
+                      )}
+                    >
+                      <item.icon className="size-5" aria-hidden="true" />
+                      {countFor(item.to) > 0 && (
+                        <span
+                          className={cn(
+                            "absolute -right-2 -top-1.5 grid min-w-4 place-items-center rounded-full px-1 text-[10px] font-semibold leading-4",
+                            item.to === "/sell/dashboard/orders"
+                              ? "bg-warning text-white"
+                              : "bg-destructive text-destructive-foreground",
+                          )}
+                          aria-label={`${countFor(item.to)} ${item.to === "/sell/dashboard/orders" ? "pending" : "unread"}`}
+                        >
+                          {countFor(item.to) > 9 ? "9+" : countFor(item.to)}
+                        </span>
+                      )}
+                    </span>
+                    {item.label}
+                    {isActive(item.to) && (
+                      <span
+                        className="nav-dot absolute bottom-1 h-1 w-5 rounded-full bg-primary"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </Link>
+                </li>
+              ),
+            )}
           </ul>
         </nav>
       </div>
