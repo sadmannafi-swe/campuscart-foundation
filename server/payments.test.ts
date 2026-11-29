@@ -857,4 +857,55 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     // sellers can't see it
     expect((await sA.get("/api/admin/payments/overview")).status).toBe(403);
   });
+
+  it("admin analytics carries both revenue streams for the period and right now", async () => {
+    expect((await sA.get("/api/admin/analytics?range=12m")).status).toBe(403);
+    const r = await admin.get("/api/admin/analytics?range=12m");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const a = r.body;
+    const rev = a.revenue;
+    const from = new Date(a.from);
+    const sum = (xs: number[]) => Math.round(xs.reduce((n, x) => n + x, 0) * 100) / 100;
+    const inWin = (d: Date | null) => !!d && d >= from;
+    const bills = await db.col.invoices().find({ status: "paid" }).toArray();
+    const fees = bills.filter((b) => inWin(b.paid_at));
+    expect(rev.fees_collected.value).toBe(sum(fees.map((b) => b.paid_amount ?? b.fee)));
+    expect(rev.fees_collected_count.value).toBe(fees.length);
+    const promos = (
+      await db.col.paymentSubmissions().find({ type: "promotion", status: "confirmed" }).toArray()
+    ).filter((x) => inWin(x.verified_at));
+    const promoTotal = sum(promos.map((x) => x.verified_amount ?? x.submitted_amount));
+    expect(promoTotal).toBeGreaterThan(0);
+    expect(rev.promotions_collected.value).toBe(promoTotal);
+    expect(rev.promotions_collected_count.value).toBe(promos.length);
+    // the series add up to the period totals, and the overall revenue is both streams
+    const total = (xs: { value: number }[]) => sum(xs.map((p) => p.value));
+    expect(total(rev.fee_series)).toBe(rev.fees_collected.value);
+    expect(total(rev.promotion_series)).toBe(promoTotal);
+    expect(a.kpis.platform_revenue.value).toBe(sum([rev.fees_collected.value, promoTotal]));
+    expect(total(a.revenue_series)).toBe(a.kpis.platform_revenue.value);
+    // packages: all four listed, sales add up
+    expect(rev.packages.map((p: { key: string }) => p.key)).toEqual([
+      "starter",
+      "growth",
+      "premium",
+      "business",
+    ]);
+    expect(sum(rev.packages.map((p: { value: number }) => p.value))).toBe(promoTotal);
+    // "right now" figures are the same as Payment Management's
+    const overview = await admin.get("/api/admin/payments/overview");
+    expect(rev.now).toEqual(overview.body.revenue);
+    // unpaid by store adds up to the unpaid total (when ≤ 8 stores owe)
+    if (rev.top_unpaid.length < 8)
+      expect(sum(rev.top_unpaid.map((b: { value: number }) => b.value))).toBe(
+        rev.now.platform_fee.unpaid,
+      );
+    const now = new Date();
+    const live = await db.col
+      .promotions()
+      .find({ status: "active", starts_at: { $lte: now }, expires_at: { $gt: now } })
+      .toArray();
+    expect(rev.live_promotions).toBe(live.length);
+    expect(rev.featured_stores).toBe(new Set(live.map((p) => p.store_id)).size);
+  });
 });

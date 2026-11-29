@@ -1,4 +1,5 @@
 /** Analytics shapes shared by the API and the seller/admin analytics pages. */
+import type { AdminRevenue } from "./types";
 
 export const ANALYTICS_RANGES = ["7d", "30d", "90d", "12m"] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
@@ -82,6 +83,7 @@ export interface AdminAnalytics extends Window {
     pending_orders: number;
     orders: Kpi;
     avg_order_value: Kpi;
+    /** platform fees collected + promotion payments collected, this period */
     platform_revenue: Kpi;
     new_users: Kpi;
     new_stores: Kpi;
@@ -99,6 +101,7 @@ export interface AdminAnalytics extends Window {
   users_series: SeriesPoint[];
   stores_series: SeriesPoint[];
   revenue_series: SeriesPoint[];
+  revenue: AdminRevenueAnalytics;
   status: Breakdown[];
   payments: Breakdown[];
   top_stores: Breakdown[];
@@ -106,6 +109,28 @@ export interface AdminAnalytics extends Window {
   categories: Breakdown[];
   universities: Breakdown[];
   heatmap: Heatmap;
+}
+
+/**
+ * Platform revenue in two streams. Period figures follow the range: platform fees by
+ * the date the bill was settled (paid and approved), promotions by the date the admin
+ * approved the payment. `now` is the running total today (collected, pending, unpaid).
+ */
+export interface AdminRevenueAnalytics {
+  fees_collected: Kpi;
+  fees_collected_count: Kpi;
+  promotions_collected: Kpi;
+  promotions_collected_count: Kpi;
+  fee_series: SeriesPoint[];
+  promotion_series: SeriesPoint[];
+  /** promotions collected this period by package (value = ৳, extra = payments) */
+  packages: Breakdown[];
+  /** stores owing the most platform fee right now (value = ৳, extra = bills) */
+  top_unpaid: Breakdown[];
+  /** approved promotions running right now / stores featured by them */
+  live_promotions: number;
+  featured_stores: number;
+  now: AdminRevenue;
 }
 
 /** % change from previous to value (null when there's no base to compare with). */

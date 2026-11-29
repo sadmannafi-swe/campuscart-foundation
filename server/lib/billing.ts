@@ -17,6 +17,7 @@ import type { ClientSession } from "mongodb";
 import {
   BILLING_START_MONTH,
   PLATFORM_FEE_PERCENT,
+  type AdminRevenue,
   type InvoiceStatus,
   type PaymentDisplayStatus,
   type PlatformInvoice,
@@ -539,5 +540,76 @@ export function promotionToApi(
     starts_at: p.starts_at?.toISOString() ?? null,
     expires_at: p.expires_at?.toISOString() ?? null,
     created_at: p.created_at.toISOString(),
+  };
+}
+
+// ---- Revenue -----------------------------------------------------------------------
+
+/**
+ * Platform revenue in two streams:
+ * - platform fees: collected = bills paid and confirmed by an admin; pending = payments
+ *   submitted but not yet verified; unpaid = bills still owed (incl. rejected payments);
+ * - promotions: collected = verified promotion payments; pending = awaiting verification.
+ */
+export async function revenueSummary(): Promise<AdminRevenue> {
+  const [paidBills, unpaidBills, subs] = await Promise.all([
+    col
+      .invoices()
+      .aggregate<{ n: number; v: number }>([
+        { $match: { status: "paid" } },
+        {
+          $group: { _id: null, n: { $sum: 1 }, v: { $sum: { $ifNull: ["$paid_amount", "$fee"] } } },
+        },
+      ])
+      .toArray(),
+    col
+      .invoices()
+      .aggregate<{ n: number; v: number }>([
+        { $match: { status: { $in: ["pending", "rejected"] }, fee: { $gt: 0 } } },
+        { $group: { _id: null, n: { $sum: 1 }, v: { $sum: "$fee" } } },
+      ])
+      .toArray(),
+    col
+      .paymentSubmissions()
+      .aggregate<{ _id: { type: string; status: string }; n: number; v: number }>([
+        { $match: { status: { $in: ["confirmed", "pending_verification"] } } },
+        {
+          $group: {
+            _id: { type: "$type", status: "$status" },
+            n: { $sum: 1 },
+            v: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "confirmed"] },
+                  { $ifNull: ["$verified_amount", "$submitted_amount"] },
+                  "$submitted_amount",
+                ],
+              },
+            },
+          },
+        },
+      ])
+      .toArray(),
+  ]);
+  const sub = (type: string, status: string) =>
+    subs.find((x) => x._id.type === type && x._id.status === status) ?? { n: 0, v: 0 };
+  const fp = sub("platform_fee", "pending_verification");
+  const pc = sub("promotion", "confirmed");
+  const pp = sub("promotion", "pending_verification");
+  return {
+    platform_fee: {
+      collected: money(paidBills[0]?.v ?? 0),
+      collected_count: paidBills[0]?.n ?? 0,
+      pending: money(fp.v),
+      pending_count: fp.n,
+      unpaid: money(unpaidBills[0]?.v ?? 0),
+      unpaid_count: unpaidBills[0]?.n ?? 0,
+    },
+    promotions: {
+      collected: money(pc.v),
+      collected_count: pc.n,
+      pending: money(pp.v),
+      pending_count: pp.n,
+    },
   };
 }

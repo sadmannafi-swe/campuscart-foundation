@@ -14,10 +14,12 @@ import type {
 } from "../../shared/analytics";
 import {
   ORDER_STATUSES,
+  PROMOTION_PACKAGES,
   PLATFORM_FEE_PERCENT,
   normalizeOrderStatus,
   type OrderStatus,
 } from "../../shared/types";
+import { revenueSummary } from "./billing";
 import { col, type OrderDoc } from "./db";
 
 const DHAKA = 6 * 3600_000;
@@ -389,8 +391,15 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
     col
       .paymentSubmissions()
       .find(
-        { status: "confirmed", verified_at: { $gte: w.prevFrom } },
-        { projection: { verified_amount: 1, verified_at: 1, type: 1 } },
+        { status: "confirmed", type: "promotion", verified_at: { $gte: w.prevFrom } },
+        {
+          projection: {
+            verified_amount: 1,
+            submitted_amount: 1,
+            verified_at: 1,
+            package_id: 1,
+          },
+        },
       )
       .toArray(),
     col
@@ -399,6 +408,33 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
       .toArray(),
     col.users().countDocuments({}),
     col.products().countDocuments({ is_active: true }),
+  ]);
+  const now = w.to;
+  const [paidBills, owed, livePromos, revenueNow] = await Promise.all([
+    col
+      .invoices()
+      .find(
+        { status: "paid", paid_at: { $gte: w.prevFrom } },
+        { projection: { paid_amount: 1, fee: 1, paid_at: 1 } },
+      )
+      .toArray(),
+    col
+      .invoices()
+      .aggregate<{ _id: string; v: number; n: number }>([
+        { $match: { status: { $in: ["pending", "rejected"] }, fee: { $gt: 0 } } },
+        { $group: { _id: "$store_id", v: { $sum: "$fee" }, n: { $sum: 1 } } },
+        { $sort: { v: -1 } },
+        { $limit: 8 },
+      ])
+      .toArray(),
+    col
+      .promotions()
+      .find(
+        { status: "active", starts_at: { $lte: now }, expires_at: { $gt: now } },
+        { projection: { store_id: 1 } },
+      )
+      .toArray(),
+    revenueSummary(),
   ]);
   const created = (o: OrderDoc) => o.created_at;
   const cur = orders.filter((o) => inCur(w, o.created_at));
@@ -451,6 +487,24 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
   const userAt = (u: Record<string, unknown>) =>
     u["createdAt"] instanceof Date ? u["createdAt"] : null;
   const payAt = (p: { verified_at: Date | null }) => p.verified_at;
+  const promoAmount = (p: { verified_amount: number | null; submitted_amount: number }) =>
+    p.verified_amount ?? p.submitted_amount;
+  const billAt = (b: { paid_at: Date | null }) => b.paid_at;
+  const billAmount = (b: { paid_amount: number | null; fee: number }) => b.paid_amount ?? b.fee;
+  const feeSeries = series(w, paidBills, billAt, billAmount);
+  const promoSeries = series(w, payments, payAt, promoAmount);
+  const pkgBy = new Map<string, Breakdown>(
+    PROMOTION_PACKAGES.map((p) => [p.id, { key: p.id, label: p.name, value: 0, extra: 0 }]),
+  );
+  for (const p of payments) {
+    if (!inCur(w, p.verified_at) || !p.package_id) continue;
+    const b = pkgBy.get(p.package_id);
+    if (!b) continue;
+    b.value = money(b.value + promoAmount(p));
+    b.extra = (b.extra ?? 0) + 1;
+  }
+  const feesKpi = kpi(w, paidBills, billAt, (xs) => sum(xs, billAmount));
+  const promosKpi = kpi(w, payments, payAt, (xs) => sum(xs, promoAmount));
   const activeStores = (xs: OrderDoc[]) => new Set(xs.map((o) => o.store_id)).size;
   const buyers = (xs: OrderDoc[]) => new Set(xs.map((o) => o.buyer_id)).size;
 
@@ -465,7 +519,10 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
       pending_orders: open[0]?.n ?? 0,
       orders: kpi(w, orders, created, (xs) => xs.length),
       avg_order_value: kpi(w, delivered, deliveredAt, aov),
-      platform_revenue: kpi(w, payments, payAt, (xs) => sum(xs, (p) => p.verified_amount ?? 0)),
+      platform_revenue: {
+        value: money(feesKpi.value + promosKpi.value),
+        previous: money(feesKpi.previous + promosKpi.previous),
+      },
       new_users: kpi(w, users, userAt, (xs) => xs.length),
       new_stores: kpi(w, stores, storeAt, (xs) => xs.length),
       active_stores: kpi(w, orders, created, activeStores),
@@ -486,7 +543,29 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
     orders_series: series(w, orders, created),
     users_series: series(w, users, userAt),
     stores_series: series(w, stores, storeAt),
-    revenue_series: series(w, payments, payAt, (p) => p.verified_amount ?? 0),
+    revenue_series: feeSeries.map((f, i) => ({
+      ...f,
+      value: money(f.value + promoSeries[i]!.value),
+      previous: money(f.previous + promoSeries[i]!.previous),
+    })),
+    revenue: {
+      fees_collected: feesKpi,
+      fees_collected_count: kpi(w, paidBills, billAt, (xs) => xs.length),
+      promotions_collected: promosKpi,
+      promotions_collected_count: kpi(w, payments, payAt, (xs) => xs.length),
+      fee_series: feeSeries,
+      promotion_series: promoSeries,
+      packages: [...pkgBy.values()],
+      top_unpaid: owed.map((o) => ({
+        key: o._id,
+        label: storeName.get(o._id) ?? "Store",
+        value: money(o.v),
+        extra: o.n,
+      })),
+      live_promotions: livePromos.length,
+      featured_stores: new Set(livePromos.map((p) => p.store_id)).size,
+      now: revenueNow,
+    },
     status: statusBreakdown(cur),
     payments: paymentBreakdown(cur),
     top_stores: group(

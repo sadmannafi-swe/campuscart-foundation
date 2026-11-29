@@ -479,6 +479,97 @@ export function ColumnChart({
   );
 }
 
+/** Two or more series stacked per bucket (e.g. revenue streams), with a legend. */
+export function StackedColumnChart({
+  series,
+  format,
+  height = 200,
+}: {
+  series: { name: string; data: SeriesPoint[]; color: string }[];
+  format: (n: number) => string;
+  height?: number;
+}) {
+  const [ref, seen] = useInView<HTMLDivElement>();
+  const rows = (series[0]?.data ?? []).map((p, i) => {
+    const row: Record<string, string | number> = { label: p.label };
+    series.forEach((s, j) => (row[`s${j}`] = s.data[i]?.value ?? 0));
+    return row;
+  });
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+        {series.map((s) => (
+          <span key={s.name} className="inline-flex items-center gap-1.5">
+            <i className="inline-block size-2.5 rounded-sm" style={{ background: s.color }} />
+            {s.name}
+          </span>
+        ))}
+      </div>
+      <div ref={ref} style={{ height }}>
+        {seen && (
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart
+              data={rows}
+              margin={{ top: 6, right: 6, bottom: 0, left: -4 }}
+              barCategoryGap={rows.length > 40 ? 1 : "18%"}
+            >
+              <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} />
+              <XAxis
+                dataKey="label"
+                tickLine={false}
+                axisLine={false}
+                minTickGap={24}
+                tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+              />
+              <YAxis
+                allowDecimals={false}
+                tickLine={false}
+                axisLine={false}
+                width={40}
+                tickFormatter={(v: number) => compact(v)}
+                tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+              />
+              <Tooltip
+                cursor={{ fill: "currentColor", fillOpacity: 0.06 }}
+                content={({ active, payload }) => {
+                  if (!active || !payload?.length) return null;
+                  const row = payload[0]!.payload as Record<string, number | string>;
+                  const vals = series.map((_, j) => Number(row[`s${j}`] ?? 0));
+                  return (
+                    <TipBox
+                      title={String(row["label"])}
+                      rows={[
+                        ...series.map((s, j) => ({
+                          label: s.name,
+                          value: format(vals[j]!),
+                          swatch: s.color,
+                        })),
+                        { label: "Total", value: format(vals.reduce((a, b) => a + b, 0)) },
+                      ]}
+                    />
+                  );
+                }}
+              />
+              {series.map((s, j) => (
+                <Bar
+                  key={s.name}
+                  dataKey={`s${j}`}
+                  stackId="a"
+                  fill={s.color}
+                  radius={j === series.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
+                  isAnimationActive={!reduced()}
+                  animationDuration={900}
+                  animationBegin={j * 150}
+                />
+              ))}
+            </BarChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** A small single-series line (e.g. cumulative followers). */
 export function LineMini({
   data,
