@@ -1,15 +1,31 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { AlertTriangle, Check, Loader2, Megaphone, Receipt, Sparkles, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Loader2,
+  Megaphone,
+  Package,
+  Percent,
+  Receipt,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
-import type {
-  PlatformInvoice,
-  PromotionPackage,
-  SellerPaymentsOverview,
-  SellerPromotion,
+import {
+  PLATFORM_FEE_PERCENT,
+  type PlatformInvoice,
+  type PromotionPackage,
+  type SellerPaymentsOverview,
+  type SellerPromotion,
 } from "@shared/types";
 import { SellerShell } from "@/components/seller/SellerShell";
 import { PaymentForm, type PaymentTarget } from "@/components/payments/PaymentForm";
+import { useCountUp } from "@/components/analytics/Charts";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 import { formatPrice } from "@/lib/format";
@@ -33,65 +49,87 @@ export const Route = createFileRoute("/sell/dashboard/payments")({
   component: SellerPaymentsPage,
 });
 
-function Chip({ className, children }: { className: string; children: React.ReactNode }) {
+/* ------------------------------------------------------------------ helpers */
+
+const DAY = 86_400_000;
+const DHAKA = 6 * 3600_000;
+/** The fee rule, exactly as billing applies it: 5% of eligible sales, to the poisha. */
+const feeOf = (sales: number) => Math.round(((sales * PLATFORM_FEE_PERCENT) / 100) * 100) / 100;
+const taka = (n: number) =>
+  `৳${n.toLocaleString("en-US", { maximumFractionDigits: n % 1 ? 2 : 0 })}`;
+const shortMonth = (key: string) => monthName(key).split(" ")[0]!;
+const nextMonth = (key: string) => {
+  const [y, m] = key.split("-").map(Number) as [number, number];
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+/** Start / end (exclusive) instants of a Dhaka calendar month. */
+const monthBounds = (key: string) => {
+  const [y, m] = key.split("-").map(Number) as [number, number];
+  return { start: Date.UTC(y, m - 1, 1) - DHAKA, end: Date.UTC(y, m, 1) - DHAKA };
+};
+const daysLeft = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / DAY);
+const isPayable = (i: PlatformInvoice) =>
+  (i.status === "pending" || i.status === "rejected") && i.fee > 0;
+
+function Chip({ className, children }: { className: string; children: ReactNode }) {
   return (
     <span
-      className={cn("inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold", className)}
+      className={cn(
+        "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold",
+        className,
+      )}
     >
       {children}
     </span>
   );
 }
 
+/* ------------------------------------------------------------------ page */
+
+const SECTIONS = [
+  { id: "pay-overview", label: "Overview" },
+  { id: "pay-bills", label: "Bills" },
+  { id: "pay-promote", label: "Promote" },
+  { id: "pay-history", label: "History" },
+] as const;
+
 function SellerPaymentsPage() {
   const { user } = useAuth();
   const { data, isLoading, isError } = useSellerPayments(user?.id);
   const [target, setTarget] = useState<PaymentTarget | null>(null);
 
+  const payInvoice = (inv: PlatformInvoice) =>
+    setTarget({
+      type: "platform_fee",
+      invoice_id: inv.id,
+      title: `${monthName(inv.billing_month)} platform fee · ${inv.commission_percent}% of ${formatPrice(inv.eligible_sales)}`,
+      expected: inv.fee,
+    });
+
   return (
     <SellerShell title="Payments">
       {isLoading ? (
-        <div className="grid place-items-center py-16">
-          <Loader2 className="size-5 animate-spin text-primary" />
-        </div>
+        <PageSkeleton />
       ) : isError || !data ? (
         <div className="card-surface px-4 py-10 text-center text-sm text-destructive">
           Couldn't load your payments. Please refresh.
         </div>
       ) : (
-        <div className="space-y-6">
-          {data.fee_suspended && (
-            <div
-              role="alert"
-              className="flex items-start gap-3 rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-sm"
-            >
-              <AlertTriangle
-                className="mt-0.5 size-5 shrink-0 text-destructive"
-                aria-hidden="true"
-              />
-              <div>
-                <p className="font-semibold text-destructive">Your store is unpublished</p>
-                <p className="mt-0.5 text-foreground/80">
-                  A platform fee wasn't paid by its deadline, so buyers can't see your store right
-                  now. Pay it below — your store is published again as soon as CampusCart confirms
-                  the payment. Your products and orders are safe.
-                </p>
-              </div>
-            </div>
-          )}
+        <div className="space-y-4">
+          <SectionNav />
+          <BalanceHero data={data} onPayInvoice={payInvoice} />
           {data.methods.length === 0 && (
             <div
               role="status"
-              className="rounded-2xl border border-warning/40 bg-warning/10 p-4 text-sm"
+              className="rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs"
             >
-              <p className="font-semibold">Payments are paused for a moment</p>
-              <p className="mt-0.5 text-foreground/80">
-                CampusCart hasn't switched on its bKash/Nagad numbers yet, so payments can't be
-                submitted right now. Your requests are kept — come back soon and tap Pay.
-              </p>
+              <span className="font-semibold">Payments are paused for a moment. </span>
+              CampusCart hasn't switched on its bKash/Nagad numbers yet. Your bills and requests are
+              kept — come back soon and tap Pay.
             </div>
           )}
-          <PlatformFeeSection data={data} onPay={setTarget} />
+          <FeeExplainer data={data} />
+          <BillsSection data={data} onPay={payInvoice} />
           <PromotionsSection data={data} onPay={setTarget} />
           <HistorySection data={data} />
         </div>
@@ -101,143 +139,578 @@ function SellerPaymentsPage() {
   );
 }
 
-// ---- Monthly platform fee ------------------------------------------------------------------
+/** Sticky jump links with scroll-spy, so long pages stay quick to move around. */
+function SectionNav() {
+  const [active, setActive] = useState<string>(SECTIONS[0].id);
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        const top = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (top) setActive(top.target.id);
+      },
+      { rootMargin: "-120px 0px -55% 0px" },
+    );
+    SECTIONS.forEach((s) => {
+      const el = document.getElementById(s.id);
+      if (el) io.observe(el);
+    });
+    return () => io.disconnect();
+  }, []);
+  return (
+    <nav
+      aria-label="Payments sections"
+      className="sticky top-14 z-20 -mx-4 border-b border-border bg-background/90 px-4 py-2 backdrop-blur"
+    >
+      <ul className="flex gap-1 overflow-x-auto">
+        {SECTIONS.map((s) => (
+          <li key={s.id}>
+            <a
+              href={`#${s.id}`}
+              onClick={(e) => {
+                e.preventDefault();
+                document
+                  .getElementById(s.id)
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                setActive(s.id);
+              }}
+              aria-current={active === s.id ? "true" : undefined}
+              className={cn(
+                "block whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors",
+                active === s.id
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {s.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
 
-function PlatformFeeSection({
+/* ------------------------------------------------------------------ balance */
+
+/** What the seller owes right now, the next deadline, and the one action to take. */
+function BalanceHero({
   data,
-  onPay,
+  onPayInvoice,
 }: {
   data: SellerPaymentsOverview;
-  onPay: (t: PaymentTarget) => void;
+  onPayInvoice: (inv: PlatformInvoice) => void;
 }) {
-  const cur = data.current_month;
+  const payable = data.invoices.filter(isPayable).sort((a, b) => a.due_at.localeCompare(b.due_at));
+  const due = payable.reduce((n, i) => n + i.fee, 0);
+  const next = payable[0];
+  const awaiting = data.invoices.filter((i) => i.status === "submitted").length;
+  const promosToPay = data.promotions.filter(
+    (p) => p.status === "awaiting_payment" || p.status === "payment_rejected",
+  ).length;
+  const shown = useCountUp(due);
+  const overdue = !!next && (next.overdue || daysLeft(next.due_at) <= 0);
+  const left = next ? daysLeft(next.due_at) : 0;
+
   return (
-    <section aria-labelledby="fee-h">
-      <div className="mb-2 flex items-center gap-2">
-        <Receipt className="size-4 text-primary" aria-hidden="true" />
-        <h2 id="fee-h" className="text-base font-semibold">
-          Monthly Sales &amp; Platform Fee
-        </h2>
-      </div>
-
-      <div className="card-surface p-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label={`${monthName(cur.month)} sales`} value={formatPrice(cur.sales)} />
-          <Stat label="Platform fee rate" value="5%" />
-          <Stat
-            label={cur.billable ? "Fee so far" : "Fee this month"}
-            value={cur.billable ? formatPrice(cur.estimated_fee) : "Free"}
-          />
-          <Stat
-            label="Payment window"
-            value={cur.billable ? `1–10 ${monthName(nextMonth(cur.month)).split(" ")[0]}` : "—"}
-          />
+    <section
+      id="pay-overview"
+      aria-label="Balance"
+      className={cn(
+        "pay-hero relative scroll-mt-28 overflow-hidden rounded-2xl p-4 text-primary-foreground shadow-[var(--shadow-card)] sm:p-5",
+        data.fee_suspended || overdue
+          ? "bg-gradient-to-br from-destructive to-[oklch(0.45_0.17_25)]"
+          : "bg-gradient-to-br from-primary to-[oklch(0.38_0.09_265)]",
+      )}
+    >
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
+            {due > 0 ? "Platform fee to pay" : "Amount due"}
+          </p>
+          <p className="font-display text-3xl font-semibold tabular-nums" data-testid="amount-due">
+            {taka(Math.round(shown * 100) / 100)}
+          </p>
+          <p className="mt-0.5 text-xs opacity-85">
+            {data.fee_suspended
+              ? "Your store is unpublished until this is paid and verified. Products and orders are safe."
+              : next
+                ? overdue
+                  ? `${monthName(next.billing_month)} fee is overdue — pay now to keep your store published.`
+                  : `${monthName(next.billing_month)} fee · due by ${lastDay(next.due_at)} · ${left} day${left === 1 ? "" : "s"} left`
+                : awaiting
+                  ? "Your payment is with CampusCart for verification."
+                  : "Nothing to pay right now. You only pay when you make sales."}
+          </p>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">
-          {cur.billable ? (
-            <>
-              CampusCart charges 5% of your delivered sales each month (product prices only —
-              delivery charges, cancelled and undelivered orders don't count). This month's fee is
-              billed on 1 {monthName(nextMonth(cur.month))} and is due by the 10th.
-            </>
-          ) : (
-            <>
-              Launch offer: sales before January 2027 are free. The 5% platform fee starts with your
-              January 2027 sales; the first payment is due 1–10 February 2027.
-            </>
-          )}
-        </p>
+        {next ? (
+          <button
+            type="button"
+            onClick={() => onPayInvoice(next)}
+            className={cn(
+              "flex items-center gap-1.5 rounded-full bg-primary-foreground px-4 py-2.5 text-sm font-semibold text-primary shadow-sm transition-transform hover:scale-[1.03] active:scale-95",
+              overdue && "pay-pulse text-destructive",
+            )}
+          >
+            Pay {taka(next.fee)}
+          </button>
+        ) : (
+          <span className="flex items-center gap-1.5 rounded-full bg-primary-foreground/15 px-3 py-2 text-xs font-semibold">
+            <CheckCircle2 className="size-4" aria-hidden="true" />
+            {awaiting ? "Awaiting verification" : "All settled"}
+          </span>
+        )}
       </div>
-
-      {data.invoices.length > 0 && (
-        <ul className="mt-3 space-y-2">
-          {data.invoices.map((inv) => (
-            <InvoiceRow key={inv.id} inv={inv} onPay={onPay} />
-          ))}
-        </ul>
+      {(awaiting > 0 || promosToPay > 0 || payable.length > 1) && (
+        <div className="mt-3 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+          {payable.length > 1 && (
+            <span className="rounded-full bg-primary-foreground/15 px-2.5 py-1">
+              {payable.length} bills · oldest first
+            </span>
+          )}
+          {awaiting > 0 && (
+            <span className="rounded-full bg-primary-foreground/15 px-2.5 py-1">
+              {awaiting} payment{awaiting === 1 ? "" : "s"} being verified
+            </span>
+          )}
+          {promosToPay > 0 && (
+            <a
+              href="#pay-promote"
+              className="rounded-full bg-primary-foreground/15 px-2.5 py-1 underline-offset-2 hover:underline"
+            >
+              {promosToPay} promotion{promosToPay === 1 ? "" : "s"} awaiting payment
+            </a>
+          )}
+        </div>
       )}
     </section>
   );
 }
 
-const nextMonth = (key: string) => {
-  const [y, m] = key.split("-").map(Number) as [number, number];
-  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
-};
+/* ------------------------------------------------------------------ fee explainer */
 
-function Stat({ label, value }: { label: string; value: string }) {
+function FeeExplainer({ data }: { data: SellerPaymentsOverview }) {
+  const cur = data.current_month;
+  const next = nextMonth(cur.month);
+  const sales = useCountUp(cur.sales);
+  const fee = useCountUp(cur.estimated_fee);
+  const { start, end } = monthBounds(cur.month);
+  const progress = Math.min(100, Math.max(2, ((Date.now() - start) / (end - start)) * 100));
+  const daysToBill = Math.max(0, Math.ceil((end - Date.now()) / DAY));
+  const [open, setOpen] = useState(false);
+
   return (
-    <div>
-      <p className="text-lg font-semibold">{value}</p>
-      <p className="text-xs text-muted-foreground">{label}</p>
-    </div>
+    <section aria-labelledby="fee-h" className="card-surface pay-rise overflow-hidden">
+      <div className="p-4">
+        <div className="flex items-start gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary">
+            <Percent className="size-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <h2 id="fee-h" className="font-display text-lg font-semibold leading-tight">
+              You only pay when you sell
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              CampusCart's platform fee is {PLATFORM_FEE_PERCENT}% of your completed (delivered)
+              sales. No sales, no fee.
+            </p>
+          </div>
+        </div>
+
+        <ul className="mt-3 grid grid-cols-3 gap-2 text-center">
+          {[
+            [`${PLATFORM_FEE_PERCENT}%`, "of delivered sales"],
+            ["৳0", "when you have no sales"],
+            ["No", "fixed or monthly fee"],
+          ].map(([big, small], i) => (
+            <li
+              key={small}
+              className="pay-rise rounded-xl bg-muted/60 px-2 py-2.5"
+              style={{ animationDelay: `${80 + i * 70}ms` }}
+            >
+              <p className="font-display text-lg font-semibold text-primary">{big}</p>
+              <p className="text-[11px] leading-tight text-muted-foreground">{small}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      {/* this month, live */}
+      <div className="border-t border-border bg-muted/30 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold">
+            {monthName(cur.month)} so far
+            {!cur.billable && (
+              <span className="ml-1.5 rounded-full bg-accent/12 px-1.5 py-0.5 text-[10px] font-bold text-accent">
+                FREE MONTH
+              </span>
+            )}
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            {cur.billable ? `Billed 1 ${shortMonth(next)} · in ${daysToBill} days` : "Launch offer"}
+          </p>
+        </div>
+        {cur.billable ? (
+          <>
+            <div className="mt-2 flex items-end gap-2" data-testid="month-calc">
+              <div>
+                <p className="text-[11px] text-muted-foreground">Delivered sales</p>
+                <p className="font-display text-xl font-semibold tabular-nums">
+                  {taka(Math.round(sales))}
+                </p>
+              </div>
+              <span className="pb-1 text-sm text-muted-foreground">
+                × {PLATFORM_FEE_PERCENT}% =
+              </span>
+              <div>
+                <p className="text-[11px] text-muted-foreground">Fee so far</p>
+                <p className="font-display text-xl font-semibold tabular-nums text-primary">
+                  {taka(Math.round(fee * 100) / 100)}
+                </p>
+              </div>
+            </div>
+            <div
+              className="mt-3 h-1.5 overflow-hidden rounded-full bg-border"
+              role="img"
+              aria-label={`${Math.round(progress)}% of ${monthName(cur.month)} has passed`}
+            >
+              <div
+                className="pay-fill h-full rounded-full bg-primary"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+            <ol className="mt-2 grid grid-cols-3 gap-1 text-[10px] text-muted-foreground">
+              <li>
+                <b className="block text-foreground">Sell</b>1–{lastDayOfMonth(cur.month)}{" "}
+                {shortMonth(cur.month)}
+              </li>
+              <li className="text-center">
+                <b className="block text-foreground">Bill</b>1 {shortMonth(next)}
+              </li>
+              <li className="text-right">
+                <b className="block text-foreground">Pay by</b>10 {shortMonth(next)}
+              </li>
+            </ol>
+          </>
+        ) : (
+          <p className="mt-2 text-sm font-semibold text-accent" data-testid="month-calc">
+            No platform fee on this month's sales.
+          </p>
+        )}
+        {!cur.billable && (
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            Sales before {monthName(data.billing_starts)} are free. The {PLATFORM_FEE_PERCENT}% fee
+            starts with {monthName(data.billing_starts)} sales; the first bill is due 1–10{" "}
+            {monthName(nextMonth(data.billing_starts))}.
+          </p>
+        )}
+      </div>
+
+      <FeeCalculator initial={cur.sales} />
+
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between border-t border-border px-4 py-2.5 text-xs font-semibold text-primary hover:bg-muted/40"
+      >
+        What counts as a sale?
+        <ChevronDown
+          className={cn("size-4 transition-transform duration-300", open && "rotate-180")}
+          aria-hidden="true"
+        />
+      </button>
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows] duration-300 ease-out",
+          open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+      >
+        <div className="overflow-hidden">
+          <ul className="space-y-1.5 px-4 pb-4 text-xs">
+            <Rule ok>Delivered orders — the product prices buyers paid.</Rule>
+            <Rule ok>Counted in the month the order was delivered (Bangladesh time).</Rule>
+            <Rule>Delivery charges are never charged a fee.</Rule>
+            <Rule>Confirmed (not yet delivered) and cancelled orders don't count.</Rule>
+            <Rule>Refunded amounts are taken off before the fee is worked out.</Rule>
+            <Rule ok>
+              A month with no delivered sales has a ৳0 bill — nothing to pay, no deadline.
+            </Rule>
+            <li className="flex gap-2 rounded-lg bg-destructive/5 p-2 text-muted-foreground">
+              <AlertTriangle
+                className="mt-px size-3.5 shrink-0 text-destructive"
+                aria-hidden="true"
+              />
+              A bill not paid by the 10th unpublishes your store until the payment is verified.
+            </li>
+          </ul>
+        </div>
+      </div>
+      <a
+        href="#pay-bills"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("pay-bills")?.scrollIntoView({ behavior: "smooth" });
+        }}
+        className="flex items-center justify-center gap-1 border-t border-border py-2.5 text-xs font-semibold text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+      >
+        See your monthly bills <ArrowDown className="size-3.5" aria-hidden="true" />
+      </a>
+    </section>
   );
 }
 
-function InvoiceRow({ inv, onPay }: { inv: PlatformInvoice; onPay: (t: PaymentTarget) => void }) {
-  const meta = paymentStatusMeta[inv.display_status];
-  const payable = inv.status === "pending" || inv.status === "rejected";
+const lastDayOfMonth = (key: string) => {
+  const { start, end } = monthBounds(key);
+  return Math.round((end - start) / DAY);
+};
+
+function Rule({ ok, children }: { ok?: boolean; children: ReactNode }) {
   return (
-    <li className="card-surface p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="text-sm font-semibold">{monthName(inv.billing_month)} platform fee</p>
-          <p className="text-xs text-muted-foreground">
-            Sales {periodLabel(inv.period_start, inv.period_end)}
-          </p>
-        </div>
-        <div className="flex gap-1.5">
-          <Chip className={meta.className}>{meta.label}</Chip>
-          {inv.overdue && inv.display_status !== "overdue" && (
-            <Chip className="bg-destructive/10 text-destructive">Overdue</Chip>
-          )}
-        </div>
-      </div>
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
-        <div>
-          <dt className="text-xs text-muted-foreground">Eligible sales</dt>
-          <dd className="font-medium">{formatPrice(inv.eligible_sales)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Fee ({inv.commission_percent}%)</dt>
-          <dd className="font-semibold">{formatPrice(inv.fee)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Deadline</dt>
-          <dd className="font-medium">{inv.fee > 0 ? lastDay(inv.due_at) : "—"}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Paid</dt>
-          <dd className="font-medium">
-            {inv.paid_at ? `${formatPrice(inv.paid_amount ?? 0)} · ${dhakaDate(inv.paid_at)}` : "—"}
-          </dd>
-        </div>
-      </dl>
-      {inv.status === "submitted" && (
-        <p className="mt-3 text-xs font-medium text-basha">
-          Payment Submitted — Waiting for Admin Verification.
-        </p>
+    <li className="flex gap-2">
+      {ok ? (
+        <Check className="mt-px size-3.5 shrink-0 text-accent" aria-hidden="true" />
+      ) : (
+        <X className="mt-px size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       )}
-      {payable && inv.fee > 0 && (
-        <Button
-          className="mt-3 w-full sm:w-auto"
-          onClick={() =>
-            onPay({
-              type: "platform_fee",
-              invoice_id: inv.id,
-              title: `${monthName(inv.billing_month)} platform fee · 5% of ${formatPrice(inv.eligible_sales)}`,
-              expected: inv.fee,
-            })
-          }
-        >
-          {inv.status === "rejected" ? "Submit corrected payment" : `Pay ${formatPrice(inv.fee)}`}
-        </Button>
-      )}
+      <span>{children}</span>
     </li>
   );
 }
 
-// ---- Featured promotions -------------------------------------------------------------------
+/** "What would I pay?" — the same 5% rule applied to any amount the seller types. */
+function FeeCalculator({ initial }: { initial: number }) {
+  const [amount, setAmount] = useState(() => (initial > 0 ? Math.round(initial) : 5000));
+  const max = Math.max(50000, Math.ceil((initial * 2) / 1000) * 1000);
+  const fee = useCountUp(feeOf(amount), 350);
+  return (
+    <div className="border-t border-border px-4 py-3">
+      <label htmlFor="fee-calc" className="text-xs font-semibold">
+        Try it: if you sell
+      </label>
+      <div className="mt-1.5 flex items-center gap-3">
+        <input
+          id="fee-calc"
+          type="range"
+          min={0}
+          max={max}
+          step={100}
+          value={Math.min(amount, max)}
+          onChange={(e) => setAmount(Number(e.target.value))}
+          className="pay-range h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-border accent-[var(--primary)]"
+        />
+        <div className="relative w-28">
+          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+            ৳
+          </span>
+          <input
+            aria-label="Sales amount"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            value={amount}
+            onChange={(e) => setAmount(Math.max(0, Number(e.target.value) || 0))}
+            className="h-8 w-full rounded-lg border border-input bg-surface pl-6 pr-2 text-sm font-semibold tabular-nums"
+          />
+        </div>
+      </div>
+      <p className="mt-1.5 text-xs text-muted-foreground" aria-live="polite">
+        you pay{" "}
+        <b className="font-display text-sm text-foreground tabular-nums" data-testid="calc-fee">
+          {taka(Math.round(fee * 100) / 100)}
+        </b>{" "}
+        and keep{" "}
+        <b className="text-foreground tabular-nums">
+          {taka(Math.round((amount - feeOf(amount)) * 100) / 100)}
+        </b>
+        {amount === 0 && " — no sales, no fee."}
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ bills */
+
+function BillsSection({
+  data,
+  onPay,
+}: {
+  data: SellerPaymentsOverview;
+  onPay: (inv: PlatformInvoice) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const list = all ? data.invoices : data.invoices.slice(0, 4);
+  return (
+    <section id="pay-bills" aria-labelledby="bills-h" className="scroll-mt-28">
+      <SectionTitle
+        id="bills-h"
+        icon={<Receipt className="size-4" />}
+        title="Monthly bills"
+        hint="One bill per month for the previous month's delivered sales."
+      />
+      {data.invoices.length === 0 ? (
+        <div className="card-surface px-4 py-8 text-center text-sm text-muted-foreground">
+          No bills yet. Your first bill appears on the 1st after a month with delivered sales.
+        </div>
+      ) : (
+        <ul className="card-surface divide-y divide-border overflow-hidden">
+          {list.map((inv, i) => (
+            <BillRow key={inv.id} inv={inv} index={i} onPay={onPay} />
+          ))}
+        </ul>
+      )}
+      {data.invoices.length > 4 && (
+        <button
+          type="button"
+          onClick={() => setAll((a) => !a)}
+          className="mt-2 w-full text-center text-xs font-semibold text-primary hover:underline"
+        >
+          {all ? "Show fewer" : `Show all ${data.invoices.length} bills`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function BillRow({
+  inv,
+  index,
+  onPay,
+}: {
+  inv: PlatformInvoice;
+  index: number;
+  onPay: (inv: PlatformInvoice) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const meta = paymentStatusMeta[inv.display_status];
+  const payable = isPayable(inv);
+  const left = daysLeft(inv.due_at);
+  const zero = inv.fee <= 0;
+  return (
+    <li className="pay-rise" style={{ animationDelay: `${index * 50}ms` }} data-testid="bill-row">
+      <div className="flex items-center gap-3 px-4 py-3">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted text-center leading-none">
+            <span>
+              <span className="block text-[10px] font-semibold uppercase text-muted-foreground">
+                {shortMonth(inv.billing_month).slice(0, 3)}
+              </span>
+              <span className="block text-xs font-bold">{inv.billing_month.slice(2, 4)}</span>
+            </span>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold">{monthName(inv.billing_month)}</span>
+              <Chip className={meta.className}>{meta.label}</Chip>
+            </span>
+            <span className="block text-[11px] leading-snug text-muted-foreground">
+              {formatPrice(inv.eligible_sales)} sales × {inv.commission_percent}%
+              {payable && !zero && (
+                <span
+                  className={cn("font-semibold", left <= 3 ? "text-destructive" : "text-warning")}
+                >
+                  {" "}
+                  · {left > 0 ? `due in ${left} day${left === 1 ? "" : "s"}` : "overdue"}
+                </span>
+              )}
+              {inv.status === "submitted" && " · being verified"}
+            </span>
+          </span>
+          <span className="shrink-0 text-right">
+            <span className="block font-display text-base font-semibold tabular-nums">
+              {zero ? "৳0" : formatPrice(inv.fee)}
+            </span>
+            <ChevronDown
+              className={cn(
+                "ml-auto size-3.5 text-muted-foreground transition-transform duration-300",
+                open && "rotate-180",
+              )}
+              aria-hidden="true"
+            />
+          </span>
+        </button>
+        {payable && (
+          <Button size="sm" className="shrink-0" onClick={() => onPay(inv)}>
+            {inv.status === "rejected" ? "Pay again" : "Pay"}
+          </Button>
+        )}
+      </div>
+      <div
+        className={cn(
+          "grid transition-[grid-template-rows] duration-300 ease-out",
+          open ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+        )}
+      >
+        <div className="overflow-hidden">
+          <dl className="mx-4 mb-3 grid grid-cols-2 gap-x-4 gap-y-2 rounded-xl bg-muted/40 p-3 text-xs sm:grid-cols-4">
+            <Detail label="Sales period" value={periodLabel(inv.period_start, inv.period_end)} />
+            <Detail label="Delivered orders" value={String(inv.order_count)} />
+            <Detail label="Deadline" value={zero ? "No payment needed" : lastDay(inv.due_at)} />
+            <Detail
+              label="Paid"
+              value={
+                inv.paid_at
+                  ? `${formatPrice(inv.paid_amount ?? 0)} · ${dhakaDate(inv.paid_at)}`
+                  : "—"
+              }
+            />
+          </dl>
+          {inv.status === "rejected" && (
+            <p className="mx-4 mb-3 text-xs text-destructive">
+              Your last payment for this bill couldn't be verified — see History for the reason,
+              then pay again.
+            </p>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="font-semibold">{value}</dd>
+    </div>
+  );
+}
+
+function SectionTitle({
+  id,
+  icon,
+  title,
+  hint,
+  right,
+}: {
+  id: string;
+  icon: ReactNode;
+  title: string;
+  hint?: string;
+  right?: ReactNode;
+}) {
+  return (
+    <div className="mb-2 flex items-end justify-between gap-3">
+      <div>
+        <h2 id={id} className="flex items-center gap-2 text-base font-semibold">
+          <span className="text-primary">{icon}</span>
+          {title}
+        </h2>
+        {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
+      </div>
+      {right}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ promotions */
 
 function PromotionsSection({
   data,
@@ -256,65 +729,90 @@ function PromotionsSection({
       expected: p.price,
     });
   const visible = data.promotions.filter((p) => p.status !== "cancelled");
+  const pickerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pkg) pickerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [pkg]);
 
   return (
-    <section aria-labelledby="promo-h">
-      <div className="mb-2 flex items-center gap-2">
-        <Megaphone className="size-4 text-primary" aria-hidden="true" />
-        <h2 id="promo-h" className="text-base font-semibold">
-          Featured Promotion Packages
-        </h2>
-      </div>
-      <p className="mb-3 text-xs text-muted-foreground">
-        Feature your store in Featured Stores and your chosen products in Featured Products. The
-        promotion starts when CampusCart confirms your payment and runs for the exact number of
-        hours (3 days = 72 hours).
-      </p>
-
-      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-        {data.packages.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            disabled={!canBuy}
-            onClick={() => setPkg(p)}
-            aria-pressed={pkg?.id === p.id}
-            className={cn(
-              "card-surface flex flex-col items-start gap-1 p-3 text-left transition-[border-color,box-shadow] disabled:opacity-60",
-              pkg?.id === p.id
-                ? "border-primary ring-2 ring-primary/20"
-                : "hover:border-primary/40",
-            )}
-          >
-            <span className="text-sm font-semibold">{p.name}</span>
-            <span className="font-display text-xl font-semibold">{formatPrice(p.price)}</span>
-            <span className="text-xs text-muted-foreground">
-              {p.days} days · up to {p.max_products} products
-            </span>
-          </button>
-        ))}
-      </div>
-      {!canBuy && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Promotions are available while your store is published.
-        </p>
-      )}
-
-      {pkg && canBuy && (
-        <ProductPicker
-          pkg={pkg}
-          onCancel={() => setPkg(null)}
-          onCreated={(p) => (setPkg(null), payPromotion(p))}
-        />
-      )}
+    <section id="pay-promote" aria-labelledby="promo-h" className="scroll-mt-28">
+      <SectionTitle
+        id="promo-h"
+        icon={<Megaphone className="size-4" />}
+        title="Promote your store"
+        hint="Appear in Featured Stores, with your chosen products in Featured Products."
+      />
 
       {visible.length > 0 && (
-        <ul className="mt-4 space-y-2">
+        <ul className="mb-3 space-y-2">
           {visible.map((p) => (
             <PromotionRow key={p.id} p={p} onPay={() => payPromotion(p)} />
           ))}
         </ul>
       )}
+
+      <div
+        role="radiogroup"
+        aria-label="Promotion packages"
+        className="-mx-4 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-4 sm:overflow-visible sm:px-0"
+      >
+        {data.packages.map((p, i) => {
+          const on = pkg?.id === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              disabled={!canBuy}
+              onClick={() => setPkg(on ? null : p)}
+              className={cn(
+                "pay-rise card-surface relative flex w-[46%] shrink-0 snap-start flex-col items-start p-3.5 text-left transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)] disabled:pointer-events-none disabled:opacity-55 sm:w-auto",
+                on ? "border-primary ring-2 ring-primary/25" : "border-border",
+              )}
+              style={{ animationDelay: `${i * 60}ms` }}
+              data-testid="package"
+            >
+              {on && (
+                <span className="absolute right-2.5 top-2.5 grid size-5 place-items-center rounded-full bg-primary text-primary-foreground">
+                  <Check className="size-3" aria-hidden="true" />
+                </span>
+              )}
+              <span className="text-xs font-semibold text-muted-foreground">{p.name}</span>
+              <span className="mt-0.5 font-display text-2xl font-semibold">
+                {formatPrice(p.price)}
+              </span>
+              <span className="mt-2 flex items-center gap-1 text-xs">
+                <CalendarClock className="size-3.5 text-primary" aria-hidden="true" />
+                {p.days} days ({p.days * 24} h)
+              </span>
+              <span className="mt-0.5 flex items-center gap-1 text-xs">
+                <Package className="size-3.5 text-primary" aria-hidden="true" />
+                up to {p.max_products} products
+              </span>
+              <span className="mt-2 text-[11px] text-muted-foreground">
+                {taka(Math.round((p.price / p.days) * 10) / 10)} per day
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[11px] text-muted-foreground">
+        {canBuy
+          ? "Starts when CampusCart verifies your payment and runs for exactly the hours shown."
+          : "Promotions are available while your store is published."}
+      </p>
+
+      <div ref={pickerRef}>
+        {pkg && canBuy && (
+          <ProductPicker
+            key={pkg.id}
+            pkg={pkg}
+            onCancel={() => setPkg(null)}
+            onCreated={(p) => (setPkg(null), payPromotion(p))}
+          />
+        )}
+      </div>
     </section>
   );
 }
@@ -339,15 +837,14 @@ function ProductPicker({
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : full ? s : [...s, id]));
 
   return (
-    <div className="card-surface mt-3 p-4">
+    <div className="card-surface pay-drop mt-3 p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-semibold">
             {pkg.name} · {pkg.days} days · {formatPrice(pkg.price)}
           </p>
           <p className="text-xs text-muted-foreground">
-            Choose up to {pkg.max_products} of your products — {selected.length} of{" "}
-            {pkg.max_products} selected.
+            Pick the products to feature — {selected.length} of {pkg.max_products} selected.
           </p>
         </div>
         <button
@@ -359,6 +856,12 @@ function ProductPicker({
           <X className="size-4" />
         </button>
       </div>
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
+        <div
+          className="h-full rounded-full bg-primary transition-[width] duration-300"
+          style={{ width: `${(selected.length / pkg.max_products) * 100}%` }}
+        />
+      </div>
 
       {isLoading ? (
         <Loader2 className="mx-auto my-6 size-5 animate-spin text-primary" />
@@ -367,7 +870,7 @@ function ProductPicker({
           Publish a product first — only your active products can be promoted.
         </p>
       ) : (
-        <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto pr-1">
+        <ul className="mt-3 grid max-h-72 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
           {active.map((p) => {
             const on = selected.includes(p.id);
             return (
@@ -384,7 +887,7 @@ function ProductPicker({
                 >
                   <span
                     className={cn(
-                      "grid size-5 shrink-0 place-items-center rounded-md border",
+                      "grid size-5 shrink-0 place-items-center rounded-md border transition-colors",
                       on ? "border-primary bg-primary text-primary-foreground" : "border-border",
                     )}
                   >
@@ -429,38 +932,63 @@ function PromotionRow({ p, onPay }: { p: SellerPromotion; onPay: () => void }) {
   const { cancelPromotion } = useSellerPaymentActions();
   const meta = promotionStatusMeta(p);
   const payable = p.status === "awaiting_payment" || p.status === "payment_rejected";
+  const live = p.live_state === "live" && p.starts_at && p.expires_at;
+  const pct = useMemo(() => {
+    if (!live) return 0;
+    const s = new Date(p.starts_at!).getTime();
+    const e = new Date(p.expires_at!).getTime();
+    return Math.min(100, Math.max(0, ((Date.now() - s) / (e - s)) * 100));
+  }, [live, p.starts_at, p.expires_at]);
+  const hoursLeft = live
+    ? Math.max(0, Math.round((new Date(p.expires_at!).getTime() - Date.now()) / 3600_000))
+    : 0;
+
   return (
-    <li className="card-surface p-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-bloom-ink" aria-hidden="true" />
-          <p className="text-sm font-semibold">
-            {p.package_name} · {formatPrice(p.price)}
-          </p>
-        </div>
-        <Chip className={meta.className}>{meta.label}</Chip>
+    <li className="card-surface pay-rise p-3.5">
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-sm font-semibold">
+          {p.package_name} · {formatPrice(p.price)}
+        </p>
+        <Chip className={meta.className}>
+          {live && (
+            <span className="pay-live mr-1.5 size-1.5 rounded-full bg-accent" aria-hidden="true" />
+          )}
+          {meta.label}
+        </Chip>
       </div>
-      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+      <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
         {p.products.map((x) => x.name).join(", ")}
       </p>
-      {p.starts_at && p.expires_at && (
-        <p className="mt-2 text-xs">
-          {dhakaDateTime(p.starts_at)} →{" "}
-          <span className="font-medium">{dhakaDateTime(p.expires_at)}</span>{" "}
-          <span className="text-muted-foreground">({p.duration_hours} hours)</span>
-        </p>
+      {live ? (
+        <div className="mt-2">
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div className="pay-fill h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-1 flex justify-between text-[11px] text-muted-foreground">
+            <span>Ends {dhakaDateTime(p.expires_at!)}</span>
+            <span className="font-semibold text-foreground">
+              {hoursLeft >= 48 ? `${Math.round(hoursLeft / 24)} days left` : `${hoursLeft} h left`}
+            </span>
+          </p>
+        </div>
+      ) : (
+        p.starts_at &&
+        p.expires_at && (
+          <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+            <Clock className="size-3" aria-hidden="true" />
+            {dhakaDateTime(p.starts_at)} → {dhakaDateTime(p.expires_at)} ({p.duration_hours} h)
+          </p>
+        )
       )}
       {p.status === "payment_submitted" && (
-        <p className="mt-2 text-xs font-medium text-basha">
-          Payment Submitted — Waiting for Admin Verification.
+        <p className="mt-1.5 text-[11px] font-medium text-basha">
+          Payment submitted — waiting for CampusCart to verify it.
         </p>
       )}
       {payable && (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-2.5 flex flex-wrap gap-2">
           <Button size="sm" onClick={onPay}>
-            {p.status === "payment_rejected"
-              ? "Submit corrected payment"
-              : `Pay ${formatPrice(p.price)}`}
+            {p.status === "payment_rejected" ? "Pay again" : `Pay ${formatPrice(p.price)}`}
           </Button>
           <Button
             size="sm"
@@ -481,59 +1009,88 @@ function PromotionRow({ p, onPay }: { p: SellerPromotion; onPay: () => void }) {
   );
 }
 
-// ---- History -------------------------------------------------------------------------------
+/* ------------------------------------------------------------------ history */
 
 function HistorySection({ data }: { data: SellerPaymentsOverview }) {
+  const [all, setAll] = useState(false);
+  const list = all ? data.submissions : data.submissions.slice(0, 5);
   return (
-    <section aria-labelledby="hist-h">
-      <h2 id="hist-h" className="mb-2 text-base font-semibold">
-        Payment History
-      </h2>
+    <section id="pay-history" aria-labelledby="hist-h" className="scroll-mt-28">
+      <SectionTitle
+        id="hist-h"
+        icon={<Clock className="size-4" />}
+        title="Payment history"
+        hint="Every bKash/Nagad payment you've submitted."
+      />
       {data.submissions.length === 0 ? (
         <div className="card-surface px-4 py-8 text-center text-sm text-muted-foreground">
           Your submitted payments will appear here.
         </div>
       ) : (
-        <div className="card-surface overflow-x-auto">
-          <table className="w-full min-w-[560px] text-sm">
-            <thead>
-              <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                <th className="px-4 py-2.5 font-medium">Date</th>
-                <th className="px-4 py-2.5 font-medium">Payment Type</th>
-                <th className="px-4 py-2.5 text-right font-medium">Amount</th>
-                <th className="px-4 py-2.5 font-medium">Method</th>
-                <th className="px-4 py-2.5 font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {data.submissions.map((s) => {
-                const meta = submissionStatusMeta[s.status];
-                return (
-                  <tr key={s.id} className="align-top">
-                    <td className="whitespace-nowrap px-4 py-2.5">{dhakaDate(s.submitted_at)}</td>
-                    <td className="px-4 py-2.5">
-                      {s.label}
-                      <span className="block font-mono text-[11px] text-muted-foreground">
-                        {s.trx_id}
-                      </span>
-                      {s.rejection_reason && (
-                        <span className="block text-xs text-destructive">{s.rejection_reason}</span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium">
+        <ul className="card-surface divide-y divide-border">
+          {list.map((s, i) => {
+            const meta = submissionStatusMeta[s.status];
+            return (
+              <li
+                key={s.id}
+                className="pay-rise flex items-start gap-3 px-4 py-3"
+                style={{ animationDelay: `${i * 40}ms` }}
+              >
+                <span
+                  className={cn(
+                    "mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg text-[10px] font-bold",
+                    s.method === "bkash"
+                      ? "bg-[#e2136e]/10 text-[#c2185b]"
+                      : "bg-[#f7941d]/12 text-[#c2620a]",
+                  )}
+                  aria-hidden="true"
+                >
+                  {s.method === "bkash" ? "bK" : "N"}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 truncate text-sm font-semibold">{s.label}</p>
+                    <p className="shrink-0 text-sm font-semibold tabular-nums">
                       {formatPrice(s.submitted_amount)}
-                    </td>
-                    <td className="px-4 py-2.5">{methodLabel(s.method)}</td>
-                    <td className="px-4 py-2.5">
-                      <Chip className={meta.className}>{meta.label}</Chip>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                    </p>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                    <span>{dhakaDate(s.submitted_at)}</span>
+                    <span>·</span>
+                    <span>{methodLabel(s.method)}</span>
+                    <span>·</span>
+                    <span className="font-mono">{s.trx_id}</span>
+                    <Chip className={meta.className}>{meta.label}</Chip>
+                  </div>
+                  {s.rejection_reason && (
+                    <p className="mt-1 text-xs text-destructive">{s.rejection_reason}</p>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {data.submissions.length > 5 && (
+        <button
+          type="button"
+          onClick={() => setAll((a) => !a)}
+          className="mt-2 w-full text-center text-xs font-semibold text-primary hover:underline"
+        >
+          {all ? "Show fewer" : `Show all ${data.submissions.length} payments`}
+        </button>
       )}
     </section>
+  );
+}
+
+function PageSkeleton() {
+  return (
+    <div className="space-y-4">
+      <div className="h-9 animate-pulse rounded-full bg-muted/70" />
+      <div className="h-32 animate-pulse rounded-2xl bg-muted/70" />
+      <div className="card-surface h-64 animate-pulse" />
+      <div className="card-surface h-40 animate-pulse" />
+    </div>
   );
 }
