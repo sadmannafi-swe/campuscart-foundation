@@ -2724,3 +2724,30 @@ html[data-theme-switch] header {
     display: none;
   }
 }
+
+/* Featured stores: a steady right-to-left loop (two identical copies, shift by half). */
+@keyframes store-marquee {
+  to {
+    transform: translateX(-50%);
+  }
+}
+.store-marquee-track {
+  animation: store-marquee var(--marquee-duration, 30s) linear infinite;
+}
+.store-marquee:hover .store-marquee-track,
+.store-marquee:focus-within .store-marquee-track,
+.store-marquee:active .store-marquee-track {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .store-marquee {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .store-marquee-track {
+    animation: none;
+  }
+  .store-marquee-track > [aria-hidden="true"] {
+    display: none;
+  }
+}
