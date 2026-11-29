@@ -14,6 +14,8 @@ import {
   BILLING_START_MONTH,
   PROMOTION_PACKAGES,
   type AdminPaymentsOverview,
+  type AdminRevenue,
+  type SellerFeaturing,
   type AdminPaymentSubmission,
   type AdminPromotion,
   type AdminStorePaymentRow,
@@ -262,10 +264,11 @@ sellerPaymentsRouter.get("/payments", async (req, res) => {
 
 const promotionSchema = z.object({
   package_id: z.enum(["starter", "growth", "premium", "business"]),
-  product_ids: z.array(uuid).min(1, "Choose at least one product").max(30),
+  /** Optional: after approval the seller features products from the Products page. */
+  product_ids: z.array(uuid).max(30).default([]),
 });
 
-/** Choose a package and products. Nothing is featured until an admin confirms payment. */
+/** Choose a package (products optional). Nothing is featured until an admin confirms payment. */
 sellerPaymentsRouter.post("/promotions", async (req, res) => {
   const u = me(req);
   const store = await myStore(u.id);
@@ -276,9 +279,11 @@ sellerPaymentsRouter.post("/promotions", async (req, res) => {
   const ids = [...new Set(body.product_ids)];
   if (ids.length > pkg.max_products)
     throw badRequest(`${pkg.name} features up to ${pkg.max_products} products.`);
-  const owned = await col
-    .products()
-    .countDocuments({ _id: { $in: ids }, store_id: store._id, is_active: true });
+  const owned = ids.length
+    ? await col
+        .products()
+        .countDocuments({ _id: { $in: ids }, store_id: store._id, is_active: true })
+    : 0;
   if (owned !== ids.length)
     throw badRequest("You can only promote active products from your own store.");
   const open = await col.promotions().countDocuments({
@@ -310,6 +315,89 @@ sellerPaymentsRouter.post("/promotions", async (req, res) => {
   };
   await col.promotions().insertOne(doc);
   res.status(201).json(promotionToApi(doc, await productNames(ids), now));
+});
+
+/**
+ * The approved promotion whose featured products the seller manages: the live one, or
+ * the next scheduled one. Without an approved, unexpired promotion there is none — and
+ * products can't be featured.
+ */
+async function featuringPromotion(storeId: string, now = new Date()) {
+  const list = await col
+    .promotions()
+    .find({ store_id: storeId, status: "active", expires_at: { $gt: now } })
+    .sort({ starts_at: 1 })
+    .limit(1)
+    .toArray();
+  return list[0] ?? null;
+}
+
+async function featuringOut(storeId: string): Promise<SellerFeaturing> {
+  const now = new Date();
+  const p = await featuringPromotion(storeId, now);
+  if (!p) return { promotion: null };
+  const pkg = PROMOTION_PACKAGES.find((x) => x.id === p.package_id)!;
+  return {
+    promotion: {
+      id: p._id,
+      package_name: p.package_name,
+      max_products: pkg.max_products,
+      product_ids: p.product_ids,
+      starts_at: p.starts_at!.toISOString(),
+      expires_at: p.expires_at!.toISOString(),
+      live: p.starts_at! <= now,
+    },
+  };
+}
+
+/** Which products the seller can feature right now, and which are featured. */
+sellerPaymentsRouter.get("/featuring", async (req, res) => {
+  const store = await myStore(me(req).id);
+  res.json(await featuringOut(store._id));
+});
+
+/** Feature / unfeature one of the seller's own products — only during an approved promotion. */
+sellerPaymentsRouter.post("/products/:id/feature", async (req, res) => {
+  const store = await myStore(me(req).id);
+  const { featured } = parse(z.object({ featured: z.boolean() }), req.body);
+  const productId = String(req.params["id"] ?? "");
+  const promo = await featuringPromotion(store._id);
+  if (!promo)
+    throw new HttpError(
+      403,
+      "Featuring products needs an approved promotion package. Buy one in Payments → Promote.",
+    );
+  const pkg = PROMOTION_PACKAGES.find((x) => x.id === promo.package_id)!;
+  if (featured) {
+    const product = await col
+      .products()
+      .findOne({ _id: productId, store_id: store._id, is_active: true });
+    if (!product) throw badRequest("You can only feature active products from your own store.");
+    // Atomic limit: add only while there's room (or it's already in).
+    const r = await col.promotions().updateOne(
+      {
+        _id: promo._id,
+        $or: [
+          { product_ids: productId },
+          { $expr: { $lt: [{ $size: "$product_ids" }, pkg.max_products] } },
+        ],
+      },
+      { $addToSet: { product_ids: productId }, $set: { updated_at: new Date() } },
+    );
+    if (r.matchedCount === 0)
+      throw new HttpError(
+        409,
+        `${promo.package_name} features up to ${pkg.max_products} products. Unfeature one first.`,
+      );
+  } else {
+    await col
+      .promotions()
+      .updateOne(
+        { _id: promo._id },
+        { $pull: { product_ids: productId }, $set: { updated_at: new Date() } },
+      );
+  }
+  res.json(await featuringOut(store._id));
 });
 
 /** Drop a promotion request that hasn't been paid (or whose payment was rejected). */
@@ -489,6 +577,75 @@ async function salesByStore(start: Date, end: Date): Promise<Map<string, number>
   return new Map(rows.map((r) => [r._id, money(r.sales)]));
 }
 
+/**
+ * Platform revenue in two streams:
+ * - platform fees: collected = bills paid and confirmed by an admin; pending = payments
+ *   submitted but not yet verified; unpaid = bills still owed (incl. rejected payments);
+ * - promotions: collected = verified promotion payments; pending = awaiting verification.
+ */
+async function revenueSummary(): Promise<AdminRevenue> {
+  const [paidBills, unpaidBills, subs] = await Promise.all([
+    col
+      .invoices()
+      .aggregate<{ n: number; v: number }>([
+        { $match: { status: "paid" } },
+        {
+          $group: { _id: null, n: { $sum: 1 }, v: { $sum: { $ifNull: ["$paid_amount", "$fee"] } } },
+        },
+      ])
+      .toArray(),
+    col
+      .invoices()
+      .aggregate<{ n: number; v: number }>([
+        { $match: { status: { $in: ["pending", "rejected"] }, fee: { $gt: 0 } } },
+        { $group: { _id: null, n: { $sum: 1 }, v: { $sum: "$fee" } } },
+      ])
+      .toArray(),
+    col
+      .paymentSubmissions()
+      .aggregate<{ _id: { type: string; status: string }; n: number; v: number }>([
+        { $match: { status: { $in: ["confirmed", "pending_verification"] } } },
+        {
+          $group: {
+            _id: { type: "$type", status: "$status" },
+            n: { $sum: 1 },
+            v: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "confirmed"] },
+                  { $ifNull: ["$verified_amount", "$submitted_amount"] },
+                  "$submitted_amount",
+                ],
+              },
+            },
+          },
+        },
+      ])
+      .toArray(),
+  ]);
+  const sub = (type: string, status: string) =>
+    subs.find((x) => x._id.type === type && x._id.status === status) ?? { n: 0, v: 0 };
+  const fp = sub("platform_fee", "pending_verification");
+  const pc = sub("promotion", "confirmed");
+  const pp = sub("promotion", "pending_verification");
+  return {
+    platform_fee: {
+      collected: money(paidBills[0]?.v ?? 0),
+      collected_count: paidBills[0]?.n ?? 0,
+      pending: money(fp.v),
+      pending_count: fp.n,
+      unpaid: money(unpaidBills[0]?.v ?? 0),
+      unpaid_count: unpaidBills[0]?.n ?? 0,
+    },
+    promotions: {
+      collected: money(pc.v),
+      collected_count: pc.n,
+      pending: money(pp.v),
+      pending_count: pp.n,
+    },
+  };
+}
+
 adminPaymentsRouter.get("/overview", async (_req, res) => {
   await sweepQuietly();
   const now = new Date();
@@ -517,6 +674,7 @@ adminPaymentsRouter.get("/overview", async (_req, res) => {
         .toArray(),
       col.paymentSubmissions().find({ status: "pending_verification" }).toArray(),
     ]);
+  const revenue = await revenueSummary();
   const sellers = await col
     .sellers()
     .find({ _id: { $in: stores.map((s) => s.seller_id) } })
@@ -562,6 +720,7 @@ adminPaymentsRouter.get("/overview", async (_req, res) => {
     previous_month: previous,
     stores: rows,
     pending_count: pending.length,
+    revenue,
   };
   res.json(out);
 });

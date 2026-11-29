@@ -53,6 +53,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       .set("origin", ORIGIN)
       .send(body ?? {});
   const put = (a: Agent, url: string, body: object) => a.put(url).set("origin", ORIGIN).send(body);
+  const del = (a: Agent, url: string) => a.delete(url).set("origin", ORIGIN);
 
   async function signUp(email: string, name: string) {
     const a = agent();
@@ -695,6 +696,45 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     expect(states[growth.promoId]).toBe("scheduled");
   });
 
+  it("only stores with an approved promotion can feature products, within the package limit", async () => {
+    const feature = (a: Agent, id: string, featured: boolean) =>
+      post(a, `/api/seller/products/${id}/feature`, { featured });
+    // B has no approved promotion: nothing to manage, featuring refused
+    expect((await sB.get("/api/seller/featuring")).body).toEqual({ promotion: null });
+    let r = await feature(sB, productB, true);
+    expect(r.status).toBe(403);
+    expect(r.body.error).toMatch(/approved promotion/);
+    // A's live Starter Boost (3 products, all used)
+    const f = (await sA.get("/api/seller/featuring")).body.promotion;
+    expect(f).toMatchObject({ id: starter.promoId, max_products: 3, live: true });
+    expect(f.product_ids.sort()).toEqual(productsA.slice(0, 3).sort());
+    r = await feature(sA, productsA[3]!, true);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/up to 3 products/);
+    // swap one: unfeature, then feature another
+    r = await feature(sA, productsA[0]!, false);
+    expect(r.body.promotion.product_ids).not.toContain(productsA[0]);
+    r = await feature(sA, productsA[3]!, true);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.promotion.product_ids).toContain(productsA[3]);
+    expect((await feature(sA, productsA[3]!, true)).status).toBe(200); // idempotent
+    const live = await request(app).get("/api/products?university=diu");
+    const featured = live.body
+      .filter(
+        (x: { featured_university_slug: string | null }) => x.featured_university_slug === "diu",
+      )
+      .map((x: { id: string }) => x.id);
+    expect(featured).toContain(productsA[3]);
+    expect(featured).not.toContain(productsA[0]);
+    // another store's product can't be featured
+    expect((await feature(sA, productB, true)).status).toBe(400);
+    // a package can be bought without choosing products up front
+    r = await post(sC, "/api/seller/promotions", { package_id: "starter" });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body.product_ids).toEqual([]);
+    expect((await del(sC, `/api/seller/promotions/${r.body.id}`)).status).toBe(200);
+  });
+
   it("15-day and 30-day packages run 360 h and 720 h", async () => {
     const premium = await buyPromotion(sC, "premium", [productsC[0]!], "PROMO15DAY", 149);
     expect(
@@ -785,5 +825,36 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     expect(c.active_promotion?.package_name).toBe("Premium Boost");
     expect(c.last_payment_at).toBeTruthy();
     expect(r.body.pending_count).toBe(1); // B's resubmitted promotion payment
+  });
+
+  it("admin revenue: platform fees (collected / pending / unpaid) and promotions (collected / pending)", async () => {
+    const r = await admin.get("/api/admin/payments/overview");
+    expect(r.status).toBe(200);
+    const rev = r.body.revenue;
+    const bills = await db.col.invoices().find({}).toArray();
+    const subs = await db.col.paymentSubmissions().find({}).toArray();
+    const sum = (xs: number[]) => Math.round(xs.reduce((n, x) => n + x, 0) * 100) / 100;
+    const paid = bills.filter((b) => b.status === "paid");
+    expect(rev.platform_fee.collected).toBe(sum(paid.map((b) => b.paid_amount ?? b.fee)));
+    expect(rev.platform_fee.collected_count).toBe(paid.length);
+    const owed = bills.filter(
+      (b) => (b.status === "pending" || b.status === "rejected") && b.fee > 0,
+    );
+    expect(rev.platform_fee.unpaid).toBe(sum(owed.map((b) => b.fee)));
+    const feePending = subs.filter(
+      (x) => x.type === "platform_fee" && x.status === "pending_verification",
+    );
+    expect(rev.platform_fee.pending).toBe(sum(feePending.map((x) => x.submitted_amount)));
+    const promoPaid = subs.filter((x) => x.type === "promotion" && x.status === "confirmed");
+    expect(rev.promotions.collected).toBe(
+      sum(promoPaid.map((x) => x.verified_amount ?? x.submitted_amount)),
+    );
+    expect(rev.promotions.collected).toBeGreaterThan(0);
+    const promoPending = subs.filter(
+      (x) => x.type === "promotion" && x.status === "pending_verification",
+    );
+    expect(rev.promotions.pending).toBe(sum(promoPending.map((x) => x.submitted_amount)));
+    // sellers can't see it
+    expect((await sA.get("/api/admin/payments/overview")).status).toBe(403);
   });
 });

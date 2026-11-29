@@ -10,6 +10,7 @@ import type {
   PaymentDisplayStatus,
   PaymentMethod,
   PromotionStatus,
+  SellerFeaturing,
   SellerPaymentsOverview,
   SellerPaymentSubmission,
   SellerPromotion,
@@ -142,6 +143,30 @@ export function useSellerPaymentActions() {
       onSuccess: refresh,
     }),
   };
+}
+
+/** The approved promotion (if any) the seller features products with. */
+export function useSellerFeaturing(userId: string | undefined) {
+  return useQuery({
+    queryKey: ["seller-featuring", userId],
+    enabled: !!userId,
+    queryFn: () => api<SellerFeaturing>("/seller/featuring"),
+  });
+}
+
+export function useFeatureProduct(userId: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { productId: string; featured: boolean }) =>
+      apiPost<SellerFeaturing>(`/seller/products/${v.productId}/feature`, {
+        featured: v.featured,
+      }),
+    onSuccess: (data) => {
+      qc.setQueryData(["seller-featuring", userId], data);
+      void qc.invalidateQueries({ queryKey: ["seller-payments"] });
+      void qc.invalidateQueries({ queryKey: ["live-products"] });
+    },
+  });
 }
 
 // ---- Admin ------------------------------------------------------------------------------

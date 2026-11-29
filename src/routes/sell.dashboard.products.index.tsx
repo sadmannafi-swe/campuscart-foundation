@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { MoreVertical, Package, Plus } from "lucide-react";
+import { Lock, Megaphone, MoreVertical, Package, Plus, Star } from "lucide-react";
 import { toast } from "sonner";
 import { SellerShell } from "@/components/seller/SellerShell";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { apiDelete, apiPatch } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { useFeatureProduct, useSellerFeaturing, dhakaDateTime } from "@/lib/payments";
 import { formatPrice } from "@/lib/format";
 import {
   useSellerAccount,
@@ -33,6 +35,22 @@ function SellerProducts() {
   const { data: products = [], isLoading } = useSellerProducts(store?.id);
   const [filter, setFilter] = useState<Filter>("all");
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const { data: featuring } = useSellerFeaturing(user?.id);
+  const promo = featuring?.promotion ?? null;
+  const featureMut = useFeatureProduct(user?.id);
+  const featuredIds = new Set(promo?.product_ids ?? []);
+  const full = !!promo && featuredIds.size >= promo.max_products;
+  const toggleFeature = (p: SellerProduct) => {
+    const on = !featuredIds.has(p.id);
+    featureMut.mutate(
+      { productId: p.id, featured: on },
+      {
+        onSuccess: () => toast.success(on ? `“${p.name}” is featured` : "Removed from featured"),
+        onError: (e) => toast.error(e instanceof Error ? e.message : "Could not update."),
+      },
+    );
+  };
 
   const active = products.filter((p) => p.is_active);
   const inactive = products.filter((p) => !p.is_active);
@@ -83,6 +101,8 @@ function SellerProducts() {
         </Button>
       </div>
 
+      <FeaturingBanner promo={promo} used={featuredIds.size} loaded={!!featuring} />
+
       <div className="mt-4 flex gap-2">
         {tabs.map((t) => (
           <button
@@ -119,6 +139,11 @@ function SellerProducts() {
             key={product.id}
             index={i}
             product={product}
+            featured={featuredIds.has(product.id)}
+            canFeature={!!promo && product.is_active && (featuredIds.has(product.id) || !full)}
+            hasPromotion={!!promo}
+            featureBusy={featureMut.isPending}
+            onFeature={() => toggleFeature(product)}
             onToggle={() => toggleActive(product)}
             onDelete={() => remove(product)}
           />
@@ -139,10 +164,20 @@ function SellerProducts() {
 function ProductRow({
   product,
   index,
+  featured,
+  canFeature,
+  hasPromotion,
+  featureBusy,
+  onFeature,
   onToggle,
   onDelete,
 }: {
   product: SellerProduct;
+  featured: boolean;
+  canFeature: boolean;
+  hasPromotion: boolean;
+  featureBusy: boolean;
+  onFeature: () => void;
   index: number;
   onToggle: () => void;
   onDelete: () => void;
@@ -203,6 +238,36 @@ function ProductRow({
               ? "Offer"
               : "Active"}
       </span>
+      <button
+        type="button"
+        onClick={onFeature}
+        disabled={!canFeature || featureBusy}
+        aria-pressed={featured}
+        aria-label={featured ? `Unfeature ${product.name}` : `Feature ${product.name}`}
+        title={
+          !hasPromotion
+            ? "Featuring needs an approved promotion package"
+            : featured
+              ? "Featured — tap to remove"
+              : canFeature
+                ? "Feature this product"
+                : "Your package's featured slots are full"
+        }
+        className={cn(
+          "grid size-8 shrink-0 place-items-center rounded-lg transition-[color,background-color,transform] active:scale-90 disabled:cursor-not-allowed",
+          featured
+            ? "chip-pop bg-warning/15 text-warning"
+            : hasPromotion
+              ? "text-muted-foreground hover:bg-muted hover:text-warning disabled:opacity-40"
+              : "text-muted-foreground/40",
+        )}
+      >
+        {hasPromotion ? (
+          <Star className={cn("size-4", featured && "fill-current")} aria-hidden="true" />
+        ) : (
+          <Lock className="size-3.5" aria-hidden="true" />
+        )}
+      </button>
       <DropdownMenu>
         <DropdownMenuTrigger
           aria-label="Product actions"
@@ -224,6 +289,66 @@ function ProductRow({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+    </div>
+  );
+}
+
+/** Featuring needs an approved promotion; this explains the state and links to buy one. */
+function FeaturingBanner({
+  promo,
+  used,
+  loaded,
+}: {
+  promo: { package_name: string; max_products: number; expires_at: string; live: boolean } | null;
+  used: number;
+  loaded: boolean;
+}) {
+  if (!loaded) return null;
+  if (!promo)
+    return (
+      <Link
+        to="/sell/dashboard/payments"
+        hash="pay-promote"
+        className="card-surface group mt-4 flex items-center gap-3 p-3 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+        data-testid="featuring-banner"
+      >
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground">
+          <Lock className="size-4" aria-hidden="true" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">Feature your products</span>
+          <span className="block text-xs text-muted-foreground">
+            Buy a promotion package — after approval your store is featured and you pick the
+            products.
+          </span>
+        </span>
+        <span className="shrink-0 text-xs font-semibold text-primary group-hover:underline">
+          Promote →
+        </span>
+      </Link>
+    );
+  return (
+    <div
+      className="card-surface mt-4 flex items-center gap-3 border-warning/30 bg-warning/5 p-3"
+      data-testid="featuring-banner"
+    >
+      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-warning/15 text-warning">
+        <Megaphone className="size-4" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold">
+          {promo.package_name}{" "}
+          {promo.live ? "is live · your store is featured" : "is approved · starts soon"}
+        </span>
+        <span className="block text-xs text-muted-foreground">
+          Tap <Star className="inline size-3 fill-warning text-warning" aria-hidden="true" /> to
+          feature products · {used} of {promo.max_products} used · ends{" "}
+          {dhakaDateTime(promo.expires_at)}
+        </span>
+      </span>
+      <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-bold tabular-nums text-warning">
+        {used}/{promo.max_products}
+      </span>
     </div>
   );
 }

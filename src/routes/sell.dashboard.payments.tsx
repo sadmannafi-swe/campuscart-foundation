@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
   ArrowDown,
@@ -13,11 +13,13 @@ import {
   Package,
   Percent,
   Receipt,
+  Star,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   PLATFORM_FEE_PERCENT,
+  PROMOTION_PACKAGES,
   type PlatformInvoice,
   type PromotionPackage,
   type SellerPaymentsOverview,
@@ -42,7 +44,6 @@ import {
   useSellerPaymentActions,
   useSellerPayments,
 } from "@/lib/payments";
-import { useSellerAccount, useSellerProducts } from "@/lib/seller";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/sell/dashboard/payments")({
@@ -68,6 +69,7 @@ const monthBounds = (key: string) => {
   return { start: Date.UTC(y, m - 1, 1) - DHAKA, end: Date.UTC(y, m, 1) - DHAKA };
 };
 const daysLeft = (iso: string) => Math.ceil((new Date(iso).getTime() - Date.now()) / DAY);
+const packageMax = (id: string) => PROMOTION_PACKAGES.find((p) => p.id === id)?.max_products ?? 0;
 const isPayable = (i: PlatformInvoice) =>
   (i.status === "pending" || i.status === "rejected") && i.fee > 0;
 
@@ -740,7 +742,7 @@ function PromotionsSection({
         id="promo-h"
         icon={<Megaphone className="size-4" />}
         title="Promote your store"
-        hint="Appear in Featured Stores, with your chosen products in Featured Products."
+        hint="Your store is featured automatically; you choose which products to feature."
       />
 
       {visible.length > 0 && (
@@ -805,7 +807,7 @@ function PromotionsSection({
 
       <div ref={pickerRef}>
         {pkg && canBuy && (
-          <ProductPicker
+          <PackageConfirm
             key={pkg.id}
             pkg={pkg}
             onCancel={() => setPkg(null)}
@@ -817,7 +819,8 @@ function PromotionsSection({
   );
 }
 
-function ProductPicker({
+/** Confirm a package and go to payment. Products are chosen after approval, on Products. */
+function PackageConfirm({
   pkg,
   onCancel,
   onCreated,
@@ -826,25 +829,16 @@ function ProductPicker({
   onCancel: () => void;
   onCreated: (p: SellerPromotion) => void;
 }) {
-  const { store } = useSellerAccount();
-  const { data: products = [], isLoading } = useSellerProducts(store?.id);
   const { createPromotion } = useSellerPaymentActions();
-  const [selected, setSelected] = useState<string[]>([]);
-  const active = products.filter((p) => p.is_active);
-  const full = selected.length >= pkg.max_products;
-
-  const toggle = (id: string) =>
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : full ? s : [...s, id]));
-
   return (
-    <div className="card-surface pay-drop mt-3 p-4">
+    <div className="card-surface pay-drop mt-3 p-4" data-testid="package-confirm">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-semibold">
             {pkg.name} · {pkg.days} days · {formatPrice(pkg.price)}
           </p>
           <p className="text-xs text-muted-foreground">
-            Pick the products to feature — {selected.length} of {pkg.max_products} selected.
+            What you get after CampusCart verifies your payment:
           </p>
         </div>
         <button
@@ -856,65 +850,41 @@ function ProductPicker({
           <X className="size-4" />
         </button>
       </div>
-      <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
-        <div
-          className="h-full rounded-full bg-primary transition-[width] duration-300"
-          style={{ width: `${(selected.length / pkg.max_products) * 100}%` }}
-        />
-      </div>
-
-      {isLoading ? (
-        <Loader2 className="mx-auto my-6 size-5 animate-spin text-primary" />
-      ) : active.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">
-          Publish a product first — only your active products can be promoted.
-        </p>
-      ) : (
-        <ul className="mt-3 grid max-h-72 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
-          {active.map((p) => {
-            const on = selected.includes(p.id);
-            return (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  onClick={() => toggle(p.id)}
-                  disabled={!on && full}
-                  aria-pressed={on}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm transition-colors disabled:opacity-50",
-                    on ? "border-primary bg-primary-soft" : "border-border hover:bg-muted",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "grid size-5 shrink-0 place-items-center rounded-md border transition-colors",
-                      on ? "border-primary bg-primary text-primary-foreground" : "border-border",
-                    )}
-                  >
-                    {on && <Check className="size-3.5" aria-hidden="true" />}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {formatPrice(p.price)}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
+      <ol className="mt-3 space-y-2 text-xs">
+        {[
+          [
+            "Your store is featured automatically",
+            "It appears in Featured Stores for " + pkg.days * 24 + " hours.",
+          ],
+          [
+            `You feature up to ${pkg.max_products} products yourself`,
+            "Tap the star on any product in Products — swap them any time while it runs.",
+          ],
+          [
+            "Without a package, products can't be featured",
+            "Featuring unlocks only with an approved package.",
+          ],
+        ].map(([t, d], i) => (
+          <li key={t} className="flex gap-2.5">
+            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-primary-soft text-[10px] font-bold text-primary">
+              {i + 1}
+            </span>
+            <span>
+              <b className="font-semibold">{t}</b>
+              <span className="block text-muted-foreground">{d}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
         <p className="text-sm">
           Total <span className="font-semibold">{formatPrice(pkg.price)}</span>
         </p>
         <Button
-          disabled={selected.length === 0 || createPromotion.isPending}
+          disabled={createPromotion.isPending}
           onClick={async () => {
             try {
-              onCreated(
-                await createPromotion.mutateAsync({ package_id: pkg.id, product_ids: selected }),
-              );
+              onCreated(await createPromotion.mutateAsync({ package_id: pkg.id, product_ids: [] }));
             } catch (err) {
               toast.error(err instanceof Error ? err.message : "Could not create the promotion.");
             }
@@ -956,9 +926,21 @@ function PromotionRow({ p, onPay }: { p: SellerPromotion; onPay: () => void }) {
           {meta.label}
         </Chip>
       </div>
-      <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-        {p.products.map((x) => x.name).join(", ")}
-      </p>
+      {p.status === "active" && p.live_state !== "ended" ? (
+        <Link
+          to="/sell/dashboard/products"
+          className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+        >
+          <Star className="size-3.5" aria-hidden="true" />
+          {p.products.length} of {packageMax(p.package_id)} products featured · choose on Products
+        </Link>
+      ) : (
+        p.products.length > 0 && (
+          <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+            {p.products.map((x) => x.name).join(", ")}
+          </p>
+        )
+      )}
       {live ? (
         <div className="mt-2">
           <div className="h-1.5 overflow-hidden rounded-full bg-muted">

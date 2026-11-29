@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
+  AdminRevenue,
   AdminPaymentSubmission,
   AdminStorePaymentRow,
   PaymentDisplayStatus,
@@ -52,6 +53,7 @@ import {
 } from "@/lib/payments";
 import { storeStatusMeta } from "@/lib/seller";
 import { cn } from "@/lib/utils";
+import { useCountUp } from "@/components/analytics/Charts";
 
 export const Route = createFileRoute("/admin_/payments")({
   head: () => ({
@@ -152,6 +154,15 @@ function PaymentsAdmin() {
               number is switched on. Open bKash / Nagad, switch a number on and Save.
             </span>
           </button>
+        )}
+
+        {overview?.revenue && (
+          <RevenueOverview
+            rev={overview.revenue}
+            onPending={() => setTab("pending")}
+            onUnpaid={() => setTab("stores")}
+            onPromotions={() => setTab("promotions")}
+          />
         )}
 
         <div role="tablist" className="mt-5 flex gap-2 overflow-x-auto pb-1">
@@ -1192,5 +1203,153 @@ function AuditRows({ entries }: { entries: import("@shared/types").PaymentAuditE
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Revenue in two streams, each split into collected and pending money. */
+function RevenueOverview({
+  rev,
+  onPending,
+  onUnpaid,
+  onPromotions,
+}: {
+  rev: AdminRevenue;
+  onPending: () => void;
+  onUnpaid: () => void;
+  onPromotions: () => void;
+}) {
+  const total = useCountUp(rev.platform_fee.collected + rev.promotions.collected);
+  const pendingAll = rev.platform_fee.pending + rev.promotions.pending;
+  return (
+    <section aria-labelledby="rev-h" className="mt-5">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h2 id="rev-h" className="text-sm font-semibold">
+          Revenue
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          Collected{" "}
+          <b
+            className="font-display text-base text-foreground tabular-nums"
+            data-testid="rev-total"
+          >
+            {formatPrice(Math.round(total * 100) / 100)}
+          </b>
+          {pendingAll > 0 && <> · {formatPrice(pendingAll)} pending verification</>}
+        </p>
+      </div>
+      <div className="mt-2 grid gap-3 md:grid-cols-2">
+        <RevenueCard
+          title="Platform fees"
+          hint="5% of stores' delivered sales"
+          testId="rev-fees"
+          rows={[
+            {
+              label: "Collected",
+              note: `${rev.platform_fee.collected_count} bill${rev.platform_fee.collected_count === 1 ? "" : "s"} paid & approved`,
+              value: rev.platform_fee.collected,
+              tone: "text-accent",
+              bar: "bg-accent",
+            },
+            {
+              label: "Pending money",
+              note: `${rev.platform_fee.pending_count} payment${rev.platform_fee.pending_count === 1 ? "" : "s"} awaiting your approval`,
+              value: rev.platform_fee.pending,
+              tone: "text-basha",
+              bar: "bg-basha",
+              onClick: onPending,
+            },
+            {
+              label: "Unpaid",
+              note: `${rev.platform_fee.unpaid_count} bill${rev.platform_fee.unpaid_count === 1 ? "" : "s"} not paid yet`,
+              value: rev.platform_fee.unpaid,
+              tone: "text-destructive",
+              bar: "bg-destructive",
+              onClick: onUnpaid,
+            },
+          ]}
+        />
+        <RevenueCard
+          title="Store promotions"
+          hint="Featured packages bought by stores"
+          testId="rev-promos"
+          rows={[
+            {
+              label: "Collected",
+              note: `${rev.promotions.collected_count} payment${rev.promotions.collected_count === 1 ? "" : "s"} approved`,
+              value: rev.promotions.collected,
+              tone: "text-accent",
+              bar: "bg-accent",
+              onClick: onPromotions,
+            },
+            {
+              label: "Pending money",
+              note: `${rev.promotions.pending_count} payment${rev.promotions.pending_count === 1 ? "" : "s"} awaiting your approval`,
+              value: rev.promotions.pending,
+              tone: "text-basha",
+              bar: "bg-basha",
+              onClick: onPending,
+            },
+          ]}
+        />
+      </div>
+    </section>
+  );
+}
+
+function RevenueCard({
+  title,
+  hint,
+  rows,
+  testId,
+}: {
+  title: string;
+  hint: string;
+  testId: string;
+  rows: {
+    label: string;
+    note: string;
+    value: number;
+    tone: string;
+    bar: string;
+    onClick?: () => void;
+  }[];
+}) {
+  const max = Math.max(...rows.map((r) => r.value), 1);
+  return (
+    <div className="card-surface an-rise p-4" data-testid={testId}>
+      <p className="text-sm font-semibold">{title}</p>
+      <p className="text-[11px] text-muted-foreground">{hint}</p>
+      <ul className="mt-3 space-y-2.5">
+        {rows.map((r) => (
+          <li key={r.label}>
+            <button
+              type="button"
+              onClick={r.onClick}
+              disabled={!r.onClick}
+              className="group w-full text-left disabled:cursor-default"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs font-semibold">
+                  {r.label}
+                  <span className="ml-1.5 font-normal text-muted-foreground">{r.note}</span>
+                </span>
+                <span className={cn("font-display text-base font-semibold tabular-nums", r.tone)}>
+                  {formatPrice(r.value)}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={cn(
+                    "pay-fill h-full rounded-full transition-opacity group-hover:opacity-80",
+                    r.bar,
+                  )}
+                  style={{ width: `${r.value > 0 ? Math.max(3, (r.value / max) * 100) : 0}%` }}
+                />
+              </div>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

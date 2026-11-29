@@ -715,6 +715,42 @@ export interface AdminPaymentsOverview {
   previous_month: string;
   stores: AdminStorePaymentRow[];
   pending_count: number;
+  revenue: AdminRevenue;
+}
+
+/** Platform revenue: two streams, each split into collected and pending money. */
+export interface AdminRevenue {
+  platform_fee: {
+    /** bills paid and confirmed by an admin */
+    collected: number;
+    collected_count: number;
+    /** submitted payments not yet verified */
+    pending: number;
+    pending_count: number;
+    /** bills still owed (no payment, or a rejected one) */
+    unpaid: number;
+    unpaid_count: number;
+  };
+  promotions: {
+    collected: number;
+    collected_count: number;
+    pending: number;
+    pending_count: number;
+  };
+}
+
+/** The approved promotion a seller manages featured products with (null = none). */
+export interface SellerFeaturing {
+  promotion: {
+    id: string;
+    package_name: string;
+    max_products: number;
+    product_ids: string[];
+    starts_at: string;
+    expires_at: string;
+    /** false while approved but scheduled after the current one */
+    live: boolean;
+  } | null;
 }
 
 export interface MonthlySales {
