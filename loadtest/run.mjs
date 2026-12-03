@@ -321,7 +321,8 @@ const guard = setInterval(() => {
     `[${((now - t0) / 1000).toFixed(0)}s] ${stageLabel} vus=${active} rps≈${rps} ` +
       `err=${(errRate * 100).toFixed(1)}% p95=${p95}ms`,
   );
-  slowStreak = p95 > ABORT_P95 ? slowStreak + 1 : 0;
+  // Timed-out requests are recorded at the timeout, so p95 can equal but never exceed it.
+  slowStreak = p95 >= Math.min(ABORT_P95, TIMEOUT) ? slowStreak + 1 : 0;
   if (errRate > ABORT_ERR) abortReason = `error rate ${(errRate * 100).toFixed(1)}% over 30 s`;
   else if (slowStreak >= 3) abortReason = `p95 above ${ABORT_P95} ms for 30 s`;
   if (abortReason && !stopping) {
