@@ -1,41 +1,102 @@
 # CampusCart load test — results and reconciliation (2026-12-03)
 
-Target: isolated staging preview (branch `claude/upbeat-darwin-2nfz42`, Vercel `bom1`)
-backed by a separate Atlas M0 cluster (`campuscart-loadtest` project, database
-`campuscart_loadtest`, synthetic data only). Production was not touched.
+## Setup
 
-Load generator: one Vercel Sandbox in `bom1` (4 vCPU), so **all virtual users
-shared one source IP**. Stages of 60 s at 100 / 250 / 500 / 750 / 1000 VUs; the
-planned 300 s hold at 1000 VUs was cut after ~60 s by the safety guard (p95 at
-the 15 s client timeout). Think time 2–8 s; 20 % of VUs sign in with one of 40
-test accounts.
+* **Target:** isolated staging preview of branch `claude/upbeat-darwin-2nfz42`
+  (Vercel, `bom1`).
+* **Database:** a separate Atlas M0 cluster in project `campuscart-loadtest`,
+  database `campuscart_loadtest`, synthetic data only. Production was not
+  touched.
+* **Load generator:** one Vercel Sandbox in `bom1` with 4 vCPU, so **every
+  virtual user (VU) shared one source IP** (`13.233.77.197`).
+* **Stages:** 60 s each at 100, 250, 500, 750 and 1000 VUs.
+  * The planned 300 s hold at 1000 VUs stopped after about 60 s. The safety
+    guard fired because p95 reached the 15 s client timeout.
+* **User behaviour:** think time 2–8 s between steps. 20 % of VUs sign in with
+  one of 40 test accounts.
+* **Smoke run:** a 250-VU run of about 60 s, from the same Sandbox, ended
+  32 s before the full run started. It matters for the sign-in analysis below.
 
-Scripts: `run.mjs` (generator), `report.mjs`, `analyze.mjs`, `reconcile.mjs`
-(this reconciliation). Raw per-request rows (`requests.ndjson`, 55,886 rows)
-are in Vercel Sandbox snapshot `snap_J1JVV8pA6ZVaK31mSX7tuLGwllrQ` under
-`/vercel/lt/out-full` and `/vercel/lt/out-smoke` (expires 2026-12-10); they
-could not be copied into git through the available tooling.
+## Files
+
+| Path | What |
+|---|---|
+| `run.mjs` | Load generator |
+| `report.mjs` | Per-stage and per-endpoint summary |
+| `analyze.mjs` | First per-stage analysis |
+| `reconcile.mjs` | Per-group breakdown with explicit denominators |
+| `data/2026-12-03/out-full/` | Full run: `requests.ndjson` (raw rows), `meta.json`, `summary.json`, `analysis.json`, `reconcile.json` |
+| `data/2026-12-03/out-smoke/` | Smoke run: `requests.ndjson`, `meta.json`, `summary.json` |
+| `data/2026-12-03/SHA256SUMS` | Checksums of the files above |
+
+The raw files were copied from Vercel Sandbox snapshot
+`snap_J1JVV8pA6ZVaK31mSX7tuLGwllrQ` (expires 2026-12-10 08:47:57 UTC). They
+were verified as follows:
+
+| File | Rows | Bytes | SHA-256 |
+|---|---|---|---|
+| `out-full/requests.ndjson` | 55,886 (all parse as JSON) | 7,445,204 | `a4c6c5375fd35a0b51008e738dcbb00ef15614b7b2974d9bf2422442e9eafb36` |
+| `out-smoke/requests.ndjson` | 6,589 (all parse as JSON) | 866,826 | `342213ae229d629c179554ec053e789ae8e99361b5d8e875cb0bf89e09db84b9` |
+
+* All 8 files match the checksums computed inside the Sandbox.
+* The 539,823-byte transfer bundle matched its in-Sandbox SHA-256
+  (`163c2876…a76175`) before it was unpacked.
+* Each row is one HTTP request with these fields:
+  * `vu`: virtual user id
+  * `name`: endpoint label
+  * `kind`: page, static or api
+  * `status`
+  * `ms`: latency
+  * `error`: `timeout` or a network error
+  * `stage`
+  * `t`: ms since start, at completion
 
 ## How rows are counted
 
-* A row's stage is the stage running when the response (or the 15 s client
-  timeout) **completed**, so slow requests sent late in one stage are counted
-  in the next.
-* Outcome classes: `ok` = HTTP < 400; `429`; `5xx`; `timeout` (no response in
-  15 s); `net` (connection error); other `4xx` (none occurred).
-* Groups:
-  * **A1** `auth:get-session` — Better Auth session check (rate-limited, 100 /
-    60 s per IP; the limiter itself reads and writes MongoDB).
-  * **A2** `auth:sign-in` — 60 / 60 s per IP configured.
-  * **B** uncached API (hits MongoDB every time): search, follows, me,
-    notifications, payment options.
+* **Stage:** a row belongs to the stage that was running when its response
+  (or the 15 s client timeout) **completed**. A slow request sent late in one
+  stage is counted in the next.
+* **Outcome:** each row has exactly one outcome.
+  * `ok`: HTTP status below 400.
+  * **429 rate-limit refusal:** the auth rate limiter refused the request on
+    purpose. These are not database or infrastructure failures.
+  * **Infrastructure failure:** a 5xx response, a timeout (no response in
+    15 s) or a network error.
+  * Other 4xx: none occurred.
+* **Groups:**
+  * **A1** `auth:get-session` — Better Auth session check. Limited to 100 per
+    window per IP, and the limiter itself reads and writes MongoDB.
+  * **A2** `auth:sign-in` — limited to 60 per window per IP. See the sign-in
+    section for what "window" means here.
+  * **B** uncached API, which queries MongoDB on every request: search,
+    follows, me, notifications, payment options.
   * **C** CDN-cacheable API (`s-maxage=30`): products, stores, featured
-    stores, events, store page, reviews. Hits MongoDB only on a cache miss.
-  * **D** HTML pages and static assets (CDN).
+    stores, events, store page, reviews. Queries MongoDB only on a cache miss.
+  * **D** HTML pages and static assets, served by the CDN.
 
-## Per stage, per group (denominator = n of that group in that stage)
+## 429 refusals versus real failures, per stage
 
-| Stage | Group | n | ok | ok % | 429 | 5xx | timeout | latency all p50/p95/p99 ms | latency ok p50/p95/p99 ms |
+The denominator is **all requests completed in that stage**.
+
+| Stage | Requests | ok | 429 rate-limited | Real failures (5xx + timeout + network) | 5xx | Timeouts |
+|---|---|---|---|---|---|---|
+| 100 | 3,959 | 3,741 (94.49 %) | 218 (5.51 %) | 0 (0 %) | 0 | 0 |
+| 250 | 8,032 | 7,479 (93.12 %) | 553 (6.88 %) | 0 (0 %) | 0 | 0 |
+| 500 | 12,483 | 11,615 (93.05 %) | 837 (6.71 %) | 31 (0.25 %) | 0 | 31 |
+| 750 | 13,259 | 12,007 (90.56 %) | 562 (4.24 %) | 690 (5.20 %) | 0 | 690 |
+| 1000 | 18,151 | 15,261 (84.08 %) | 250 (1.38 %) | 2,640 (14.54 %) | 144 | 2,496 |
+
+* Every 429 came from the auth endpoints:
+  * session check: 211 / 542 / 829 / 556 / 250 per stage;
+  * sign-in: 7 / 11 / 8 / 6 / 0 per stage.
+* No database-backed or cacheable API endpoint returned 429.
+
+## Per stage, per group
+
+The denominator for `ok %` is n, the number of requests in that group in that
+stage. Latency columns are p50/p95/p99 in ms.
+
+| Stage | Group | n | ok | ok % | 429 | 5xx | timeout | latency, all requests | latency, ok requests |
 |---|---|---|---|---|---|---|---|---|---|
 | 100 | A1 get-session | 311 | 100 | 32.2 | 211 | 0 | 0 | 66/4687/4980 | 1660/4979/5090 |
 | 100 | A2 sign-in | 15 | 8 | 53.3 | 7 | 0 | 0 | 214/2924/2924 | 1296/2924/2924 |
@@ -63,61 +124,149 @@ could not be copied into git through the available tooling.
 | 1000 | C cacheable API | 9240 | 8865 | 95.9 | 0 | 22 | 353 | 25/4152/15001 | 24/165/3070 |
 | 1000 | D pages/static | 6292 | 6292 | 100.0 | 0 | 0 | 0 | 31/253/412 | 31/253/412 |
 
-Stage totals (all groups): 100 → 3,959 requests, 94.5 % ok; 250 → 8,032, 93.1 %;
-500 → 12,483, 93.0 %; 750 → 13,259, 90.6 %; 1000 → 18,151, 84.1 %.
+### Database endpoints, excluding 429 refusals
+
+**Real failure rate** for the database-backed groups (A1 + A2 + B). The
+denominator is the requests that the rate limiter let through, i.e. n minus
+the 429s:
+
+| Stage | Requests not rate-limited | Real failures | Real failure % |
+|---|---|---|---|
+| 100 | 464 − 218 = 246 | 0 | 0 % |
+| 250 | 1050 − 553 = 497 | 0 | 0 % |
+| 500 | 1450 − 837 = 613 | 31 | 5.1 % |
+| 750 | 1498 − 562 = 936 | 655 | 70.0 % |
+| 1000 | 2619 − 250 = 2369 | 2265 | 95.6 % |
 
 ## Reconciliation of the first report
 
-The first report's column "database-backed failing" (47 % / 53 % / 60 % at
-100 / 250 / 500 VUs) and its statement that "database endpoints other than
-login were 100 % successful up to 250 users" are both arithmetically correct,
-but they use **different denominators**, and the first column was mislabelled:
+The first report contained two figures that look contradictory:
 
-| Stage | "DB-backed" n = A1 + A2 + B | failed | fail % | of which get-session | get-session share of n |
+* a column "database-backed failing": 47 % / 53 % / 60 % at 100 / 250 / 500
+  VUs;
+* the statement that "database endpoints other than login were 100 %
+  successful up to 250 users".
+
+Both are arithmetically correct. They use **different denominators**, and the
+first column was mislabelled:
+
+| Stage | "DB-backed" n = A1 + A2 + B | Failed | Fail % | 429 among failures | Session checks in n |
 |---|---|---|---|---|---|
-| 100 | 311 + 15 + 138 = 464 | 218 (all 429) | 47.0 | 211 | 67 % |
-| 250 | 642 + 32 + 376 = 1050 | 553 (all 429) | 52.7 | 542 | 61 % |
-| 500 | 930 + 47 + 473 = 1450 | 868 (837 × 429, 31 timeouts) | 59.9 | 830 | 64 % |
+| 100 | 311 + 15 + 138 = 464 | 218 | 47.0 | 218 (all) | 311 (67 %) |
+| 250 | 642 + 32 + 376 = 1,050 | 553 | 52.7 | 553 (all) | 642 (61 %) |
+| 500 | 930 + 47 + 473 = 1,450 | 868 | 59.9 | 837 (+ 31 timeouts) | 930 (64 %) |
 
-* At 100–250 VUs **every** failure in that column is an HTTP 429 from the auth
-  rate limiter; none is a database or infrastructure failure. The "47 % failing"
-  figure therefore measured the rate limiter, not MongoDB.
-* The B group (the only group that is "database on every request" without the
-  limiter) is 138/138 and 376/376 ok; at 500 VUs 470/473 ok but with p50 6.7 s.
-* The first report's "DB-backed p50/p95/p99" column also mixed in the 429
-  responses, which is why its p95 (4.5 s at 100 VUs) disagrees with group B's
-  p95 (166 ms).
-* `get-session` succeeded **exactly 100 times per 60 s** in each of the first
-  three stages (100, 100, 100 — and 98 at 750). That is the configured
-  100 / 60 s per-IP limit: with one source IP, session-check throughput was
-  capped by policy, so these stages say nothing about the session endpoint's
-  real capacity.
-* Successful session checks were slow even at 100 VUs (p50 1.66 s vs 62 ms for
-  group B). The limiter stores its counter in one MongoDB document per IP and
-  path, so with one IP every check updates the same document.
-* Unexplained: sign-in returned 429 for 7 of 15 attempts at 100 VUs although
-  the configured limit is 60 / 60 s. Not investigated yet; it may be a
-  built-in Better Auth sign-in rule applying in addition to the custom rule.
-* The first report said reviews were "84 % successful at 1000 VUs"; the
-  cacheable-API group as a whole was 95.9 % (8,865 / 9,240).
+* **At 100 and 250 VUs every failure in that column was a 429 refusal.** The
+  column measured the rate limiter, not MongoDB.
+* **Group B** is the only group that hits the database on every request
+  without the limiter in front.
+  * It was 138 / 138 and 376 / 376 ok at 100 and 250 VUs.
+  * At 500 VUs it was 470 / 473 ok, with p50 6.7 s.
+* **The first report's database-backed latency column included the 429
+  responses.** That is why its p95 (4.5 s at 100 VUs) disagreed with group
+  B's p95 (166 ms).
+* **Session-check successes hit the cap exactly.** `get-session` succeeded
+  exactly 100 times in each of the 100, 250 and 500 stages, and 98 times at
+  750. Session-check throughput was capped by policy for this single IP, so
+  these stages do not measure the session endpoint's capacity.
+* **Successful session checks were slow even at 100 VUs:** p50 1.66 s, against
+  62 ms for group B. The limiter keeps one MongoDB document per IP and path,
+  so every check from the single test IP updated the same document.
+* **One figure in the first report was wrong.** It said reviews were "84 %
+  successful at 1000 VUs". The cacheable-API group as a whole was 95.9 %
+  (8,865 / 9,240).
+
+## Why 7 of 15 sign-ins got 429 at 100 VUs
+
+**Finding:** the 429s came from Better Auth's per-IP sign-in limit of 60. That
+limit was already almost used up by the smoke run from the same IP. The
+setting was not misconfigured; the result is a test artifact combined with how
+the limiter's window works. No security limits were changed.
+
+**Evidence**
+
+1. **The account lockout did not fire.** The `auth_attempts` collection in the
+   test database is empty. The lockout in `server/lib/loginGuard.ts` writes
+   there and only locks an account after 8 failed passwords.
+2. **The limiter's own record matches.** The test database's `rateLimit`
+   collection holds exactly two rows, both for the Sandbox IP:
+   * `13.233.77.197|/get-session`: count 100
+   * `13.233.77.197|/sign-in/email`: count 10, last updated at the end of the
+     run
+3. **The window is not a fixed clock minute.** Better Auth 1.7.27 uses
+   database storage (`dist/api/rate-limiter/index.mjs`, `consume`).
+   * Its counter resets **only when 60 s have passed since the last allowed
+     request**.
+   * Each allowed request updates that timestamp; refused requests do not.
+   * The custom rule (`"/sign-in/email": { window: 60, max: 60 }`) is applied
+     correctly. It replaces the built-in 3 per 10 s sign-in rule.
+   * The effective limit is therefore "60 sign-ins per IP in any run of
+     activity without a 60-second pause". It is not "60 per calendar minute".
+4. **The smoke run's sign-ins were still counted.** The smoke run made 52
+   successful sign-ins from the same IP. Its last one was at 08:29:37.7. The
+   full run's first sign-in completed at 08:30:30.2, 52.5 s later. That is
+   less than 60 s, so the counter had not reset.
+   * 52 + 8 = 60, so the 9th sign-in of the full run was refused.
+5. **A replay of that logic reproduces the stage exactly.** Replaying all 266
+   sign-ins from both runs in completion order through the limiter logic
+   predicts all 15 outcomes of the 100-VU stage exactly: 8 allowed, then 7
+   refused.
+   * Across the whole run it matches 202 of 266.
+   * Later stages diverge because timeouts and slow responses make completion
+     order differ from the order the server processed requests in.
+
+**What this means for launch**
+
+On campus Wi-Fi, where many students share one public IP, a steady flow of
+sign-ins never gets a 60-second pause. After 60 sign-ins, further sign-ins
+from that IP are refused until 60 s pass with no successful sign-in. The same
+applies to session checks after 100. This is the expected behaviour of the
+configured limits, not a bug.
+
+## Atlas test-project network access entry to remove manually
+
+| Field | Value |
+|---|---|
+| Atlas organization | `6b034c224ddc20cbdf06c5eb` |
+| Project | **campuscart-loadtest** (`6b1123ade01a8b803c21767e`), created 2026-12-03 |
+| Entry | CIDR **`0.0.0.0/0`** |
+| Comment | "Load-test staging only (Vercel functions have dynamic IPs)" |
+| Other entries in this project | none |
+
+**Steps:** Atlas → project **campuscart-loadtest** → Security → Network Access
+→ the `0.0.0.0/0` row → Delete.
+
+**Do not touch** project **Project 0** (`6b034c224ddc20cbdf06c61a`). That is
+production, and it has its own entries:
+
+* `0.0.0.0/0`, "Vercel serverless functions (no fixed IPs)", which the live
+  site needs;
+* `103.150.68.35/32`.
+
+After the test entry is removed, the staging preview can no longer reach its
+test database. Add the entry back (and create a new Vercel bypass token)
+before any retest.
 
 ## What can and cannot be claimed
 
 * **Not established:** a reliable stable capacity of 250 concurrent users.
   * Each stage lasted only 60 s.
-  * Group B carried only 376 requests at 250 VUs (about 6/s), with p99 4.2 s.
-  * Signed-in paths were too few to judge (single digits for me, notifications
-    and payment options).
-  * Session checks were capped by the per-IP limit from 100 VUs upward, so the
-    signed-in experience was degraded at every stage of this test.
-* **Supported by the data:**
-  * Under this single-IP setup, anonymous browsing (CDN pages plus cacheable
-    API) and uncached search showed no 5xx and no timeouts at 100 and 250 VUs
-    for 60 s.
+  * Group B carried only 376 requests at 250 VUs, with p99 4.2 s.
+  * Signed-in endpoints had single-digit request counts.
+  * From 100 VUs upward, all traffic came from one IP, so session checks were
+    capped by policy.
+* **Supported by the data**, for this single-IP setup:
+  * At 100 and 250 VUs, for 60 s each, there were no 5xx responses and no
+    timeouts on any endpoint.
+  * Every failure at those levels was a 429 from the auth limiter.
   * Uncached database requests slowed sharply at 500 VUs (p50 6.7 s).
-  * Uncached database requests failed at 750 VUs and above (34 % then 6 % ok),
-    with `MongoWaitQueueTimeoutError` and 30 s function timeouts in the
-    Vercel logs.
-* To measure real capacity, re-run after the fixes with the load spread over
-  several source IPs, or with one IP per simulated campus network, and with
-  at least a 5-minute hold per stage. Keep the rate limits enabled.
+  * At 750 VUs and above, most requests that got past the limiter failed
+    (70 % and 96 %). The Vercel logs show `MongoWaitQueueTimeoutError` and
+    30 s function timeouts.
+* **A retest should:**
+  * spread the load over several source IPs, or use one IP per simulated
+    campus network;
+  * hold each stage for at least 5 minutes;
+  * leave at least 60 s with no auth traffic between runs, so rate-limit
+    counters start fresh;
+  * keep all rate limits enabled.

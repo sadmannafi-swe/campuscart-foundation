@@ -1,0 +1,34 @@
+{
+  "base": "https://campuscart-foundation-git-claude-4483b0-nafis-projects-675cf867.vercel.app",
+  "stages": [
+    {
+      "n": 100,
+      "sec": 60
+    },
+    {
+      "n": 250,
+      "sec": 60
+    },
+    {
+      "n": 500,
+      "sec": 60
+    },
+    {
+      "n": 750,
+      "sec": 60
+    },
+    {
+      "n": 1000,
+      "sec": 300
+    }
+  ],
+  "think": [
+    2000,
+    8000
+  ],
+  "started": "2026-12-03T08:30:21.676Z",
+  "loginShare": 0.2,
+  "accounts": 40,
+  "finished": "2026-12-03T08:35:47.909Z",
+  "abortReason": "p95 above 15000 ms for 30 s"
+}

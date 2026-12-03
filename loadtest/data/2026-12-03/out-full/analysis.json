@@ -1,0 +1,297 @@
+{
+  "meta": {
+    "base": "https://campuscart-foundation-git-claude-4483b0-nafis-projects-675cf867.vercel.app",
+    "stages": [
+      {
+        "n": 100,
+        "sec": 60
+      },
+      {
+        "n": 250,
+        "sec": 60
+      },
+      {
+        "n": 500,
+        "sec": 60
+      },
+      {
+        "n": 750,
+        "sec": 60
+      },
+      {
+        "n": 1000,
+        "sec": 300
+      }
+    ],
+    "think": [
+      2000,
+      8000
+    ],
+    "started": "2026-12-03T08:30:21.676Z",
+    "loginShare": 0.2,
+    "accounts": 40,
+    "finished": "2026-12-03T08:35:47.909Z",
+    "abortReason": "p95 above 15000 ms for 30 s"
+  },
+  "stages": [
+    {
+      "stage_vus": 100,
+      "active_vus": 100,
+      "seconds": 60,
+      "requests": 3959,
+      "rps": 66,
+      "success_pct": 94.49,
+      "rate_limited_429": 218,
+      "rate_limited_pct": 5.51,
+      "rate_limited_by_endpoint": {
+        "auth:get-session": 211,
+        "auth:sign-in": 7
+      },
+      "infra_failures": 0,
+      "infra_pct": 0,
+      "http_5xx": 0,
+      "timeouts": 0,
+      "network_errors": 0,
+      "other_4xx": 0,
+      "all": {
+        "n": 3959,
+        "p50": 26,
+        "p95": 117,
+        "p99": 3997
+      },
+      "successful": {
+        "n": 3741,
+        "p50": 25,
+        "p95": 110,
+        "p99": 3997
+      },
+      "db_backed_all": {
+        "n": 464,
+        "p50": 64,
+        "p95": 4517,
+        "p99": 4979,
+        "fail_pct": 47
+      },
+      "db_backed_ok": {
+        "n": 246,
+        "p50": 108,
+        "p95": 4725,
+        "p99": 4983
+      },
+      "cdn_cached_ok": {
+        "n": 3495,
+        "p50": 24,
+        "p95": 63,
+        "p99": 144
+      },
+      "db_rps": 7.7
+    },
+    {
+      "stage_vus": 250,
+      "active_vus": 250,
+      "seconds": 60,
+      "requests": 8032,
+      "rps": 133.8,
+      "success_pct": 93.12,
+      "rate_limited_429": 553,
+      "rate_limited_pct": 6.88,
+      "rate_limited_by_endpoint": {
+        "auth:get-session": 542,
+        "auth:sign-in": 11
+      },
+      "infra_failures": 0,
+      "infra_pct": 0,
+      "http_5xx": 0,
+      "timeouts": 0,
+      "network_errors": 0,
+      "other_4xx": 0,
+      "all": {
+        "n": 8032,
+        "p50": 26,
+        "p95": 152,
+        "p99": 2162
+      },
+      "successful": {
+        "n": 7479,
+        "p50": 25,
+        "p95": 80,
+        "p99": 386
+      },
+      "db_backed_all": {
+        "n": 1050,
+        "p50": 66,
+        "p95": 3822,
+        "p99": 5162,
+        "fail_pct": 52.7
+      },
+      "db_backed_ok": {
+        "n": 497,
+        "p50": 66,
+        "p95": 691,
+        "p99": 2518
+      },
+      "cdn_cached_ok": {
+        "n": 6982,
+        "p50": 24,
+        "p95": 59,
+        "p99": 188
+      },
+      "db_rps": 17.5
+    },
+    {
+      "stage_vus": 500,
+      "active_vus": 500,
+      "seconds": 60,
+      "requests": 12483,
+      "rps": 207.4,
+      "success_pct": 93.05,
+      "rate_limited_429": 837,
+      "rate_limited_pct": 6.71,
+      "rate_limited_by_endpoint": {
+        "auth:get-session": 829,
+        "auth:sign-in": 8
+      },
+      "infra_failures": 31,
+      "infra_pct": 0.25,
+      "http_5xx": 0,
+      "timeouts": 31,
+      "network_errors": 0,
+      "other_4xx": 0,
+      "all": {
+        "n": 12483,
+        "p50": 29,
+        "p95": 6121,
+        "p99": 11038
+      },
+      "successful": {
+        "n": 11615,
+        "p50": 27,
+        "p95": 1478,
+        "p99": 9508
+      },
+      "db_backed_all": {
+        "n": 1450,
+        "p50": 5470,
+        "p95": 13635,
+        "p99": 15000,
+        "fail_pct": 59.9
+      },
+      "db_backed_ok": {
+        "n": 582,
+        "p50": 6386,
+        "p95": 14061,
+        "p99": 14707
+      },
+      "cdn_cached_ok": {
+        "n": 11033,
+        "p50": 26,
+        "p95": 169,
+        "p99": 1251
+      },
+      "db_rps": 24.1
+    },
+    {
+      "stage_vus": 750,
+      "active_vus": 750,
+      "seconds": 60,
+      "requests": 13259,
+      "rps": 220.4,
+      "success_pct": 90.56,
+      "rate_limited_429": 562,
+      "rate_limited_pct": 4.24,
+      "rate_limited_by_endpoint": {
+        "auth:get-session": 557,
+        "auth:sign-in": 6
+      },
+      "infra_failures": 690,
+      "infra_pct": 5.2,
+      "http_5xx": 0,
+      "timeouts": 690,
+      "network_errors": 0,
+      "other_4xx": 0,
+      "all": {
+        "n": 13259,
+        "p50": 29,
+        "p95": 15000,
+        "p99": 15001
+      },
+      "successful": {
+        "n": 12007,
+        "p50": 26,
+        "p95": 256,
+        "p99": 10069
+      },
+      "db_backed_all": {
+        "n": 1498,
+        "p50": 13844,
+        "p95": 15001,
+        "p99": 15002,
+        "fail_pct": 81.2
+      },
+      "db_backed_ok": {
+        "n": 281,
+        "p50": 9260,
+        "p95": 13666,
+        "p99": 14788
+      },
+      "cdn_cached_ok": {
+        "n": 11726,
+        "p50": 26,
+        "p95": 172,
+        "p99": 836
+      },
+      "db_rps": 24.9
+    },
+    {
+      "stage_vus": 1000,
+      "active_vus": 1000,
+      "seconds": 86,
+      "requests": 18151,
+      "rps": 212.2,
+      "success_pct": 84.08,
+      "rate_limited_429": 250,
+      "rate_limited_pct": 1.38,
+      "rate_limited_by_endpoint": {
+        "auth:get-session": 250
+      },
+      "infra_failures": 2640,
+      "infra_pct": 14.54,
+      "http_5xx": 144,
+      "timeouts": 2496,
+      "network_errors": 0,
+      "other_4xx": 0,
+      "all": {
+        "n": 18151,
+        "p50": 28,
+        "p95": 15001,
+        "p99": 15001
+      },
+      "successful": {
+        "n": 15261,
+        "p50": 25,
+        "p95": 251,
+        "p99": 5211
+      },
+      "db_backed_all": {
+        "n": 2619,
+        "p50": 15000,
+        "p95": 15002,
+        "p99": 15069,
+        "fail_pct": 96
+      },
+      "db_backed_ok": {
+        "n": 104,
+        "p50": 9430,
+        "p95": 14523,
+        "p99": 14799
+      },
+      "cdn_cached_ok": {
+        "n": 15157,
+        "p50": 25,
+        "p95": 218,
+        "p99": 1799
+      },
+      "db_rps": 30.6
+    }
+  ]
+}
