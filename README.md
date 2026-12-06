@@ -197,10 +197,16 @@ npm run dev                    # API on :3001 + Vite on :5173 (proxies /api)
 
 ```sh
 npm run typecheck
-npm test                                   # unit tests
+npm test                                   # unit tests (warns which API test files it skips)
 TEST_MONGODB_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" npm test   # + API tests (needs a replica set)
 npm run build                              # dist/ + .vercel/output (static + api function)
+npm run check:auth-indexes                 # read-only: auth indexes + duplicate counts for MONGODB_URI
 ```
+
+Without `TEST_MONGODB_URI` the API test files are skipped (listed in a warning). In CI, or with
+`REQUIRE_TEST_DB=1`, a missing or unreachable test database fails the run instead.
+`.github/workflows/ci.yml` runs typecheck, all tests against a throwaway replica set, and the
+build on every push and pull request; it never deploys.
 
 A local replica set for tests: `docker run -d -p 27017:27017 mongo:8 --replSet rs0`
 then `docker exec <id> mongosh --eval 'rs.initiate()'`.

@@ -744,6 +744,12 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("store_follows", { user_id: 1, store_id: 1 }, true),
   ix("store_follows", { store_id: 1 }),
   ix("store_follows", { user_id: 1, created_at: -1 }),
+  // Better Auth's MongoDB adapter creates its own field indexes at runtime (user.email,
+  // session.token, session.userId, account.userId, verification.identifier, rateLimit.key).
+  // It has none for the Google sign-in lookup by provider + provider account id, which
+  // otherwise scans the whole `account` collection. Not unique on purpose: it only speeds
+  // up the lookup and can never fail on existing data or change sign-in behaviour.
+  ix("account", { providerId: 1, accountId: 1 }),
 ];
 
 const keyOf = (key: unknown) => JSON.stringify(key);

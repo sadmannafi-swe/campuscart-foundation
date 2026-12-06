@@ -1,0 +1,70 @@
+# Typecheck, every test (API tests included, against a throwaway MongoDB replica set
+# inside the runner) and a production build, on every push and pull request.
+# It never deploys and uses no secrets: Vercel deploys separately.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Local to the runner only; never a real database.
+      TEST_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+      # The test setup fails the run if the API tests would be skipped.
+      REQUIRE_TEST_DB: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci
+
+      - name: Start MongoDB replica set (checkout and payments need transactions)
+        run: |
+          docker run -d --name mongo -p 127.0.0.1:27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          for _ in $(seq 1 30); do
+            docker exec mongo mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' >/dev/null 2>&1 && break
+            sleep 2
+          done
+          docker exec mongo mongosh --quiet --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] })'
+          for _ in $(seq 1 30); do
+            [ "$(docker exec mongo mongosh --quiet --eval 'db.hello().isWritablePrimary')" = "true" ] && exit 0
+            sleep 2
+          done
+          echo "MongoDB replica set did not become primary" >&2
+          exit 1
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test (unit + API)
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # Informational for now: known findings are documented and accepted (see the
+      # security plan); this keeps them visible without blocking every push.
+      - name: Audit production dependencies (informational)
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high

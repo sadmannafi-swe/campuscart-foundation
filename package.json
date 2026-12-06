@@ -13,7 +13,8 @@
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "make-admin": "tsx --env-file-if-exists=.env.local scripts/make-admin.ts"
+    "make-admin": "tsx --env-file-if-exists=.env.local scripts/make-admin.ts",
+    "check:auth-indexes": "tsx --env-file-if-exists=.env.local scripts/check-auth-indexes.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

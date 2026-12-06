@@ -3,6 +3,7 @@ import { toNodeHandler } from "better-auth/node";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { getAuth, googleConfig, trustedOrigins } from "./lib/auth";
 import { getCloudinaryConfig } from "./lib/cloudinary";
+import { reportConfigIssues } from "./lib/config";
 import { ensureIndexes, getDb } from "./lib/db";
 import { getGmailConfig } from "./lib/gmail";
 import { errorHandler, STATIC_CDN_CACHE } from "./lib/http";
@@ -33,6 +34,8 @@ function cronAuthorized(req: Request): boolean {
 }
 
 export function createApp() {
+  // Logs misconfigured environment variables once per instance; never blocks the API.
+  reportConfigIssues();
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", true);
