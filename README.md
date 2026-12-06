@@ -88,10 +88,6 @@ the **API environment variable** (`cloudinary://KEY:SECRET@CLOUD`) → `CLOUDINA
 | `REQUIRE_EMAIL_VERIFICATION`                                    | `true` to require confirmed e-mails (needs Gmail)                      |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                      | optional — turns on "Continue with Google" (see below)                 |
 
-Also remove any old Supabase integration from the Vercel project (_Settings →
-Integrations / Storage_): a paused integration makes every deploy fail with
-"Resource provisioning failed".
-
 After deploying, open `/api/health` — it reports `db`, `cloudinary`, `gmail`,
 `cron` and `admins` as configured / not configured (never the values).
 

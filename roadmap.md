@@ -3,6 +3,6 @@
 - [x] Seller new-order e-mails via Gmail with queued retries
 - [x] Migrated to MERN: MongoDB + Express + React + Node, Better Auth, Cloudinary
 - [x] API tests against real MongoDB; browser end-to-end flow (register → approve → list → order)
-- [ ] Configure MongoDB Atlas, Cloudinary, Gmail and secrets on Vercel; remove the old Supabase integration
+- [ ] Configure MongoDB Atlas, Cloudinary, Gmail and secrets on Vercel
 - [ ] Add brand logo files to public/brand
 - [ ] Decide whether to keep the sample catalogue (src/data/marketplace.ts) next to real listings
