@@ -1,3 +1,4 @@
+import { isMailConfigured } from "../lib/mailer";
 import { Router } from "express";
 import { z } from "zod";
 import {
@@ -59,8 +60,14 @@ const sellerSchema = z.object({
   student_id_image: z.string().nullable().optional(),
 });
 
+export const EMAIL_NOT_VERIFIED =
+  "Confirm your e-mail address before registering as a seller: open the link we e-mailed you, then come back to this page.";
+
 sellerRouter.post("/account", async (req, res) => {
   const u = me(req);
+  // The seller record uses the account e-mail for order mail, so it must be proven
+  // to belong to them, whenever we're able to send the confirmation link at all.
+  if (isMailConfigured() && !u.emailVerified) throw new HttpError(403, EMAIL_NOT_VERIFIED);
   const body = parse(sellerSchema, req.body);
   const now = new Date();
   const seller: SellerDoc = {

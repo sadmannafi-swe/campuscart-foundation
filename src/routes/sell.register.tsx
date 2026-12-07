@@ -25,7 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { authClient, authErrorMessage } from "@/lib/authClient";
-import { apiPost } from "@/lib/api";
+import { ApiError, apiPost } from "@/lib/api";
 import {
   PaymentMethodsFields,
   WhatsAppField,
@@ -230,7 +230,30 @@ function AccountStep({
       toast.success("Seller account created. Now set up your store.");
       await onDone();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not create seller account.");
+      if (
+        error instanceof ApiError &&
+        error.status === 403 &&
+        /Confirm your e-mail/.test(error.message)
+      ) {
+        const address = accountUser?.email ?? email.trim();
+        toast.error(error.message, {
+          duration: 15000,
+          action: {
+            label: "Resend link",
+            onClick: () => {
+              void authClient
+                .sendVerificationEmail({ email: address, callbackURL: "/sell/register" })
+                .then(({ error: e }) =>
+                  e
+                    ? toast.error("Could not send the link. Please try again in a minute.")
+                    : toast.success(`Confirmation link sent to ${address}.`),
+                );
+            },
+          },
+        });
+      } else {
+        toast.error(error instanceof Error ? error.message : "Could not create seller account.");
+      }
     } finally {
       setBusy(false);
     }

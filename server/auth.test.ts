@@ -340,6 +340,29 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     expect(JSON.stringify(list.body)).not.toContain("studentId");
   });
 
+  it("seller registration needs a confirmed e-mail once mail can be sent", async () => {
+    const a = request.agent(app);
+    await post(a, "/api/auth/sign-up/email", {
+      email: "newseller@diu.edu.bd",
+      password: "password123",
+      name: "New Seller",
+    });
+    const body = {
+      university_slug: "diu",
+      full_name: "New Seller",
+      phone: "01711111111",
+      department: "CSE",
+      batch: "Batch 60",
+      student_id: "221-15-0999",
+    };
+    const r = await post(a, "/api/seller/account", body);
+    expect(r.status).toBe(403);
+    expect(r.body.error).toMatch(/Confirm your e-mail/);
+    expect(await client.db(dbName).collection("sellers").countDocuments()).toBe(0);
+    await users().updateOne({ email: "newseller@diu.edu.bd" }, { $set: { emailVerified: true } });
+    expect((await post(a, "/api/seller/account", body)).status).toBe(201);
+  });
+
   it("public health shows only liveness; configuration is admin-only and never leaks values", async () => {
     const pub = (await request(app).get("/api/health")).body;
     expect(pub).toEqual({ ok: true, db: "ok" });

@@ -2,7 +2,7 @@
  * Rate limiting and account lockout (real MongoDB, limiter enabled).
  * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { MongoClient } from "mongodb";
 
@@ -147,19 +147,52 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
     expect(ttl?.expireAfterSeconds).toBe(0);
   });
 
-  it("limits password-reset e-mails per address", async () => {
-    const statuses: number[] = [];
-    for (let i = 0; i < 6; i++) {
-      statuses.push(
-        (
-          await send(
-            "/api/auth/request-password-reset",
-            { email: "student2@diu.edu.bd", redirectTo: `${ORIGIN}/reset-password` },
-            `192.0.2.${150 + i}`,
-          )
-        ).status,
+  it("says plainly that password reset is unavailable while e-mail isn't configured", async () => {
+    // Gmail is not configured in this file. Same answer for any address, so it
+    // reveals nothing about which accounts exist.
+    for (const email of ["student3@diu.edu.bd", "nobody-here@diu.edu.bd"]) {
+      const r = await send(
+        "/api/auth/request-password-reset",
+        { email, redirectTo: `${ORIGIN}/reset-password` },
+        "192.0.2.140",
       );
+      expect(r.status).toBe(503);
+      expect(r.body.message).toMatch(/isn't available yet/);
     }
-    expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+  });
+
+  it("limits password-reset e-mails per address", async () => {
+    const GMAIL = {
+      GMAIL_CLIENT_ID: "id",
+      GMAIL_CLIENT_SECRET: "s",
+      GMAIL_REFRESH_TOKEN: "r",
+      GMAIL_SENDER: "shop@gmail.com",
+    };
+    Object.assign(process.env, GMAIL);
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (String(url).includes("oauth2.googleapis.com"))
+        return Response.json({ access_token: "t", expires_in: 3600 });
+      if (String(url).includes("gmail.googleapis.com")) return Response.json({ id: "m" });
+      return realFetch(url, init);
+    });
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        statuses.push(
+          (
+            await send(
+              "/api/auth/request-password-reset",
+              { email: "student2@diu.edu.bd", redirectTo: `${ORIGIN}/reset-password` },
+              `192.0.2.${150 + i}`,
+            )
+          ).status,
+        );
+      }
+      expect(statuses).toEqual([200, 200, 200, 200, 200, 429]);
+    } finally {
+      vi.unstubAllGlobals();
+      for (const k of Object.keys(GMAIL)) delete process.env[k];
+    }
   });
 });

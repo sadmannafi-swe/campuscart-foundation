@@ -5,6 +5,7 @@ import { getAuth, googleConfig, trustedOrigins } from "./lib/auth";
 import { reportConfigIssues } from "./lib/config";
 import { databaseMisconfigured, ensureIndexes } from "./lib/db";
 import { dbStatus } from "./lib/health";
+import { isMailConfigured } from "./lib/mailer";
 import { userWriteLimits } from "./lib/userRateLimit";
 import { errorHandler, STATIC_CDN_CACHE } from "./lib/http";
 import { UNIVERSITIES } from "../shared/universities";
@@ -81,6 +82,16 @@ export function createApp() {
   });
 
   // Better Auth must see the raw body, so it is mounted before express.json().
+  // Without e-mail there is no way to deliver a reset link. Say so plainly (for any
+  // address, before any account lookup) instead of claiming a link was sent.
+  app.post("/api/auth/request-password-reset", (_req, res, next) => {
+    if (isMailConfigured()) return next();
+    return res.status(503).json({
+      code: "PASSWORD_RESET_UNAVAILABLE",
+      message:
+        "Password reset by e-mail isn't available yet. Please contact CampusCart support to recover your account.",
+    });
+  });
   app.all("/api/auth/*splat", (req, res) => toNodeHandler(getAuth())(req, res));
 
   app.use(express.json({ limit: "200kb" }));
