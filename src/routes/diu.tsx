@@ -2,11 +2,14 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { ShortcutTiles } from "@/components/home/ShortcutTiles";
-import { FeaturedStoresMarquee } from "@/components/home/FeaturedStoresMarquee";
+import {
+  FeaturedStoresMarquee,
+  FeaturedStoresSkeleton,
+} from "@/components/home/FeaturedStoresMarquee";
 import { ProductRail } from "@/components/commerce/ProductRail";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/common/StateBlocks";
+import { EmptyState, ProductGridSkeleton } from "@/components/common/StateBlocks";
 import { useFeaturedLiveStores, useLiveProducts } from "@/lib/liveCatalog";
 import { setMarketplace } from "@/lib/marketplace";
 import { useActiveEvent, type HomeEvent } from "@/lib/events";
@@ -53,7 +56,7 @@ function HomePage() {
   const { data: allLive = [], isLoading: loadingLive } = useLiveProducts();
   const live = allLive.filter((p) => p.universitySlug === "diu");
   const featuredProducts = live.filter((p) => p.featuredIn === "diu");
-  const { data: featuredStores = [] } = useFeaturedLiveStores("diu");
+  const { data: featuredStores = [], isLoading: loadingStores } = useFeaturedLiveStores("diu");
 
   return (
     <SiteLayout>
@@ -73,7 +76,10 @@ function HomePage() {
             </Link>
           }
         >
-          {featuredStores.length > 0 ? (
+          {/* While loading, placeholders the size of the real rows keep the page still. */}
+          {loadingStores ? (
+            <FeaturedStoresSkeleton />
+          ) : featuredStores.length > 0 ? (
             <FeaturedStoresMarquee stores={featuredStores} />
           ) : (
             <p className="text-sm text-muted-foreground">Featured stores will appear here.</p>
@@ -81,12 +87,12 @@ function HomePage() {
         </HomeSection>
 
         <HomeSection title="Featured Products">
-          {featuredProducts.length > 0 ? (
+          {loadingLive ? (
+            <ProductGridSkeleton rows={1} />
+          ) : featuredProducts.length > 0 ? (
             <ProductGrid products={featuredProducts} />
           ) : (
-            <p className="text-sm text-muted-foreground">
-              {loadingLive ? "Loading…" : "Featured products will appear here."}
-            </p>
+            <p className="text-sm text-muted-foreground">Featured products will appear here.</p>
           )}
         </HomeSection>
 
@@ -119,7 +125,9 @@ function HomePage() {
             </Link>
           }
         >
-          {live.length === 0 && !loadingLive ? (
+          {loadingLive ? (
+            <ProductGridSkeleton rows={2} />
+          ) : live.length === 0 ? (
             <EmptyState
               title="No listings yet"
               description="Products from verified DIU sellers will show up here as soon as they're published."

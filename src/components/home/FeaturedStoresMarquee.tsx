@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link } from "@tanstack/react-router";
 import { BadgeCheck, Store as StoreIcon } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 interface FeaturedStore {
@@ -50,6 +51,30 @@ export function FeaturedStoresMarquee({ stores }: { stores: FeaturedStore[] }) {
         {/* a second, hidden copy makes the loop seamless */}
         {slides && stores.map((s) => <StoreCard key={`dup-${s.id}`} store={s} hidden />)}
       </div>
+    </div>
+  );
+}
+
+/** The marquee's height while the stores load (same card size), so nothing below jumps. */
+export function FeaturedStoresSkeleton() {
+  return (
+    <div
+      className="-mx-4 flex gap-2.5 overflow-hidden px-4 pb-1 sm:mx-0 sm:px-0"
+      aria-hidden="true"
+      data-testid="featured-stores-skeleton"
+    >
+      {Array.from({ length: 5 }).map((_, i) => (
+        <div
+          key={i}
+          className="flex w-64 shrink-0 items-center gap-3 rounded-[16px] border border-border bg-surface p-2.5"
+        >
+          <Skeleton className="size-11 shrink-0 rounded-[12px]" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Skeleton className="h-3.5 w-3/4" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
