@@ -10,6 +10,14 @@ import { EmptyState } from "@/components/common/StateBlocks";
 import { useFeaturedLiveStores, useLiveProducts } from "@/lib/liveCatalog";
 import { setMarketplace } from "@/lib/marketplace";
 import { useActiveEvent, type HomeEvent } from "@/lib/events";
+import {
+  HERO_AVIF_SRCSET,
+  HERO_FALLBACK,
+  HERO_HEIGHT,
+  HERO_SIZES,
+  HERO_WEBP_SRCSET,
+  HERO_WIDTH,
+} from "@/lib/heroImage";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/diu")({
@@ -32,8 +40,6 @@ export const Route = createFileRoute("/diu")({
   component: HomePage,
 });
 
-const CAMPUS_BANNER = "/brand/diu-campus-banner.jpg";
-
 /**
  * DIU marketplace home, in this order: banner (the admin's active event, or the
  * campus) · four shortcuts · featured stores (auto-sliding) · every featured product
@@ -43,7 +49,7 @@ const CAMPUS_BANNER = "/brand/diu-campus-banner.jpg";
 function HomePage() {
   // Entering the DIU marketplace selects it for catalogue, chat and checkout.
   useEffect(() => setMarketplace("diu"), []);
-  const { data: event, isLoading: loadingEvent } = useActiveEvent("diu");
+  const { data: event } = useActiveEvent("diu");
   const { data: allLive = [], isLoading: loadingLive } = useLiveProducts();
   const live = allLive.filter((p) => p.universitySlug === "diu");
   const featuredProducts = live.filter((p) => p.featuredIn === "diu");
@@ -52,7 +58,7 @@ function HomePage() {
   return (
     <SiteLayout>
       <div className="container-page space-y-5 pb-10 pt-3 sm:space-y-6 sm:pt-4">
-        <HomeBanner event={event ?? null} loading={loadingEvent} />
+        <HomeBanner event={event ?? null} />
 
         <ShortcutTiles />
 
@@ -154,23 +160,29 @@ function HomeSection({
   );
 }
 
-/** A small, flag-shaped banner: the active event (links to its page) or the DIU campus. */
-function HomeBanner({ event, loading }: { event: HomeEvent | null; loading: boolean }) {
+/**
+ * A small, flag-shaped banner: the active event (links to its page) or the DIU campus.
+ * The campus photo also stands in while the event is loading, so the largest image on
+ * the page never waits for the API (index.html starts downloading it with the HTML).
+ */
+function HomeBanner({ event }: { event: HomeEvent | null }) {
   const frame =
     "hero-banner relative block aspect-[16/5] overflow-hidden rounded-[18px] bg-muted sm:rounded-[22px] lg:aspect-[4/1]";
-  if (loading)
-    return (
-      <div className={cn(frame.replace("hero-banner ", ""), "animate-pulse")} aria-hidden="true" />
-    );
   if (!event)
     return (
       <div className={frame}>
-        <img
-          src={CAMPUS_BANNER}
-          alt="Daffodil International University campus"
-          className="hero-photo hero-pan size-full object-cover"
-          fetchPriority="high"
-        />
+        <picture className="block size-full">
+          <source type="image/avif" srcSet={HERO_AVIF_SRCSET} sizes={HERO_SIZES} />
+          <source type="image/webp" srcSet={HERO_WEBP_SRCSET} sizes={HERO_SIZES} />
+          <img
+            src={HERO_FALLBACK}
+            width={HERO_WIDTH}
+            height={HERO_HEIGHT}
+            alt="Daffodil International University campus"
+            className="hero-photo hero-pan size-full object-cover"
+            fetchPriority="high"
+          />
+        </picture>
       </div>
     );
   return (

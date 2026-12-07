@@ -981,9 +981,11 @@ html[data-theme-switch] header {
 
 /* ---- DIU homepage hero banner -------------------------------------------- */
 /* The photo eases in from a slight zoom, then drifts very slowly (a gentle Ken Burns);
-   a soft light sweeps across now and then. Motion is off with reduced motion. */
+   a soft light sweeps across now and then. Motion is off with reduced motion.
+   The banner and photo move but never fade: the photo is the page's largest element,
+   and Chrome only counts it as painted once a fade from opacity 0 has finished. */
 .hero-banner {
-  animation: hero-rise 700ms var(--ease-bloom) backwards;
+  animation: hero-banner-rise 700ms var(--ease-bloom) backwards;
 }
 .hero-banner .hero-photo {
   transform-origin: 55% 45%;
@@ -1012,13 +1014,16 @@ html[data-theme-switch] header {
     transform: translateY(12px);
   }
 }
+@keyframes hero-banner-rise {
+  from {
+    transform: translateY(12px);
+  }
+}
 @keyframes hero-photo-in {
   from {
-    opacity: 0;
     transform: scale(1.1);
   }
   to {
-    opacity: 1;
     transform: scale(1);
   }
 }

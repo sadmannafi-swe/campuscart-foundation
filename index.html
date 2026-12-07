@@ -20,6 +20,26 @@
           }
         } catch (e) {}
       })();
+      // The campus banner is the largest thing on the DIU home: fetch it with the HTML.
+      // srcset and sizes must match src/lib/heroImage.ts (checked by a test).
+      (function () {
+        var path = location.pathname.replace(/\/+$/, "");
+        if (path !== "" && path !== "/diu") return;
+        var link = document.createElement("link");
+        link.rel = "preload";
+        link.as = "image";
+        link.type = "image/avif";
+        link.setAttribute("fetchpriority", "high");
+        link.setAttribute(
+          "imagesrcset",
+          "/brand/hero/diu-campus-v1-640.avif 640w, /brand/hero/diu-campus-v1-828.avif 828w, /brand/hero/diu-campus-v1-1080.avif 1080w, /brand/hero/diu-campus-v1-1280.avif 1280w, /brand/hero/diu-campus-v1-1600.avif 1600w",
+        );
+        link.setAttribute(
+          "imagesizes",
+          "(min-width: 1344px) 1280px, (min-width: 1280px) calc(100vw - 4rem), (min-width: 768px) calc(100vw - 3rem), calc(100vw - 2rem)",
+        );
+        document.head.appendChild(link);
+      })();
     </script>
     <meta property="og:type" content="website" />
     <meta property="og:title" content="CampusCart — Your Campus. Your Marketplace." />

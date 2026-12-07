@@ -95,6 +95,12 @@ await writeFile(
           headers: { "cache-control": "public, max-age=31536000, immutable" },
           continue: true,
         },
+        // Home banner sizes: versioned names, never overwritten (scripts/make-hero-images.sh).
+        {
+          src: "^/brand/hero/(.*)$",
+          headers: { "cache-control": "public, max-age=31536000, immutable" },
+          continue: true,
+        },
         { src: "^/api(/.*)?$", dest: "/api" },
         { handle: "filesystem" },
         { src: "^/(.*)$", dest: "/index.html" },
