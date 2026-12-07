@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
 import {
   CalendarDays,
   ExternalLink,
@@ -43,6 +44,37 @@ function mapEmbed(url: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Google's map loads only when the visitor asks for it: until then nothing is fetched
+ * from Google (no tracking, no heavy embed on a phone connection).
+ */
+function MapPreview({ src }: { src: string }) {
+  const [shown, setShown] = useState(false);
+  if (shown)
+    return (
+      <iframe
+        title="Map preview"
+        src={src}
+        className="aspect-[16/10] w-full"
+        referrerPolicy="no-referrer"
+        sandbox="allow-scripts allow-same-origin allow-popups"
+      />
+    );
+  return (
+    <button
+      type="button"
+      onClick={() => setShown(true)}
+      className="grid aspect-[16/10] w-full cursor-pointer place-items-center bg-basha-soft text-basha transition-colors hover:bg-basha-soft/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <span className="flex flex-col items-center gap-1.5">
+        <MapPin className="size-7" aria-hidden="true" />
+        <span className="text-sm font-medium">Show map</span>
+        <span className="text-xs text-muted-foreground">Loads Google Maps</span>
+      </span>
+    </button>
+  );
 }
 
 function BashaDetail() {
@@ -233,16 +265,7 @@ function BashaDetail() {
 
               {l.map_url && (
                 <div className="mt-4 overflow-hidden rounded-[18px] border border-border bg-surface">
-                  {embed && (
-                    <iframe
-                      title="Map preview"
-                      src={embed}
-                      className="aspect-[16/10] w-full"
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      sandbox="allow-scripts allow-same-origin allow-popups"
-                    />
-                  )}
+                  {embed && <MapPreview src={embed} />}
                   <a
                     href={l.map_url}
                     target="_blank"
