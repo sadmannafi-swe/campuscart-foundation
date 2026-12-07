@@ -4,7 +4,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { getAuth, googleConfig, trustedOrigins } from "./lib/auth";
 import { getCloudinaryConfig } from "./lib/cloudinary";
 import { reportConfigIssues } from "./lib/config";
-import { ensureIndexes, getDb } from "./lib/db";
+import { databaseMisconfigured, ensureIndexes, getDb } from "./lib/db";
 import { getGmailConfig } from "./lib/gmail";
 import { errorHandler, STATIC_CDN_CACHE } from "./lib/http";
 import { UNIVERSITIES } from "../shared/universities";
@@ -50,7 +50,9 @@ export function createApp() {
   // Health/config check — no database needed, reports only yes/no flags (never values).
   app.get("/api/health", async (_req, res) => {
     let db = "not_configured";
-    if (process.env["MONGODB_URI"]) {
+    if (databaseMisconfigured()) {
+      db = "misconfigured";
+    } else if (process.env["MONGODB_URI"]) {
       try {
         await Promise.race([
           getDb().command({ ping: 1 }),
@@ -87,6 +89,9 @@ export function createApp() {
   app.use("/api", async (_req: Request, res: Response, next: NextFunction) => {
     if (!process.env["MONGODB_URI"]) {
       return res.status(503).json({ error: "Service is not configured yet (database missing)." });
+    }
+    if (databaseMisconfigured()) {
+      return res.status(503).json({ error: "Preview database not configured." });
     }
     // Indexes are set-up work: if they can't be created (permissions, a transient
     // Atlas error) the request must still be served, never answered with a 500.

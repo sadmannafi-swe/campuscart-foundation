@@ -74,8 +74,40 @@ export function getClient(): MongoClient {
   return client;
 }
 
+export const PRODUCTION_DB_NAME = "campuscart";
+
+export class PreviewDatabaseError extends Error {
+  constructor() {
+    super("Preview deployments must set MONGODB_DB to a non-production database.");
+    this.name = "PreviewDatabaseError";
+  }
+}
+
+/**
+ * The database this deployment may use. Preview deployments fail closed: they
+ * must name their own database and may never fall back to (or name) the
+ * production one, so a preview built from any branch cannot touch live data.
+ */
+export function databaseName(env: NodeJS.ProcessEnv = process.env): string {
+  const name = (env["MONGODB_DB"] ?? "").trim();
+  if (env["VERCEL_ENV"] === "preview") {
+    if (!name || name.toLowerCase() === PRODUCTION_DB_NAME) throw new PreviewDatabaseError();
+  }
+  return name || PRODUCTION_DB_NAME;
+}
+
+/** True when this deployment's database settings are unusable (see databaseName). */
+export function databaseMisconfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  try {
+    databaseName(env);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 export function getDb(): Db {
-  if (!db) db = getClient().db(process.env["MONGODB_DB"] || "campuscart");
+  if (!db) db = getClient().db(databaseName());
   return db;
 }
 

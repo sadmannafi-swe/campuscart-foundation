@@ -40,6 +40,9 @@ cloudinary.com → **Settings → API Keys** → copy the **API environment vari
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32` (optional) | ✓ | ✓ |
 | `SITE_URL` | `https://campuscart-foundation.vercel.app` (already set) | ✓ | |
 
+Previews must set `MONGODB_DB` to their own database (not `campuscart`); otherwise every API
+request answers 503 "Preview database not configured" instead of touching production data.
+Best practice: give Preview its own Atlas user (and ideally cluster) in `MONGODB_URI` too.
 Previews automatically use their own URL for e-mail links. After deploying, open `/api/health`:
 it reports `db`, `cloudinary`, `gmail`, `cron`, `admins` as configured or not (never values).
 
