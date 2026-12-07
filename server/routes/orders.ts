@@ -32,6 +32,7 @@ import {
 } from "../lib/http";
 import { notifyNewOrder, notifyStatusChange } from "../lib/notify";
 import { processEmailOutbox } from "../lib/outbox";
+import { logError } from "../lib/log";
 
 export const ordersRouter = Router();
 ordersRouter.use(requireUser);
@@ -330,7 +331,7 @@ ordersRouter.post("/orders", async (req, res) => {
   const ids = created.map((o) => o._id);
   await Promise.race([
     processEmailOutbox({ orderIds: ids }).catch((err) =>
-      console.error("[orders] e-mail dispatch", err),
+      logError("orders", err, "e-mail dispatch"),
     ),
     new Promise((r) => setTimeout(r, 8000)),
   ]);

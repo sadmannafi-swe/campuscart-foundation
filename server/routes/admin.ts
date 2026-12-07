@@ -22,6 +22,7 @@ import { publicOwners } from "../lib/modules";
 import { getTarget, moduleCollection } from "../lib/targets";
 import { audit } from "../lib/billing";
 import { configStatus, dbStatus } from "../lib/health";
+import { logError } from "../lib/log";
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
@@ -45,7 +46,7 @@ async function logAdmin(
       created_at: new Date(),
     });
   } catch (err) {
-    console.error("[admin-audit] write failed:", err);
+    logError("admin-audit", err, "write failed:");
   }
 }
 

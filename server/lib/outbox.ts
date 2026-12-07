@@ -2,6 +2,7 @@ import { renderSellerOrderEmail } from "../../shared/email/orderEmail";
 import { universityBySlug } from "../../shared/universities";
 import { col } from "./db";
 import { getGmailConfig, sendGmail } from "./gmail";
+import { errorMessage } from "./log";
 import { siteUrl } from "./mailer";
 
 const MAX_ATTEMPTS = 5;
@@ -66,7 +67,8 @@ export async function processEmailOutbox(
       );
       sent += 1;
     } catch (err) {
-      const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      // Stored on the job and logged: redacted, never a token or address book entry.
+      const message = errorMessage(err, 500);
       console.error(`[email_outbox] ${job._id}: ${message}`);
       await outbox.updateOne(
         { _id: job._id },

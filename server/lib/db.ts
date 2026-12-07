@@ -33,6 +33,7 @@ import type {
   ReportTarget,
   OrderStatus,
 } from "../../shared/types";
+import { errorMessage } from "./log";
 
 /**
  * One MongoClient per process. On Vercel the module is reused across warm
@@ -717,7 +718,7 @@ async function ensureValidators() {
         // 48 = NamespaceExists: another instance created it first.
         if ((err as { code?: number }).code === 48) return;
         console.warn(
-          `[db] schema validator for "${name}" not applied (${(err as Error).message}); continuing without it`,
+          `[db] schema validator for "${name}" not applied (${errorMessage(err, 300)}); continuing without it`,
         );
       }
     }),

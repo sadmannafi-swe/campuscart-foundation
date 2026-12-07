@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MongoClient } from "mongodb";
+import { assertSafeTestDatabase } from "./lib/dbSafety";
 
 const SERVER_DIR = path.dirname(new URL(import.meta.url).pathname);
 
@@ -55,6 +56,9 @@ export default async function setup() {
     console.warn(lines.join("\n"));
     return;
   }
+
+  // The API tests create and drop databases: never on a remote cluster by accident.
+  assertSafeTestDatabase(process.env);
 
   const client = new MongoClient(process.env["TEST_MONGODB_URI"]!, {
     serverSelectionTimeoutMS: 5000,

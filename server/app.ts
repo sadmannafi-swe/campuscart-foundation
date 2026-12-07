@@ -24,6 +24,7 @@ import { searchRouter } from "./routes/search";
 import { adminPaymentsRouter, sellerPaymentsRouter } from "./routes/payments";
 import { followsRouter } from "./routes/follows";
 import { runBillingSweep } from "./lib/billing";
+import { logError } from "./lib/log";
 
 function cronAuthorized(req: Request): boolean {
   const secret = process.env["CRON_SECRET"];
@@ -76,7 +77,7 @@ export function createApp() {
     try {
       await ensureIndexes();
     } catch (err) {
-      console.error("[db] ensureIndexes failed; serving the request anyway:", err);
+      logError("db", err, "ensureIndexes failed; serving the request anyway:");
     }
     return next();
   });

@@ -79,6 +79,7 @@ import {
   uuid,
 } from "../lib/http";
 import { publicOwners } from "../lib/modules";
+import { logError } from "../lib/log";
 
 // ---- Shared helpers ---------------------------------------------------------------------
 
@@ -186,7 +187,7 @@ async function sweepQuietly() {
   try {
     await runBillingSweep(new Date());
   } catch (err) {
-    console.error("[billing] sweep failed", err);
+    logError("billing", err, "sweep failed");
   }
 }
 

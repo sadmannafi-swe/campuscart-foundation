@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { col } from "./db";
 import { loadSession } from "./http";
+import { logError } from "./log";
 
 export interface WriteLimit {
   bucket: string;
@@ -61,7 +62,7 @@ export async function userWriteLimits(req: Request, res: Response, next: NextFun
     wait = await consume(user.id, writeLimitFor(req.method, req.path));
   } catch (err) {
     // Never block real users because the counter store hiccuped.
-    console.error("[rate-limit] counter failed; allowing request:", err);
+    logError("rate-limit", err, "counter failed; allowing request:");
   }
   if (wait > 0) {
     res.set("retry-after", String(wait));

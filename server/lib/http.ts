@@ -5,6 +5,7 @@ import { z, ZodError, type ZodTypeAny } from "zod";
 import { getAuth } from "./auth";
 import { isUniversitySlug } from "../../shared/universities";
 import { col } from "./db";
+import { logError } from "./log";
 
 export class HttpError extends Error {
   constructor(
@@ -146,7 +147,7 @@ export function zodMessage(err: ZodError): string {
   }
 }
 
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   // An error must never be cached, even if the route had already chosen a CDN cache header.
   if (!res.headersSent) res.set("cache-control", "no-store");
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
@@ -161,7 +162,8 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   ) {
     return res.status(400).json({ error: "Invalid JSON body" });
   }
-  console.error("[api]", err);
+  // Path only (no query string), and credentials redacted from the error text.
+  logError("api", err, `${req.method} ${req.path}`);
   return res.status(500).json({ error: "Something went wrong. Please try again." });
 }
 
