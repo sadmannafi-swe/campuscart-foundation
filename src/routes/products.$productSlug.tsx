@@ -32,7 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { discountPercent, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useLiveProduct, useLiveStores } from "@/lib/liveCatalog";
+import { useLiveProduct, useStoreCard } from "@/lib/liveCatalog";
 import { cart } from "@/lib/cart";
 import { productWhatsAppMessage, whatsAppLink } from "@shared/sellerPayments";
 import { openProductChat } from "@/lib/chat";
@@ -646,12 +646,11 @@ function VisitStoreLabel() {
 
 /**
  * The seller's store on a product page: logo, name, category, listings and rating
- * from the live store list, linking to the store page. Shows the product's store name
- * while the store list loads.
+ * from that store's own summary, linking to the store page. Shows the product's store
+ * name while the summary loads.
  */
 function StoreLink({ storeId, fallbackName }: { storeId: string; fallbackName: string }) {
-  const { stores } = useLiveStores();
-  const store = stores.find((s) => s.id === storeId);
+  const store = useStoreCard(storeId);
   const name = store?.name ?? fallbackName;
   const logo = useImageFallback(store?.logoUrl ?? null);
   return (

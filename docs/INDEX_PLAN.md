@@ -172,7 +172,9 @@ None is unique, so creating them can never fail on existing data.
 | I-8 | `conversations`       | `{store_id: 1, first_message_at: 1}`                                   | Seller analytics: conversations per store.                                                                                                                                                                                                                                                                                  |
 | I-9 | `payment_submissions` | `{invoice_id: 1, submitted_at: -1}`                                    | Payment history of one invoice.                                                                                                                                                                                                                                                                                             |
 
-### Not index problems (owner decisions)
+### Not index problems
+
+R-1 and R-2 are owner decisions. R-3 needed no decision and is fixed locally.
 
 - **R-1: Rating sort and "4★ & up".**
   - **Why it is slow.** The catalogue joins every matching listing to its
@@ -195,13 +197,17 @@ None is unique, so creating them can never fail on existing data.
     bounded at any catalogue size.
   - It is a visible text change, and it only matters above about 10,000
     listings.
-- **R-3: Store directory on product pages.**
+- **R-3: Store directory on product pages (fixed locally).**
   - `/api/stores` reads every visible listing and its reviews to give
     per-store totals: 153–231 ms and 110 KB at 300 stores.
-  - The product page's "Sold by" card calls it to show one store. A per-store
-    summary costs about 2 ms at the same size.
-  - This is a code change with no index or schema change, so it needs no
-    owner decision.
+  - The product page's "Sold by" card used to call it to show one store.
+  - It now reads only that store: `GET /api/stores/:id` returns the same
+    listing count and rating, computed by the same code as the directory.
+    That is 377 bytes instead of 11.5 KB at 30 stores, and about 2 ms of
+    database time at 300 stores.
+  - The directory itself is unchanged. It is still used by the stores page,
+    the products page (store names for search and the store filter) and the
+    header search once it is opened.
 
 ## Rollout (after approval)
 

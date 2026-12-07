@@ -138,6 +138,8 @@ describe.skipIf(!MONGO)("product moderation", () => {
     expect(await publicIds()).toEqual([other]);
     const stores = await request(app).get("/api/stores?university=diu");
     expect(stores.body.find((s: { id: string }) => s.id === store).product_count).toBe(1);
+    const card = await request(app).get(`/api/stores/${store}?university=diu`);
+    expect(card.body.product_count).toBe(1);
     expect((await request(app).get(`/api/products/${hidden}/reviews?university=diu`)).body).toEqual(
       [],
     );

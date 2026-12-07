@@ -451,6 +451,8 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       (d: { id: string }) => d.id === storeA,
     );
     expect(dirA).toMatchObject({ product_count: 1, rating: 4, review_count: 1 });
+    // A product page's store card reads the same totals for that one store.
+    expect((await request(app).get(`/api/stores/${storeA}?university=diu`)).body).toEqual(dirA);
     expect((await sellerA.get("/api/seller/reviews")).body[0].product_name).toBe("Calculator");
   });
 

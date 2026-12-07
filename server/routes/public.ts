@@ -92,11 +92,16 @@ publicRouter.get("/products/lookup", async (req, res) => {
   res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
 });
 
-/** Approved stores (optionally one university), with active-listing counts and ratings. */
-publicRouter.get("/stores", async (req, res) => {
-  const university = marketplaceParam(req.query["university"]);
-  const filter: Record<string, unknown> = { status: "approved", university_slug: university };
-  const stores = await col.stores().find(filter).sort({ approved_at: -1 }).limit(500).toArray();
+/**
+ * Approved stores with their live-listing counts and ratings (from the reviews of their
+ * visible listings). The directory asks for all of a marketplace's stores; a store card
+ * asks for one, so a product page never needs the whole directory.
+ */
+async function storeSummaries(
+  stores: StoreDoc[],
+  university: string,
+): Promise<PublicStoreSummary[]> {
+  if (stores.length === 0) return [];
   const ids = stores.map((s) => s._id);
   const counts = await col
     .products()
@@ -124,7 +129,8 @@ publicRouter.get("/stores", async (req, res) => {
     byStore.set(sid, agg);
   }
   const promo = await activePromotions(university);
-  const out: PublicStoreSummary[] = stores.map((s) => {
+  const listings = new Map(counts.map((c) => [c._id, c.n]));
+  return stores.map((s) => {
     const r = byStore.get(s._id);
     return {
       ...publicStore(s),
@@ -133,11 +139,19 @@ publicRouter.get("/stores", async (req, res) => {
         promo.storeIds.has(s._id),
         university,
       ),
-      product_count: counts.find((c) => c._id === s._id)?.n ?? 0,
+      product_count: listings.get(s._id) ?? 0,
       rating: r && r.count ? Math.round((r.sum / r.count) * 10) / 10 : 0,
       review_count: r?.count ?? 0,
     };
   });
+}
+
+/** Approved stores of one marketplace, with active-listing counts and ratings. */
+publicRouter.get("/stores", async (req, res) => {
+  const university = marketplaceParam(req.query["university"]);
+  const filter: Record<string, unknown> = { status: "approved", university_slug: university };
+  const stores = await col.stores().find(filter).sort({ approved_at: -1 }).limit(500).toArray();
+  const out: PublicStoreSummary[] = await storeSummaries(stores, university);
   return res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
 });
 
@@ -174,7 +188,8 @@ publicRouter.get("/stores/:id", async (req, res) => {
     .stores()
     .findOne({ _id: req.params["id"], status: "approved", university_slug: university });
   if (!store) throw notFound("Store unavailable");
-  res.set("cache-control", PUBLIC_CDN_CACHE).json(publicStore(store));
+  const [out]: PublicStoreSummary[] = await storeSummaries([store], university);
+  res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
 });
 
 /** Public reviews: author name, rating, comment, date only — never buyer ids. */

@@ -365,11 +365,23 @@ export function useFeaturedLiveStores(universitySlug: string) {
   });
 }
 
-export function useLiveStore(id: string) {
+/** One approved store with its listing count and rating; null when it isn't open here. */
+export function useLiveStore(id: string, opts: { enabled?: boolean } = {}) {
   const university = useMarketplace();
   return useQuery({
     queryKey: ["live-store", id, university],
     queryFn: () =>
-      api<PublicStore>(`/stores/${id}?university=${enc(university)}`).catch(() => null),
+      api<PublicStoreSummary>(`/stores/${id}?university=${enc(university)}`).catch(() => null),
+    enabled: opts.enabled ?? true,
   });
+}
+
+/**
+ * The store card on a product page: that one store (GET /stores/:id), never the whole
+ * directory. Dev-only sample stores resolve locally, as they did from the directory.
+ */
+export function useStoreCard(id: string): Store | undefined {
+  const sample = sampleStores.find((s) => s.id === id);
+  const { data } = useLiveStore(id, { enabled: !sample });
+  return useMemo(() => sample ?? (data ? liveStoreToStore(data) : undefined), [sample, data]);
 }
