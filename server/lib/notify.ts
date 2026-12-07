@@ -1,4 +1,6 @@
 import type { ClientSession } from "mongodb";
+import type { RefundBillingInfo, RefundEntryKind } from "../../shared/types";
+import { monthLabel } from "./billing";
 import { col, type OrderDoc } from "./db";
 import { newId } from "./http";
 
@@ -57,6 +59,62 @@ export async function notifyStatusChange(order: OrderDoc, status: OrderDoc["stat
       "order_status",
       "Order cancelled",
       `Order ${ref(order._id)} was cancelled`,
+      order._id,
+    );
+  }
+}
+
+/**
+ * An admin recorded (or corrected) a refund on a delivered order. `order` is the order
+ * after the change. The seller also learns how it affects their platform fee.
+ */
+export async function notifyRefund(
+  order: OrderDoc,
+  kind: RefundEntryKind,
+  amount: number,
+  billing: RefundBillingInfo | null,
+) {
+  const r = ref(order._id);
+  const total = order.refunded_amount ?? 0;
+  const month = billing ? monthLabel(billing.billing_month) : "";
+  const fee =
+    !billing || billing.fee_free
+      ? "Your earnings use the new amount."
+      : billing.invoice
+        ? `Your earnings use the new amount; your ${month} platform-fee bill was already issued and isn't changed.`
+        : `Your earnings and your ${month} platform fee use the new amount.`;
+  if (kind === "refund") {
+    await add(
+      order.buyer_id,
+      "buyer",
+      "order_refund",
+      "Refund recorded",
+      `CampusCart recorded a ৳${amount} refund to you on order ${r}. If you haven't received it, report a problem from My orders.`,
+      order._id,
+    );
+    await add(
+      order.seller_user_id,
+      "seller",
+      "order_refund",
+      "Refund recorded",
+      `CampusCart recorded a ৳${amount} refund to the buyer on order ${r} (৳${total} in total). ${fee}`,
+      order._id,
+    );
+  } else {
+    await add(
+      order.buyer_id,
+      "buyer",
+      "order_refund",
+      "Refund record corrected",
+      `CampusCart corrected the refunds recorded on order ${r}: ৳${total} refunded to you in total.`,
+      order._id,
+    );
+    await add(
+      order.seller_user_id,
+      "seller",
+      "order_refund",
+      "Refund record corrected",
+      `CampusCart corrected the refunds on order ${r}: ৳${total} refunded to the buyer in total. ${fee}`,
       order._id,
     );
   }

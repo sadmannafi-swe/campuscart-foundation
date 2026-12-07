@@ -175,6 +175,11 @@ export interface Order {
   created_at: string;
   updated_at: string;
   delivered_at?: string | null;
+  /**
+   * Part of the subtotal CampusCart recorded as refunded to the buyer (0 = none). Only
+   * admins record refunds; the history with their notes stays in the admin console.
+   */
+  refunded_amount: number;
   /** absent on older orders = cash on delivery */
   payment?: OrderPayment | null;
   order_items: OrderItem[];
@@ -208,7 +213,10 @@ export interface EarningsTransaction {
   delivered_at: string;
   customer_name: string;
   items: Array<{ product_name: string; quantity: number; line_total: number }>;
+  /** Product subtotal minus any refund recorded on the order. */
   amount: number;
+  /** Refunded to the buyer (already taken off `amount`). */
+  refunded: number;
 }
 
 /** Seller earnings — computed only from this seller's DELIVERED orders. */
@@ -1100,4 +1108,48 @@ export interface AdminComplaintList {
   page_size: number;
   /** How many complaints are in each status (for the tabs). */
   counts: Record<ComplaintStatus, number>;
+}
+
+// ---- Order refunds (recorded by admins) -------------------------------------------------
+// CampusCart never holds the money: the seller pays the buyer back. An admin records the
+// refund once it is confirmed, so the order's sales, the seller's earnings and the next
+// platform-fee bill are based on what the seller actually kept.
+
+/** "refund": money given back; "correction": takes back part of an earlier entry. */
+export type RefundEntryKind = "refund" | "correction";
+
+export interface AdminOrderRefundEntry {
+  id: string;
+  kind: RefundEntryKind;
+  /** Always positive; a correction lowers the refunded total by this much. */
+  amount: number;
+  note: string;
+  actor_name: string;
+  at: string;
+}
+
+/** How refunds on an order relate to its store's platform-fee bill. */
+export interface RefundBillingInfo {
+  /** "YYYY-MM" (Asia/Dhaka) the order counts in for fees: its delivery month. */
+  billing_month: string;
+  /** That month is before charging starts, so refunds change no fee. */
+  fee_free: boolean;
+  /** The bill already issued for that month. Recording a refund never changes it. */
+  invoice: { fee: number; eligible_sales: number; status: InvoiceStatus } | null;
+}
+
+export interface AdminOrderRefunds {
+  order_id: string;
+  store_name: string | null;
+  customer_name: string;
+  status: OrderStatus;
+  subtotal: number;
+  refunded_amount: number;
+  /** subtotal − refunded_amount: the most a new refund can be. */
+  refundable: number;
+  delivered_at: string | null;
+  /** Oldest first. */
+  refunds: AdminOrderRefundEntry[];
+  /** Null unless the order is delivered (only delivered orders count for fees). */
+  billing: RefundBillingInfo | null;
 }

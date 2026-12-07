@@ -210,6 +210,19 @@ function SellerOrders() {
                     <span>Order total</span>
                     <span>{formatPrice(Number(order.subtotal))}</span>
                   </div>
+                  {order.refunded_amount > 0 && (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Refunded to the buyer</span>
+                        <span className="font-semibold">{formatPrice(order.refunded_amount)}</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Recorded by CampusCart. Your earnings count{" "}
+                        {formatPrice(Math.max(0, order.subtotal - order.refunded_amount))} for this
+                        order.
+                      </p>
+                    </>
+                  )}
                 </div>
               </li>
             ))}

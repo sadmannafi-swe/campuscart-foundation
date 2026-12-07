@@ -25,6 +25,7 @@ import { assertOwnImageUrl, assertOwnPrivateId } from "../lib/cloudinary";
 import { col, toApi, type ProductDoc, type SellerDoc, type StoreDoc } from "../lib/db";
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
 import { notifyStatusChange } from "../lib/notify";
+import { netSales } from "../lib/billing";
 import { savePersonalDetails } from "../lib/profile";
 import { sellerAnalytics } from "../lib/analytics";
 import { ANALYTICS_RANGES } from "../../shared/analytics";
@@ -502,7 +503,10 @@ export function dhakaMonthStart(now = new Date()): Date {
   return new Date(Date.UTC(dhaka.getUTCFullYear(), dhaka.getUTCMonth(), 1) - 6 * 3600_000);
 }
 
-/** Earnings come only from this seller's delivered orders — never pending or cancelled. */
+/**
+ * Earnings come only from this seller's delivered orders — never pending or cancelled —
+ * minus any refund recorded on them (the same rule the platform fee uses).
+ */
 sellerRouter.get("/earnings", async (req, res) => {
   const u = me(req);
   const orders = await col
@@ -515,9 +519,9 @@ sellerRouter.get("/earnings", async (req, res) => {
   const monthStart = dhakaMonthStart();
   const money = (n: number) => Math.round(n * 100) / 100;
   const out: SellerEarnings = {
-    total_earnings: money(delivered.reduce((n, o) => n + o.subtotal, 0)),
+    total_earnings: money(delivered.reduce((n, o) => n + netSales(o), 0)),
     this_month: money(
-      delivered.filter((o) => deliveredAt(o) >= monthStart).reduce((n, o) => n + o.subtotal, 0),
+      delivered.filter((o) => deliveredAt(o) >= monthStart).reduce((n, o) => n + netSales(o), 0),
     ),
     delivered_orders: delivered.length,
     awaiting_delivery: money(
@@ -535,7 +539,8 @@ sellerRouter.get("/earnings", async (req, res) => {
           quantity: i.quantity,
           line_total: i.line_total,
         })),
-        amount: o.subtotal,
+        amount: netSales(o),
+        refunded: o.refunded_amount ?? 0,
       })),
   };
   res.json(out);

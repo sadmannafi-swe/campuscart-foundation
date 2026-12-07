@@ -15,6 +15,7 @@ import { adminRouter } from "./routes/admin";
 import { adminUsersRouter } from "./routes/adminUsers";
 import { adminProductsRouter } from "./routes/adminProducts";
 import { adminComplaintsRouter } from "./routes/adminComplaints";
+import { adminRefundsRouter } from "./routes/adminRefunds";
 import { complaintsRouter } from "./routes/complaints";
 import { chatRouter } from "./routes/chat";
 import { ordersRouter } from "./routes/orders";
@@ -171,6 +172,8 @@ export function createApp() {
   app.use("/api/admin/users", adminUsersRouter);
   app.use("/api/admin/products", adminProductsRouter);
   app.use("/api/admin/complaints", adminComplaintsRouter);
+  // Only /api/admin/orders/:id/refunds; the order list itself is in adminRouter.
+  app.use("/api/admin/orders", adminRefundsRouter);
   app.use("/api/admin", adminRouter);
   app.use("/api/seller", sellerPaymentsRouter);
   app.use("/api/seller", sellerRouter);

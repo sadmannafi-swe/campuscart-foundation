@@ -40,12 +40,15 @@ export const ordersRouter = Router();
 ordersRouter.use(["/orders", "/reviews"], requireUser);
 
 export function orderToApi(o: OrderDoc): Order {
-  const { items, payment_trx_key: _trxKey, ...rest } = o;
+  // The refund history stays with the admins (its notes can mention payment details);
+  // buyers and sellers see the refunded total.
+  const { items, payment_trx_key: _trxKey, refunds: _refunds, ...rest } = o;
   const api = toApi(rest);
   // Older rows may still say pending/processing/shipped: they are Confirmed now.
   api.status = normalizeOrderStatus(rest.status);
   return {
     ...api,
+    refunded_amount: rest.refunded_amount ?? 0,
     order_items: items.map((i) => ({ ...i, order_id: o._id, created_at: api.created_at })),
   } as Order;
 }

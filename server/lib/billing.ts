@@ -102,6 +102,18 @@ export const money = (n: number) => Math.round(n * 100) / 100;
 export const feeFor = (sales: number) => money((sales * PLATFORM_FEE_PERCENT) / 100);
 
 /**
+ * What a delivered order is worth in sales, earnings and fees: its product subtotal
+ * minus any refund an admin recorded, never below zero. `eligibleSales` applies the
+ * same rule inside its aggregation.
+ */
+export const netSales = (o: { subtotal: number; refunded_amount?: number | null }) =>
+  Math.max(0, money(o.subtotal - (o.refunded_amount ?? 0)));
+
+/** When an order counts for billing: its delivery (older rows: their last update). */
+export const feeDateOf = (o: { delivered_at?: Date | null; updated_at: Date }) =>
+  o.delivered_at ?? o.updated_at;
+
+/**
  * A store's fee-eligible sales in [start, end): delivered orders only (pending,
  * in-progress and cancelled orders never count), dated by delivery, product
  * subtotal only (delivery charges excluded), minus any refunded amount. Each order

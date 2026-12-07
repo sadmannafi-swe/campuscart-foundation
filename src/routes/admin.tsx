@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { CampusModeration } from "@/components/admin/CampusModeration";
 import { EventManager } from "@/components/admin/EventManager";
 import { AdminGate } from "@/components/admin/AdminGate";
+import { RefundButton } from "@/components/admin/RefundButton";
 import { formatPrice } from "@/lib/format";
 import { orderStatusMeta, shortOrderId } from "@/lib/orders";
 import { useImageFallback } from "@/lib/useImageFallback";
@@ -453,7 +454,7 @@ function StoreOrders({
         ))}
       </dl>
       <p className="mt-1 text-[11px] text-muted-foreground">
-        Delivered sales count product amounts only.
+        Delivered sales count product amounts only, after recorded refunds.
       </p>
       {orders.length > 0 && (
         <ul className="mt-2 divide-y divide-border">
@@ -475,10 +476,20 @@ function StoreOrders({
               <p className="text-muted-foreground">
                 {items.map((i) => `${i.product_name} ×${i.quantity}`).join(", ")}
               </p>
-              <p className="text-muted-foreground">
-                {new Date(order.created_at).toLocaleDateString("en-GB")} ·{" "}
-                {order.university_slug.toUpperCase()} · Total {formatPrice(Number(order.subtotal))}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-muted-foreground">
+                  {new Date(order.created_at).toLocaleDateString("en-GB")} ·{" "}
+                  {order.university_slug.toUpperCase()} · Total{" "}
+                  {formatPrice(Number(order.subtotal))}
+                  {order.refunded_amount > 0 && (
+                    <span className="font-semibold text-foreground">
+                      {" "}
+                      · Refunded {formatPrice(order.refunded_amount)}
+                    </span>
+                  )}
+                </p>
+                {order.status === "delivered" && <RefundButton orderId={order.id} />}
+              </div>
             </li>
           ))}
         </ul>

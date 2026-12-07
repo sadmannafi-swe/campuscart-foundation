@@ -183,6 +183,12 @@ function OrdersPage() {
                       <span>Total</span>
                       <span>{formatPrice(Number(order.subtotal))}</span>
                     </div>
+                    {order.refunded_amount > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">Refunded to you</span>
+                        <span className="font-semibold">{formatPrice(order.refunded_amount)}</span>
+                      </div>
+                    )}
                   </div>
                   <OrderPaymentInfo order={order} />
                   {order.status === "confirmed" && order.payment?.status === "verified" && (

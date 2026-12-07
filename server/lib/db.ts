@@ -36,6 +36,7 @@ import type {
   ReportStatus,
   ReportTarget,
   OrderStatus,
+  RefundEntryKind,
 } from "../../shared/types";
 import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, COMPLAINT_TARGETS } from "../../shared/types";
 import { errorMessage } from "./log";
@@ -234,6 +235,16 @@ export interface OrderItemDoc {
   variant_options?: Record<string, string> | null;
 }
 
+export interface OrderRefundDoc {
+  id: string;
+  kind: RefundEntryKind;
+  /** Always positive; a correction lowers `refunded_amount` by this much. */
+  amount: number;
+  note: string;
+  actor_id: string;
+  at: Date;
+}
+
 export interface OrderDoc {
   _id: string;
   buyer_id: string;
@@ -253,6 +264,11 @@ export interface OrderDoc {
   delivered_at?: Date | null;
   /** Part of the subtotal given back to the buyer; deducted from fee-eligible sales. */
   refunded_amount?: number | null;
+  /**
+   * How `refunded_amount` came about: one entry per admin action, oldest first. Admins
+   * only (the notes can mention payment details); see server/routes/adminRefunds.ts.
+   */
+  refunds?: OrderRefundDoc[];
   items: OrderItemDoc[];
   /** How the buyer pays; absent on older orders (cash on delivery). */
   payment?: Omit<OrderPayment, "submitted_at" | "verified_at"> & {

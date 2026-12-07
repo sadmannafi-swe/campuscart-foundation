@@ -79,8 +79,15 @@ function SellerEarnings() {
                   })}
                 </p>
               </div>
-              <span className="shrink-0 text-sm font-semibold text-accent">
-                {formatPrice(t.amount)}
+              <span className="shrink-0 text-right">
+                <span className="block text-sm font-semibold text-accent">
+                  {formatPrice(t.amount)}
+                </span>
+                {t.refunded > 0 && (
+                  <span className="block text-[11px] text-muted-foreground">
+                    after {formatPrice(t.refunded)} refund
+                  </span>
+                )}
               </span>
             </li>
           ))}

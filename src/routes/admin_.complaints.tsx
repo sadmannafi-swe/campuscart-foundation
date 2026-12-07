@@ -12,6 +12,7 @@ import {
   type ComplaintTarget,
 } from "@shared/types";
 import { AdminGate } from "@/components/admin/AdminGate";
+import { RefundButton } from "@/components/admin/RefundButton";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -547,9 +548,10 @@ function TargetLinks({ c }: { c: AdminComplaintDetail }) {
       </Link>
     );
   return (
-    <p className="text-xs text-muted-foreground">
-      Order id {c.target_id}. Refunds and order changes are handled with the seller.
-    </p>
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <span>Order id {c.target_id}. Once the seller has paid the buyer back, record it here.</span>
+      <RefundButton orderId={c.target_id} />
+    </div>
   );
 }
 

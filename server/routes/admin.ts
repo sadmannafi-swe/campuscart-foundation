@@ -20,7 +20,7 @@ import { marketplaceProducts } from "./public";
 import { orderToApi } from "./orders";
 import { publicOwners } from "../lib/modules";
 import { getTarget, moduleCollection } from "../lib/targets";
-import { audit } from "../lib/billing";
+import { audit, money, netSales } from "../lib/billing";
 import { configStatus, dbStatus } from "../lib/health";
 import { logAdmin } from "../lib/adminAudit";
 import { NOT_HIDDEN } from "../lib/productVisibility";
@@ -152,7 +152,8 @@ adminRouter.get("/orders", async (_req, res) => {
     });
     s.total += 1;
     s[order.status] += 1;
-    if (order.status === "delivered") s.deliveredSales += Number(order.subtotal);
+    // Product amounts after any recorded refund, like earnings and platform fees.
+    if (order.status === "delivered") s.deliveredSales = money(s.deliveredSales + netSales(order));
   }
   res.json({ orders: list, summaries });
 });
