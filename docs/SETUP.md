@@ -43,6 +43,10 @@ cloudinary.com → **Settings → API Keys** → copy the **API environment vari
 Previews must set `MONGODB_DB` to their own database (not `campuscart`); otherwise every API
 request answers 503 "Preview database not configured" instead of touching production data.
 Best practice: give Preview its own Atlas user (and ideally cluster) in `MONGODB_URI` too.
+To check the variables before deploying without showing any value: download them with
+`vercel env pull .env.vercel --environment=production` (the file is git-ignored), run
+`npm run check:env -- --file .env.vercel --as production`, then delete the file. Use
+`preview` in both commands to check Preview.
 Previews automatically use their own URL for e-mail links. After deploying, open `/api/health`
 (public: only `ok` and `db`); signed in as an admin, `/api/admin/health` reports `db`, `cloudinary`, `gmail`, `cron`, `admins` as configured or not (never values).
 

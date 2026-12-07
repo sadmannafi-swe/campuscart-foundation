@@ -30,6 +30,10 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+# Any downloaded or per-environment env file (e.g. `vercel env pull .env.production`);
+# only the placeholder template is tracked.
+.env.*
+!.env.example
 .wrangler/
 loadtest/results/
 

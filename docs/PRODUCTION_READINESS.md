@@ -28,21 +28,21 @@ needs a person. It is updated with every batch of work.
 Everything here must be done before a public launch. Items marked **(owner)** need
 the repository owner; Claude cannot and must not do them.
 
-| ID   | Blocker                                                                                                                | Status                        |
-| ---- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| L-01 | Review, then push and deploy the local security commits **(owner)**                                                    | NEEDS MANUAL ACTION           |
-| L-02 | Vercel Preview isolation: Preview-scoped `MONGODB_URI` + `MONGODB_DB` pointing at a separate database/user **(owner)** | NEEDS MANUAL ACTION           |
-| L-03 | `CRON_SECRET` (16+ chars) in Vercel Production — billing and order-email crons refuse to run without it **(owner)**    | NEEDS MANUAL ACTION           |
-| L-04 | Gmail sender configured — without it there are no verification, password-reset or order e-mails **(owner)**            | NEEDS MANUAL ACTION           |
-| L-05 | At least one admin: `ADMIN_EMAILS` or `npm run make-admin` **(owner)**                                                 | UNVERIFIED                    |
-| L-06 | GitHub: branch protection on `main`, secret scanning, push protection, Dependabot **(owner)**                          | NEEDS MANUAL ACTION           |
-| L-07 | Hosting plan: Vercel Hobby is for non-commercial use only; CampusCart charges a 5% commission **(owner decision)**     | NEEDS MANUAL ACTION           |
-| L-08 | Backups: Atlas Free clusters have no automatic backups; take and verify a first backup **(owner)**                     | NEEDS MANUAL ACTION           |
-| L-09 | Terms, Privacy, Refund and other policies reviewed and published **(owner/legal)**                                     | NEEDS MANUAL ACTION           |
-| L-10 | Support e-mail address for the Contact page **(owner)**                                                                | NEEDS MANUAL ACTION           |
-| L-11 | Complaint workflow for products, stores and orders                                                                     | UNVERIFIED (planned, Phase 2) |
-| L-12 | Admin user and product management                                                                                      | UNVERIFIED (planned, Phase 2) |
-| L-13 | Recording refunds (the fee engine subtracts `refunded_amount`, but nothing sets it)                                    | UNVERIFIED (planned, Phase 2) |
+| ID   | Blocker                                                                                                                         | Status                        |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| L-01 | Review, then push and deploy the local security commits **(owner)**                                                             | NEEDS MANUAL ACTION           |
+| L-02 | Vercel Preview isolation: Preview-scoped `MONGODB_URI` + `MONGODB_DB` pointing at a separate database/user **(owner)**          | NEEDS MANUAL ACTION           |
+| L-03 | `CRON_SECRET` (16+ chars) in Vercel Production — billing and order-email crons refuse to run without it **(owner)**             | NEEDS MANUAL ACTION           |
+| L-04 | Gmail sender configured — without it there are no verification, password-reset or order e-mails **(owner)**                     | NEEDS MANUAL ACTION           |
+| L-05 | At least one admin: `ADMIN_EMAILS` or `npm run make-admin` **(owner)**                                                          | UNVERIFIED                    |
+| L-06 | GitHub: branch protection on `main`, secret scanning, push protection, Dependabot **(owner)** — steps in `docs/GITHUB_SETUP.md` | NEEDS MANUAL ACTION           |
+| L-07 | Hosting plan: Vercel Hobby is for non-commercial use only; CampusCart charges a 5% commission **(owner decision)**              | NEEDS MANUAL ACTION           |
+| L-08 | Backups: Atlas Free clusters have no automatic backups; take and verify a first backup **(owner)**                              | NEEDS MANUAL ACTION           |
+| L-09 | Terms, Privacy, Refund and other policies reviewed and published **(owner/legal)**                                              | NEEDS MANUAL ACTION           |
+| L-10 | Support e-mail address for the Contact page **(owner)**                                                                         | NEEDS MANUAL ACTION           |
+| L-11 | Complaint workflow for products, stores and orders                                                                              | UNVERIFIED (planned, Phase 2) |
+| L-12 | Admin user and product management                                                                                               | UNVERIFIED (planned, Phase 2) |
+| L-13 | Recording refunds (the fee engine subtracts `refunded_amount`, but nothing sets it)                                             | UNVERIFIED (planned, Phase 2) |
 
 ---
 
@@ -77,16 +77,25 @@ the repository owner; Claude cannot and must not do them.
 | S-24 | Student IDs never returned by sessions or public APIs             | VERIFIED   | Better Auth field `returned: false`; admin-only signed photo URLs        |
 | S-25 | `npm audit --omit=dev`: one advisory left (zod, via a dependency) | UNVERIFIED | needs a compatibility check before any major upgrade                     |
 
-### Planned in this mission
+### Fixed in this mission (Phase 1)
 
-| ID   | Item                                                                                                                                | Status               |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| S-30 | Database guards: local/dev and test runs can't point at a production-looking database by accident                                   | UNVERIFIED (Phase 1) |
-| S-31 | Connection strings are redacted from logs and error messages                                                                        | UNVERIFIED (Phase 1) |
-| S-32 | Better Auth admin endpoints (`/api/auth/admin/*`, including impersonation) closed; admin user actions go through audited API routes | UNVERIFIED (Phase 1) |
-| S-33 | Admin sessions must re-authenticate after 12 hours for admin actions                                                                | UNVERIFIED (Phase 1) |
-| S-34 | Unknown `/api/*` paths answer 404 (they currently answer 401)                                                                       | UNVERIFIED (Phase 1) |
-| S-35 | Self-service account deletion with safety checks                                                                                    | UNVERIFIED (Phase 1) |
+| ID   | Item                                                                                                                                                                                                                                                         | Status              | Commit / evidence                                           |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- | ----------------------------------------------------------- |
+| S-30 | `npm run dev` refuses a remote database named `campuscart` unless `ALLOW_PRODUCTION_DB=1`; the test suite refuses a remote `TEST_MONGODB_URI` unless `ALLOW_REMOTE_TEST_DB=1`                                                                                | FIXED LOCALLY       | `5920d0a`; `server/lib/dbSafety.test.ts`                    |
+| S-31 | Server error logs and the e-mail outbox's stored errors are redacted (connection-string credentials, bearer tokens, secret-named values)                                                                                                                     | FIXED LOCALLY       | `5920d0a`; `server/lib/log.test.ts`                         |
+| S-32 | Better Auth's `/api/auth/admin/*` (impersonation, role changes, bans, user removal, user listing) is closed in every spelling (case, `//`, dot segments, percent-encoding), even for admins. Audited replacements for user management come in Phase 2 (L-12) | FIXED LOCALLY       | `175fd58`; `server/adminSecurity.test.ts`                   |
+| S-33 | Admin API actions need a sign-in from the last 12 hours (401 `ADMIN_REAUTH_REQUIRED`); admin pages show "Please sign in again". Other users keep the 30-day session                                                                                          | FIXED LOCALLY       | `175fd58`; tests + browser check                            |
+| S-34 | Unknown `/api/*` paths answer 404 (before: 401)                                                                                                                                                                                                              | FIXED LOCALLY       | `175fd58`; tests                                            |
+| S-35 | Self-service account deletion: password (or a sign-in within 15 minutes for Google-only accounts) plus typing DELETE; refused for admins, sellers and accounts with open orders; Better Auth's own `/delete-user` endpoints are closed over HTTP             | FIXED LOCALLY       | `61446c7`; `server/accountDeletion.test.ts` + browser check |
+| S-36 | `npm run check:env` checks an environment (the shell, `.env.local`, or a downloaded file with `--as production\|preview`) and prints only set / not set plus problems, never values. `.gitignore` now ignores every `.env.*` file except `.env.example`      | FIXED LOCALLY       | Phase 1 batch E; run against fake files (no value printed)  |
+| S-37 | GitHub repository settings: step-by-step guide in `docs/GITHUB_SETUP.md` (no setting was changed)                                                                                                                                                            | NEEDS MANUAL ACTION | L-06                                                        |
+
+What account deletion keeps, and open questions for the owner:
+
+| ID   | Item                                                                                                                                                                                                 | Status                                       |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| S-38 | Completed orders (seller sales and fee records) and chat messages are kept after an account is deleted; the buyer's name in chats is replaced. How long to keep order data is a legal/owner decision | NEEDS MANUAL ACTION                          |
+| S-39 | Images a deleted user uploaded (profile photo, Pre-Owned and BashaLagbe photos) stay in Cloudinary; the records that showed them are removed, so the site no longer links to them                    | NEEDS MANUAL ACTION (owner: clean-up policy) |
 
 ---
 
@@ -200,11 +209,12 @@ Strategy (Phase 1):
    (refuses the production name and any non-empty target) for restore drills.
 4. Runbook in `docs/BACKUP_AND_RECOVERY.md`.
 
-| ID   | Item                                                                   | Status               |
-| ---- | ---------------------------------------------------------------------- | -------------------- |
-| B-01 | Backup / verify / restore tooling with a local round-trip test         | UNVERIFIED (Phase 1) |
-| B-02 | First production backup + restore drill **(owner)**                    | NEEDS MANUAL ACTION  |
-| B-03 | Paid Atlas backups (M10/Flex) when revenue allows **(owner decision)** | NEEDS MANUAL ACTION  |
+| ID   | Item                                                                                                                                                                                                        | Status                                                                                        |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| B-01 | Backup / verify / restore tooling with a local round-trip test (exact BSON types, validators and indexes; encryption, wrong passphrase and tampering; refusal of the production name and non-empty targets) | FIXED LOCALLY (`670475b`; `server/backup.test.ts` + a 1,840-document CLI drill on local data) |
+| B-02 | First production backup + restore drill: needs a read-only Atlas user, the owner's IP on the access list and a stored passphrase **(owner)**                                                                | NEEDS MANUAL ACTION                                                                           |
+| B-03 | Paid Atlas backups (M10/Flex) when revenue allows **(owner decision)**                                                                                                                                      | NEEDS MANUAL ACTION                                                                           |
+| B-04 | Whether Atlas Free supports snapshot reads. If not, the tool falls back to reading each collection in turn and records `"consistency": "per-collection"` in the manifest                                    | UNVERIFIED (shows on the first real backup)                                                   |
 
 ---
 
@@ -221,12 +231,12 @@ Strategy (Phase 1):
 
 ## 9. Testing and CI
 
-| ID   | Item                                                                 | Status                         |
-| ---- | -------------------------------------------------------------------- | ------------------------------ |
-| T-01 | Unit + API tests on a local replica set: 25 files, 202 tests         | VERIFIED (before this mission) |
-| T-02 | CI workflow (typecheck, tests on a throwaway MongoDB, build)         | FIXED LOCALLY (`ffb0bc3`)      |
-| T-03 | Playwright E2E for buyer, seller and admin with fake data            | UNVERIFIED (Phase 6)           |
-| T-04 | Load test on an isolated environment (plan only; run needs approval) | NEEDS MANUAL ACTION            |
+| ID   | Item                                                                                                   | Status                          |
+| ---- | ------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| T-01 | Unit + API tests on a local replica set: 30 files, 230 tests (25 files, 202 tests before this mission) | VERIFIED (local, after Phase 1) |
+| T-02 | CI workflow (typecheck, tests on a throwaway MongoDB, build)                                           | FIXED LOCALLY (`ffb0bc3`)       |
+| T-03 | Playwright E2E for buyer, seller and admin with fake data                                              | UNVERIFIED (Phase 6)            |
+| T-04 | Load test on an isolated environment (plan only; run needs approval)                                   | NEEDS MANUAL ACTION             |
 
 ---
 
@@ -263,11 +273,20 @@ is, it should be replaced with a neutral format hint (for example `01XXXXXXXXX`)
 4. Whether a seller may mark an order delivered after rejecting its online payment
    (section 2).
 5. Who may record refunds: admin only (current plan) or sellers with admin review.
+6. Backups: create a read-only Atlas user for backups and choose where the backup
+   passphrase is kept (B-02).
+7. How long order data is kept after a buyer deletes their account (S-38), and
+   whether images of deleted accounts should be removed from Cloudinary (S-39).
 
 ---
 
 ## Batch log
 
-| Batch   | Summary                    | Commit        | Tests           |
-| ------- | -------------------------- | ------------- | --------------- |
-| Phase 0 | Discovery and this tracker | (this commit) | n/a (docs only) |
+| Batch   | Summary                                                                           | Commit        | Tests                                              |
+| ------- | --------------------------------------------------------------------------------- | ------------- | -------------------------------------------------- |
+| Phase 0 | Discovery and this tracker                                                        | `4f34d88`     | n/a (docs only)                                    |
+| 1A      | Database guards for dev and tests; log redaction                                  | `5920d0a`     | full suite passed                                  |
+| 1B      | Backup, verify and restore tooling; runbook                                       | `670475b`     | full suite passed + CLI drill                      |
+| 1C      | Better Auth admin endpoints closed; 12-hour admin sign-in; API 404s               | `175fd58`     | full suite passed + browser check                  |
+| 1D      | Self-service account deletion                                                     | `61446c7`     | 30 files, 230 tests passed + browser check         |
+| 1E      | `check:env`, `.env.*` ignored, GitHub settings guide, `SECURITY.md`, this tracker | (this commit) | 30 files, 230 tests passed; typecheck and build OK |
