@@ -85,7 +85,7 @@ export const me = (req: Request): SessionUser => {
   return req.user;
 };
 
-function adminEmails(): string[] {
+export function adminEmails(): string[] {
   return (process.env["ADMIN_EMAILS"] ?? "")
     .split(",")
     .map((e) => e.trim().toLowerCase())
@@ -117,6 +117,19 @@ export async function requireAdmin(req: Request, _res: Response, next: NextFunct
   if (!isAdmin && record?.["emailVerified"] === true && email && adminEmails().includes(email)) {
     await col.users().updateOne({ _id } as never, { $set: { role: "admin" } });
     isAdmin = true;
+    // Role changes are always audited, including this automatic one.
+    await col
+      .adminAudit()
+      .insertOne({
+        _id: newId(),
+        actor_id: "system:ADMIN_EMAILS",
+        action: "user_role_admin",
+        target_type: "user",
+        target_id: user.id,
+        note: "Promoted automatically: the address is listed in ADMIN_EMAILS",
+        created_at: new Date(),
+      })
+      .catch((err: unknown) => logError("admin-audit", err, "write failed:"));
   }
   if (!isAdmin) throw forbidden("Admin access only");
   if (Date.now() - auth.signedInAt.getTime() > ADMIN_SESSION_MAX_AGE_MS)

@@ -31,6 +31,7 @@ import { Route as AccountBloodRouteImport } from './routes/account_.blood'
 import { Route as AccountPreownedRouteImport } from './routes/account_.preowned'
 import { Route as AdminAnalyticsRouteImport } from './routes/admin_.analytics'
 import { Route as AdminPaymentsRouteImport } from './routes/admin_.payments'
+import { Route as AdminUsersRouteImport } from './routes/admin_.users'
 import { Route as BashaIndexRouteImport } from './routes/basha.index'
 import { Route as BashaListingIdRouteImport } from './routes/basha.$listingId'
 import { Route as BashaNewRouteImport } from './routes/basha.new'
@@ -182,6 +183,11 @@ const AdminAnalyticsRoute = AdminAnalyticsRouteImport.update({
 const AdminPaymentsRoute = AdminPaymentsRouteImport.update({
   id: '/admin_/payments',
   path: '/admin/payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminUsersRoute = AdminUsersRouteImport.update({
+  id: '/admin_/users',
+  path: '/admin/users',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BashaIndexRoute = BashaIndexRouteImport.update({
@@ -425,6 +431,7 @@ export interface FileRoutesByFullPath {
   '/account/preowned': typeof AccountPreownedRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/payments': typeof AdminPaymentsRoute
+  '/admin/users': typeof AdminUsersRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
   '/blood/donor': typeof BloodDonorRoute
@@ -491,6 +498,7 @@ export interface FileRoutesByTo {
   '/account/preowned': typeof AccountPreownedRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/payments': typeof AdminPaymentsRoute
+  '/admin/users': typeof AdminUsersRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
   '/blood/donor': typeof BloodDonorRoute
@@ -557,6 +565,7 @@ export interface FileRoutesById {
   '/account_/preowned': typeof AccountPreownedRoute
   '/admin_/analytics': typeof AdminAnalyticsRoute
   '/admin_/payments': typeof AdminPaymentsRoute
+  '/admin_/users': typeof AdminUsersRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
   '/blood/donor': typeof BloodDonorRoute
@@ -625,6 +634,7 @@ export interface FileRouteTypes {
     | '/account/preowned'
     | '/admin/analytics'
     | '/admin/payments'
+    | '/admin/users'
     | '/basha/$listingId'
     | '/basha/new'
     | '/blood/donor'
@@ -691,6 +701,7 @@ export interface FileRouteTypes {
     | '/account/preowned'
     | '/admin/analytics'
     | '/admin/payments'
+    | '/admin/users'
     | '/basha/$listingId'
     | '/basha/new'
     | '/blood/donor'
@@ -756,6 +767,7 @@ export interface FileRouteTypes {
     | '/account_/preowned'
     | '/admin_/analytics'
     | '/admin_/payments'
+    | '/admin_/users'
     | '/basha/$listingId'
     | '/basha/new'
     | '/blood/donor'
@@ -823,6 +835,7 @@ export interface RootRouteChildren {
   AccountPreownedRoute: typeof AccountPreownedRoute
   AdminAnalyticsRoute: typeof AdminAnalyticsRoute
   AdminPaymentsRoute: typeof AdminPaymentsRoute
+  AdminUsersRoute: typeof AdminUsersRoute
   BashaListingIdRoute: typeof BashaListingIdRoute
   BashaNewRoute: typeof BashaNewRoute
   BloodDonorRoute: typeof BloodDonorRoute
@@ -1005,6 +1018,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/payments'
       fullPath: '/admin/payments'
       preLoaderRoute: typeof AdminPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin_/users': {
+      id: '/admin_/users'
+      path: '/admin/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AdminUsersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/basha/': {
@@ -1370,6 +1390,7 @@ const rootRouteChildren: RootRouteChildren = {
   AccountPreownedRoute: AccountPreownedRoute,
   AdminAnalyticsRoute: AdminAnalyticsRoute,
   AdminPaymentsRoute: AdminPaymentsRoute,
+  AdminUsersRoute: AdminUsersRoute,
   BashaListingIdRoute: BashaListingIdRoute,
   BashaNewRoute: BashaNewRoute,
   BloodDonorRoute: BloodDonorRoute,

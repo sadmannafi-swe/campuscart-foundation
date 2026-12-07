@@ -190,7 +190,15 @@ function createAuth() {
       // so rate limits are per real client instead of one shared bucket.
       ipAddress: { ipAddressHeaders: ["x-vercel-forwarded-for", "x-real-ip"] },
     },
-    plugins: [admin({ defaultRole: "user", adminRoles: ["admin"] })],
+    plugins: [
+      admin({
+        defaultRole: "user",
+        adminRoles: ["admin"],
+        // Shown when a banned account tries to sign in (bans are set in the admin console).
+        bannedUserMessage:
+          "This account has been suspended by CampusCart. If you think this is a mistake, contact CampusCart support.",
+      }),
+    ],
   });
 }
 

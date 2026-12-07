@@ -1,4 +1,4 @@
-import { Router, type Request } from "express";
+import { Router } from "express";
 import { z } from "zod";
 import {
   REPORT_TARGETS,
@@ -22,33 +22,10 @@ import { publicOwners } from "../lib/modules";
 import { getTarget, moduleCollection } from "../lib/targets";
 import { audit } from "../lib/billing";
 import { configStatus, dbStatus } from "../lib/health";
-import { logError } from "../lib/log";
+import { logAdmin } from "../lib/adminAudit";
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
-
-/** Record an admin action. Best effort: a failed log write never undoes the action. */
-async function logAdmin(
-  req: Request,
-  action: string,
-  target_type: string,
-  target_id: string | null,
-  note: string | null = null,
-) {
-  try {
-    await col.adminAudit().insertOne({
-      _id: newId(),
-      actor_id: me(req).id,
-      action,
-      target_type,
-      target_id,
-      note: note ? note.slice(0, 300) : null,
-      created_at: new Date(),
-    });
-  } catch (err) {
-    logError("admin-audit", err, "write failed:");
-  }
-}
 
 /** The latest admin actions, newest first. */
 adminRouter.get("/audit", async (req, res) => {

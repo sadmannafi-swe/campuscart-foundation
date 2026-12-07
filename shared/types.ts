@@ -288,6 +288,56 @@ export interface AdminOrder {
   items: OrderItem[];
 }
 
+/** One admin action on a record (admin_audit_log), newest first. */
+export interface AdminAuditEntry {
+  id: string;
+  actor_id: string;
+  actor_name: string;
+  action: string;
+  note: string | null;
+  created_at: string;
+}
+
+// ---- Admin: user management ---------------------------------------------------------
+
+export type UserRole = "user" | "admin";
+export const BAN_DURATIONS_DAYS = [1, 3, 7, 30] as const;
+
+/** A user account in the admin list. Never the student ID or the password. */
+export interface AdminUserRow {
+  id: string;
+  name: string;
+  email: string;
+  email_verified: boolean;
+  role: UserRole;
+  /** Banned right now (a temporary ban that has run out counts as not banned). */
+  banned: boolean;
+  ban_reason: string | null;
+  /** null while banned = until an admin lifts it */
+  ban_expires: string | null;
+  created_at: string | null;
+  store: { id: string; name: string; status: StoreStatus } | null;
+  /** Listed in ADMIN_EMAILS: promoted again automatically, so the role can't be removed here. */
+  admin_by_config: boolean;
+}
+
+export interface AdminUserList {
+  users: AdminUserRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AdminUserDetail extends AdminUserRow {
+  phone: string;
+  department: string;
+  batch: string;
+  /** Orders this account placed as a buyer. */
+  orders: { confirmed: number; delivered: number; cancelled: number };
+  active_sessions: number;
+  audit: AdminAuditEntry[];
+}
+
 export type UploadKind =
   "product" | "store-logo" | "avatar" | "student-id" | "preowned" | "basha" | "event";
 

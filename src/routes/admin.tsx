@@ -127,12 +127,24 @@ function AdminConsole() {
         </Link>
         <Link
           to="/admin/payments"
-          className="card-surface mb-6 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+          className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
         >
           <span>
             <span className="block text-sm font-semibold">Payment Management</span>
             <span className="block text-xs text-muted-foreground">
               Platform fees, featured promotions, bKash/Nagad verification
+            </span>
+          </span>
+          <span className="text-sm font-medium text-primary">Open →</span>
+        </Link>
+        <Link
+          to="/admin/users"
+          className="card-surface mb-6 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+        >
+          <span>
+            <span className="block text-sm font-semibold">Users</span>
+            <span className="block text-xs text-muted-foreground">
+              Search accounts, ban or lift bans, manage admins
             </span>
           </span>
           <span className="text-sm font-medium text-primary">Open →</span>
