@@ -165,6 +165,10 @@ function createAuth() {
         "/sign-up/email": { window: 60, max: 30 },
         "/request-password-reset": { window: 60, max: 10 },
         "/reset-password": { window: 60, max: 20 },
+        // Every page load checks the session. Whole campuses share one NAT address,
+        // so a per-IP cap here would sign everyone out at busy times; the lookup is
+        // an indexed read by an unguessable token, so it isn't a brute-force target.
+        "/get-session": false,
       },
     },
     advanced: {

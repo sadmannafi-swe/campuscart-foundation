@@ -52,6 +52,16 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
     }
   });
 
+  it("never rate-limits session checks from a shared campus IP", async () => {
+    const campusIp = "203.0.113.20";
+    const statuses: number[] = [];
+    for (let i = 0; i < 130; i++)
+      statuses.push(
+        (await request(app).get("/api/auth/get-session").set("x-real-ip", campusIp)).status,
+      );
+    expect(statuses.every((s) => s === 200)).toBe(true);
+  });
+
   it("still caps sign-in attempts per IP", async () => {
     const ip = "198.51.100.7";
     const statuses: number[] = [];
