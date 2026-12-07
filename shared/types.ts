@@ -105,7 +105,8 @@ export interface SellerProduct {
 }
 
 /** Public listing: product + its store's name. */
-export interface PublicProduct extends SellerProduct {
+/** A marketplace listing: the seller's product without the owner's account id. */
+export interface PublicProduct extends Omit<SellerProduct, "user_id"> {
   store_name: string;
   seller_id: string;
   /** the store's WhatsApp digits after +880, when the seller set one */

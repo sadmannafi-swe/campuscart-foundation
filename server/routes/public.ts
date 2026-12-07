@@ -70,7 +70,8 @@ export async function marketplaceProducts(
     .toArray();
   const ratingBy = new Map(ratings.map((r) => [r._id, r]));
   const promo = await activePromotions(university);
-  return products.map((p) => ({
+  // The owner's account id is internal: public listings identify the store instead.
+  return products.map(({ user_id: _owner, ...p }) => ({
     ...toApi(p),
     // SKUs are the seller's internal codes: not part of the public listing.
     ...(p.variants ? { variants: p.variants.map(({ sku: _sku, ...v }) => v) } : {}),

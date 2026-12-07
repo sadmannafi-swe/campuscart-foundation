@@ -73,6 +73,17 @@ function DonorDetail() {
                   </span>
                 </Fact>
               )}
+              {!d.contact_phone && d.contact_preference === "phone" && (
+                <Fact label="Phone (shared by the donor)">
+                  <Link
+                    to="/auth"
+                    search={{ mode: "login" }}
+                    className="underline underline-offset-4"
+                  >
+                    Sign in to see the phone number
+                  </Link>
+                </Fact>
+              )}
               {d.contact_phone && (
                 <Fact label="Phone (shared by the donor)">
                   <a

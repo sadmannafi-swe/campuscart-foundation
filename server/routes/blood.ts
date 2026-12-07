@@ -220,7 +220,9 @@ function donorToApi(d: DonorProfileDoc, viewer: SessionUser | null): DonorProfil
   return {
     ...toApi(d),
     owner_id: mine ? d.owner_id : "",
-    contact_phone: d.contact_preference === "phone" ? d.contact_phone : null,
+    // A donor's phone is personal data: shown to signed-in students only, never
+    // in the anonymous (scrapable) donor list.
+    contact_phone: d.contact_preference === "phone" && viewer ? d.contact_phone : null,
     is_owner: mine,
   } as DonorProfile;
 }

@@ -203,6 +203,8 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
     const list = await request(app).get("/api/products?university=diu");
     expect(list.body.map((p: { name: string }) => p.name).sort()).toEqual(["Book", "Calculator"]);
     expect(list.body.find((p: { id: string }) => p.id === productA).store_name).toBe("Store A");
+    // Public listings never carry the owner's account id.
+    expect(list.body.every((p: object) => !("user_id" in p))).toBe(true);
   });
 
   let orderA: string, orderB: string;
@@ -1194,8 +1196,11 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       donorId = r.body.id;
       const pub = (await request(app).get("/api/blood/donors?university=diu&blood_group=O-")).body;
       expect(pub).toHaveLength(1);
-      expect(pub[0]).toMatchObject({ name: "Bob K.", contact_phone: "01822222222", owner_id: "" });
-      expect(JSON.stringify(pub)).not.toMatch(/bob@diu/);
+      // Anonymous visitors don't get donors' phone numbers; signed-in students do.
+      expect(pub[0]).toMatchObject({ name: "Bob K.", contact_phone: null, owner_id: "" });
+      expect(JSON.stringify(pub)).not.toMatch(/bob@diu|01822222222/);
+      const signedIn = (await alice.get("/api/blood/donors?university=diu&blood_group=O-")).body;
+      expect(signedIn[0]).toMatchObject({ contact_phone: "01822222222", owner_id: "" });
       // second PUT updates the same profile
       const r2 = await bob.put("/api/blood/donors/me").set("origin", ORIGIN).send({
         university_slug: "diu",

@@ -7,7 +7,6 @@ import { DEFAULT_MARKETPLACE, liveMarketplaces, marketplaceName } from "@/lib/ma
 const row = (over: Partial<PublicProduct> = {}): PublicProduct => ({
   id: "11111111-2222-4333-8444-555555555555",
   store_id: "s1",
-  user_id: "u1",
   university_slug: "diu",
   name: "Desk Lamp",
   category: "hostel",
