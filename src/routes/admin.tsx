@@ -139,12 +139,24 @@ function AdminConsole() {
         </Link>
         <Link
           to="/admin/users"
-          className="card-surface mb-6 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+          className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
         >
           <span>
             <span className="block text-sm font-semibold">Users</span>
             <span className="block text-xs text-muted-foreground">
               Search accounts, ban or lift bans, manage admins
+            </span>
+          </span>
+          <span className="text-sm font-medium text-primary">Open →</span>
+        </Link>
+        <Link
+          to="/admin/products"
+          className="card-surface mb-6 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+        >
+          <span>
+            <span className="block text-sm font-semibold">Products</span>
+            <span className="block text-xs text-muted-foreground">
+              Find listings, hide ones that break the rules, restore them
             </span>
           </span>
           <span className="text-sm font-medium text-primary">Open →</span>

@@ -10,6 +10,7 @@
  */
 import { Router } from "express";
 import { z } from "zod";
+import { NOT_HIDDEN } from "../lib/productVisibility";
 import {
   BILLING_START_MONTH,
   PLATFORM_FEE_PERCENT,
@@ -424,7 +425,7 @@ sellerPaymentsRouter.post("/promotions", async (req, res) => {
   const owned = ids.length
     ? await col
         .products()
-        .countDocuments({ _id: { $in: ids }, store_id: store._id, is_active: true })
+        .countDocuments({ _id: { $in: ids }, store_id: store._id, is_active: true, ...NOT_HIDDEN })
     : 0;
   if (owned !== ids.length)
     throw badRequest("You can only promote active products from your own store.");
@@ -513,7 +514,7 @@ sellerPaymentsRouter.post("/products/:id/feature", async (req, res) => {
   if (featured) {
     const product = await col
       .products()
-      .findOne({ _id: productId, store_id: store._id, is_active: true });
+      .findOne({ _id: productId, store_id: store._id, is_active: true, ...NOT_HIDDEN });
     if (!product) throw badRequest("You can only feature active products from your own store.");
     // Atomic limit: add only while there's room (or it's already in).
     const r = await col.promotions().updateOne(

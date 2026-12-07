@@ -203,6 +203,14 @@ export interface ProductDoc {
   variant_pricing?: "same" | "per_variant";
   /** Buyers may pay this product online with the store's bKash/Nagad (absent = COD only). */
   online_payment?: boolean;
+  /**
+   * Set only by admins. "hidden" takes the listing out of the marketplace (lists, search,
+   * chat, promotions, checkout) whatever the seller does. Absent = visible.
+   */
+  moderation?: Moderation;
+  /** Why an admin hid it (shown to the seller, never to the public). */
+  moderation_reason?: string | null;
+  moderated_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }

@@ -100,13 +100,20 @@ export interface SellerProduct {
   size_chart?: SizeChart | null;
   variant_pricing?: "same" | "per_variant";
   online_payment?: boolean;
+  /** Set by CampusCart admins: "hidden" = out of the marketplace until an admin restores it. */
+  moderation?: Moderation;
+  /** Why it was hidden (the seller's own view only). */
+  moderation_reason?: string | null;
+  moderated_at?: string | null;
   created_at: string;
   updated_at: string;
 }
 
-/** Public listing: product + its store's name. */
-/** A marketplace listing: the seller's product without the owner's account id. */
-export interface PublicProduct extends Omit<SellerProduct, "user_id"> {
+/** A marketplace listing: the seller's product without the owner's account id or moderation notes. */
+export interface PublicProduct extends Omit<
+  SellerProduct,
+  "user_id" | "moderation" | "moderation_reason" | "moderated_at"
+> {
   store_name: string;
   seller_id: string;
   /** the store's WhatsApp digits after +880, when the seller set one */
@@ -323,6 +330,35 @@ export interface AdminUserRow {
 
 export interface AdminUserList {
   users: AdminUserRow[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+// ---- Admin: product moderation ------------------------------------------------------
+
+/** A marketplace product in the admin moderation list. */
+export interface AdminProductRow {
+  id: string;
+  name: string;
+  price: number;
+  category: string;
+  image: string | null;
+  store_id: string;
+  store_name: string;
+  store_status: StoreStatus;
+  university_slug: string;
+  /** the seller's own switch */
+  is_active: boolean;
+  in_stock: boolean;
+  moderation: Moderation;
+  moderation_reason: string | null;
+  moderated_at: string | null;
+  created_at: string;
+}
+
+export interface AdminProductList {
+  products: AdminProductRow[];
   total: number;
   page: number;
   page_size: number;

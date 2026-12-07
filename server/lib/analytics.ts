@@ -244,7 +244,10 @@ export async function sellerAnalytics(
       .toArray(),
     col
       .products()
-      .find({ store_id: storeId }, { projection: { _id: 1, is_active: 1, in_stock: 1 } })
+      .find(
+        { store_id: storeId },
+        { projection: { _id: 1, is_active: 1, in_stock: 1, moderation: 1 } },
+      )
       .toArray(),
     col
       .conversations()
@@ -350,8 +353,11 @@ export async function sellerAnalytics(
         value: money((sales.value * PLATFORM_FEE_PERCENT) / 100),
         previous: money((sales.previous * PLATFORM_FEE_PERCENT) / 100),
       },
-      active_products: products.filter((p) => p.is_active).length,
-      out_of_stock_products: products.filter((p) => p.is_active && !p.in_stock).length,
+      // Live listings only: an admin-hidden product isn't active in the marketplace.
+      active_products: products.filter((p) => p.is_active && p.moderation !== "hidden").length,
+      out_of_stock_products: products.filter(
+        (p) => p.is_active && p.moderation !== "hidden" && !p.in_stock,
+      ).length,
     },
     sales_series: series(w, delivered, deliveredAt, (o) => o.subtotal),
     orders_series: series(w, orders, created),
@@ -407,7 +413,7 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
       .find({ first_message_at: { $gte: w.prevFrom } }, { projection: { first_message_at: 1 } })
       .toArray(),
     col.users().countDocuments({}),
-    col.products().countDocuments({ is_active: true }),
+    col.products().countDocuments({ is_active: true, moderation: { $ne: "hidden" } }),
   ]);
   const now = w.to;
   const [paidBills, owed, livePromos, revenueNow] = await Promise.all([

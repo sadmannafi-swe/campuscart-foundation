@@ -9,6 +9,7 @@ import type {
 import { col, toApi, type EventDoc, type StoreDoc } from "../lib/db";
 import { marketplaceParam, notFound, PUBLIC_CDN_CACHE } from "../lib/http";
 import { activePromotions } from "../lib/billing";
+import { NOT_HIDDEN, withoutModeration } from "../lib/productVisibility";
 
 export const publicRouter = Router();
 
@@ -54,6 +55,7 @@ export async function marketplaceProducts(
     .products()
     .find({
       ...match,
+      ...NOT_HIDDEN,
       is_active: true,
       university_slug: university,
       store_id: { $in: [...storeById.keys()] },
@@ -72,7 +74,7 @@ export async function marketplaceProducts(
   const promo = await activePromotions(university);
   // The owner's account id is internal: public listings identify the store instead.
   return products.map(({ user_id: _owner, ...p }) => ({
-    ...toApi(p),
+    ...toApi(withoutModeration(p)),
     // SKUs are the seller's internal codes: not part of the public listing.
     ...(p.variants ? { variants: p.variants.map(({ sku: _sku, ...v }) => v) } : {}),
     featured_university_slug: featuredSlug(
@@ -103,7 +105,7 @@ publicRouter.get("/stores", async (req, res) => {
   const counts = await col
     .products()
     .aggregate<{ _id: string; n: number; ids: string[] }>([
-      { $match: { store_id: { $in: ids }, is_active: true } },
+      { $match: { store_id: { $in: ids }, is_active: true, ...NOT_HIDDEN } },
       { $group: { _id: "$store_id", n: { $sum: 1 }, ids: { $push: "$_id" } } },
     ])
     .toArray();
@@ -182,9 +184,12 @@ publicRouter.get("/stores/:id", async (req, res) => {
 /** Public reviews: author name, rating, comment, date only — never buyer ids. */
 publicRouter.get("/products/:id/reviews", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const product = await col
-    .products()
-    .findOne({ _id: req.params["id"], is_active: true, university_slug: university });
+  const product = await col.products().findOne({
+    _id: req.params["id"],
+    is_active: true,
+    university_slug: university,
+    ...NOT_HIDDEN,
+  });
   const store = product
     ? await col.stores().findOne({ _id: product.store_id, status: "approved" })
     : null;

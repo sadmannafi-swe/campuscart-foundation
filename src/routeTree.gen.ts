@@ -31,6 +31,7 @@ import { Route as AccountBloodRouteImport } from './routes/account_.blood'
 import { Route as AccountPreownedRouteImport } from './routes/account_.preowned'
 import { Route as AdminAnalyticsRouteImport } from './routes/admin_.analytics'
 import { Route as AdminPaymentsRouteImport } from './routes/admin_.payments'
+import { Route as AdminProductsRouteImport } from './routes/admin_.products'
 import { Route as AdminUsersRouteImport } from './routes/admin_.users'
 import { Route as BashaIndexRouteImport } from './routes/basha.index'
 import { Route as BashaListingIdRouteImport } from './routes/basha.$listingId'
@@ -183,6 +184,11 @@ const AdminAnalyticsRoute = AdminAnalyticsRouteImport.update({
 const AdminPaymentsRoute = AdminPaymentsRouteImport.update({
   id: '/admin_/payments',
   path: '/admin/payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminProductsRoute = AdminProductsRouteImport.update({
+  id: '/admin_/products',
+  path: '/admin/products',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminUsersRoute = AdminUsersRouteImport.update({
@@ -431,6 +437,7 @@ export interface FileRoutesByFullPath {
   '/account/preowned': typeof AccountPreownedRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/payments': typeof AdminPaymentsRoute
+  '/admin/products': typeof AdminProductsRoute
   '/admin/users': typeof AdminUsersRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
@@ -498,6 +505,7 @@ export interface FileRoutesByTo {
   '/account/preowned': typeof AccountPreownedRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/payments': typeof AdminPaymentsRoute
+  '/admin/products': typeof AdminProductsRoute
   '/admin/users': typeof AdminUsersRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
@@ -565,6 +573,7 @@ export interface FileRoutesById {
   '/account_/preowned': typeof AccountPreownedRoute
   '/admin_/analytics': typeof AdminAnalyticsRoute
   '/admin_/payments': typeof AdminPaymentsRoute
+  '/admin_/products': typeof AdminProductsRoute
   '/admin_/users': typeof AdminUsersRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
@@ -634,6 +643,7 @@ export interface FileRouteTypes {
     | '/account/preowned'
     | '/admin/analytics'
     | '/admin/payments'
+    | '/admin/products'
     | '/admin/users'
     | '/basha/$listingId'
     | '/basha/new'
@@ -701,6 +711,7 @@ export interface FileRouteTypes {
     | '/account/preowned'
     | '/admin/analytics'
     | '/admin/payments'
+    | '/admin/products'
     | '/admin/users'
     | '/basha/$listingId'
     | '/basha/new'
@@ -767,6 +778,7 @@ export interface FileRouteTypes {
     | '/account_/preowned'
     | '/admin_/analytics'
     | '/admin_/payments'
+    | '/admin_/products'
     | '/admin_/users'
     | '/basha/$listingId'
     | '/basha/new'
@@ -835,6 +847,7 @@ export interface RootRouteChildren {
   AccountPreownedRoute: typeof AccountPreownedRoute
   AdminAnalyticsRoute: typeof AdminAnalyticsRoute
   AdminPaymentsRoute: typeof AdminPaymentsRoute
+  AdminProductsRoute: typeof AdminProductsRoute
   AdminUsersRoute: typeof AdminUsersRoute
   BashaListingIdRoute: typeof BashaListingIdRoute
   BashaNewRoute: typeof BashaNewRoute
@@ -1018,6 +1031,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/payments'
       fullPath: '/admin/payments'
       preLoaderRoute: typeof AdminPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin_/products': {
+      id: '/admin_/products'
+      path: '/admin/products'
+      fullPath: '/admin/products'
+      preLoaderRoute: typeof AdminProductsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin_/users': {
@@ -1390,6 +1410,7 @@ const rootRouteChildren: RootRouteChildren = {
   AccountPreownedRoute: AccountPreownedRoute,
   AdminAnalyticsRoute: AdminAnalyticsRoute,
   AdminPaymentsRoute: AdminPaymentsRoute,
+  AdminProductsRoute: AdminProductsRoute,
   AdminUsersRoute: AdminUsersRoute,
   BashaListingIdRoute: BashaListingIdRoute,
   BashaNewRoute: BashaNewRoute,

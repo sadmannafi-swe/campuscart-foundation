@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { isHiddenProduct, NOT_HIDDEN } from "../lib/productVisibility";
 import { normalizeOrderStatus, type Order } from "../../shared/types";
 import type { ClientSession } from "mongodb";
 import { variantLabel, variantPrice } from "../../shared/variants";
@@ -92,7 +93,7 @@ ordersRouter.post("/orders/payment-options", async (req, res) => {
   );
   const products = await col
     .products()
-    .find({ _id: { $in: product_ids }, is_active: true })
+    .find({ _id: { $in: product_ids }, is_active: true, ...NOT_HIDDEN })
     .toArray();
   const stores = await col
     .stores()
@@ -149,7 +150,11 @@ ordersRouter.post("/orders", async (req, res) => {
       if (
         products.length !== productIds.length ||
         products.some(
-          (p) => !p.is_active || !p.in_stock || storeById.get(p.store_id)?.status !== "approved",
+          (p) =>
+            !p.is_active ||
+            !p.in_stock ||
+            isHiddenProduct(p) ||
+            storeById.get(p.store_id)?.status !== "approved",
         )
       ) {
         throw badRequest("One or more products are no longer available");

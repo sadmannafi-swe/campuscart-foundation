@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
+import { NOT_HIDDEN } from "../lib/productVisibility";
 import { REPORT_TARGETS, type ChatKind } from "../../shared/types";
 import { col, toApi, type ConversationDoc } from "../lib/db";
 import { publicOwners } from "../lib/modules";
@@ -39,7 +40,7 @@ chatRouter.post("/chat/open", async (req, res) => {
   const marketplace = marketplaceParam(university);
   const product = await col
     .products()
-    .findOne({ _id: product_id, is_active: true, university_slug: marketplace });
+    .findOne({ _id: product_id, is_active: true, university_slug: marketplace, ...NOT_HIDDEN });
   const store = product
     ? await col.stores().findOne({ _id: product.store_id, status: "approved" })
     : null;

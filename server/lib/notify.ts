@@ -61,3 +61,24 @@ export async function notifyStatusChange(order: OrderDoc, status: OrderDoc["stat
     );
   }
 }
+
+/** A notification that isn't about an order (moderation, complaints, …). */
+export async function notifyUser(
+  userId: string,
+  audience: "buyer" | "seller",
+  kind: string,
+  title: string,
+  body: string,
+) {
+  await col.notifications().insertOne({
+    _id: newId(),
+    user_id: userId,
+    audience,
+    kind,
+    title: title.slice(0, 120),
+    body: body.slice(0, 500),
+    order_id: null,
+    read_at: null,
+    created_at: new Date(),
+  });
+}

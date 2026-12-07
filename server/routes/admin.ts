@@ -23,6 +23,7 @@ import { getTarget, moduleCollection } from "../lib/targets";
 import { audit } from "../lib/billing";
 import { configStatus, dbStatus } from "../lib/health";
 import { logAdmin } from "../lib/adminAudit";
+import { NOT_HIDDEN } from "../lib/productVisibility";
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
@@ -163,7 +164,7 @@ adminRouter.get("/featurable-products", async (_req, res) => {
     .toArray();
   const products = await col
     .products()
-    .find({ is_active: true, store_id: { $in: stores.map((s) => s._id) } })
+    .find({ is_active: true, ...NOT_HIDDEN, store_id: { $in: stores.map((s) => s._id) } })
     .sort({ created_at: -1 })
     .limit(2000)
     .toArray();
@@ -201,7 +202,7 @@ adminRouter.post("/feature", async (req, res) => {
       .stores()
       .updateOne({ _id: body.id }, { $set: { featured_university_slug: body.universitySlug } });
   } else {
-    const product = await col.products().findOne({ _id: body.id, is_active: true });
+    const product = await col.products().findOne({ _id: body.id, is_active: true, ...NOT_HIDDEN });
     const ok =
       product && (await col.stores().findOne({ _id: product.store_id, status: "approved" }));
     if (body.universitySlug && !ok)

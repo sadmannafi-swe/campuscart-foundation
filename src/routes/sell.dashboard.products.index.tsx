@@ -140,7 +140,13 @@ function SellerProducts() {
             index={i}
             product={product}
             featured={featuredIds.has(product.id)}
-            canFeature={!!promo && product.is_active && (featuredIds.has(product.id) || !full)}
+            canFeature={
+              !!promo &&
+              // A product CampusCart hid can only be unfeatured, to free its slot.
+              (product.moderation === "hidden"
+                ? featuredIds.has(product.id)
+                : product.is_active && (featuredIds.has(product.id) || !full))
+            }
             hasPromotion={!!promo}
             featureBusy={featureMut.isPending}
             onFeature={() => toggleFeature(product)}
@@ -190,6 +196,7 @@ function ProductRow({
     ? Math.min(...variants.map((v) => v.price ?? Number(product.price)))
     : Number(product.price);
   const totalStock = variants.reduce((n, v) => n + v.stock, 0);
+  const hidden = product.moderation === "hidden";
   return (
     <div
       className="card-surface an-rise flex items-center gap-3 p-3 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
@@ -221,22 +228,30 @@ function ProductRow({
               : "Out of stock"}
           {product.online_payment ? " · bKash/Nagad" : ""}
         </p>
+        {hidden && (
+          <p className="mt-0.5 text-[11px] text-destructive">
+            Hidden by CampusCart
+            {product.moderation_reason ? `: ${product.moderation_reason}` : ""}
+          </p>
+        )}
       </div>
       <span
         className={cn(
           "rounded-full px-2 py-1 text-[11px] font-semibold",
-          product.in_stock && product.is_active
+          product.in_stock && product.is_active && !hidden
             ? "bg-accent-soft text-accent"
             : "bg-destructive/10 text-destructive",
         )}
       >
-        {!product.is_active
-          ? "Inactive"
-          : !product.in_stock
-            ? "Out of Stock"
-            : product.original_price != null
-              ? "Offer"
-              : "Active"}
+        {hidden
+          ? "Hidden"
+          : !product.is_active
+            ? "Inactive"
+            : !product.in_stock
+              ? "Out of Stock"
+              : product.original_price != null
+                ? "Offer"
+                : "Active"}
       </span>
       <button
         type="button"
@@ -251,7 +266,9 @@ function ProductRow({
               ? "Featured — tap to remove"
               : canFeature
                 ? "Feature this product"
-                : "Your package's featured slots are full"
+                : hidden
+                  ? "Products hidden by CampusCart can't be featured"
+                  : "Your package's featured slots are full"
         }
         className={cn(
           "grid size-8 shrink-0 place-items-center rounded-lg transition-[color,background-color,transform] active:scale-90 disabled:cursor-not-allowed",

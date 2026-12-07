@@ -13,6 +13,7 @@ import { processEmailOutbox } from "./lib/outbox";
 import { accountRouter } from "./routes/account";
 import { adminRouter } from "./routes/admin";
 import { adminUsersRouter } from "./routes/adminUsers";
+import { adminProductsRouter } from "./routes/adminProducts";
 import { chatRouter } from "./routes/chat";
 import { ordersRouter } from "./routes/orders";
 import { publicRouter } from "./routes/public";
@@ -165,6 +166,7 @@ export function createApp() {
   app.use("/api", reportsRouter);
   app.use("/api/admin/payments", adminPaymentsRouter);
   app.use("/api/admin/users", adminUsersRouter);
+  app.use("/api/admin/products", adminProductsRouter);
   app.use("/api/admin", adminRouter);
   app.use("/api/seller", sellerPaymentsRouter);
   app.use("/api/seller", sellerRouter);

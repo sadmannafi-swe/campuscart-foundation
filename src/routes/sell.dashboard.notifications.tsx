@@ -54,6 +54,8 @@ function SellerNotifications() {
                       });
                     else if (/^(platform_fee|payment_|promotion_)/.test(n.kind))
                       void navigate({ to: "/sell/dashboard/payments" });
+                    else if (n.kind.startsWith("product_"))
+                      void navigate({ to: "/sell/dashboard/products" });
                   }}
                   className={cn(
                     "card-surface flex w-full items-start gap-3 p-3 text-left",
