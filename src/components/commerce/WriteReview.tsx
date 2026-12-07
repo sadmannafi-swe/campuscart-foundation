@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { apiPost } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { validReviewRating } from "@/lib/reviewRules";
+import { refreshLiveProducts } from "@/lib/liveCatalog";
 
 export function WriteReview({ orderId, productId, productName }: { orderId: string; productId: string; productName: string }) {
   const queryClient = useQueryClient();
@@ -26,7 +27,8 @@ export function WriteReview({ orderId, productId, productName }: { orderId: stri
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["buyer-reviews"] }),
         queryClient.invalidateQueries({ queryKey: ["product-reviews", productId] }),
-        queryClient.invalidateQueries({ queryKey: ["live-products"] }),
+        // The listing's rating changed: refresh this browser's catalogue views.
+        refreshLiveProducts(queryClient),
       ]);
       setOpen(false);
       toast.success("Review submitted");

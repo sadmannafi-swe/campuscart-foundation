@@ -19,6 +19,11 @@ const root = path.resolve(__dirname, "..");
 const CACHEABLE = [
   "/api/universities",
   "/api/products?university=diu",
+  "/api/catalog?university=diu",
+  "/api/catalog?university=diu&q=notes&cats=textbooks&sort=price-asc&page=2",
+  "/api/catalog/categories?university=diu",
+  "/api/catalog/suggest?university=diu&q=no",
+  "/api/products/lookup?university=diu&ids=00000000-0000-4000-8000-000000000000",
   "/api/stores?university=diu",
   "/api/stores/featured?university=diu",
 ];
@@ -142,6 +147,12 @@ describe.skipIf(!MONGO)("cache headers and index setup against MongoDB", () => {
     const bad = await request(app).get("/api/products?university=nowhere");
     expect(bad.status).toBe(400);
     expect(bad.headers["cache-control"]).toBe("no-store");
+    const badCatalog = await request(app).get("/api/catalog?university=nowhere");
+    expect(badCatalog.status).toBe(400);
+    expect(badCatalog.headers["cache-control"]).toBe("no-store");
+    const gone = await request(app).get("/api/products/by-slug/gone-abcdef12?university=diu");
+    expect(gone.status).toBe(404);
+    expect(gone.headers["cache-control"]).toBe("no-store");
   });
 
   it("a failure after the cache header was set is still answered no-store", async () => {

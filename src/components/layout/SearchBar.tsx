@@ -3,8 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { Search, Store as StoreIcon, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { categories } from "@/data/marketplace";
-import { useCatalogProducts, useLiveStores } from "@/lib/liveCatalog";
-import type { Product, Store } from "@/lib/types";
+import { useLiveStores, useProductSuggestions } from "@/lib/liveCatalog";
+import type { Store } from "@/lib/types";
 
 interface SearchBarProps {
   placeholder?: string;
@@ -91,13 +91,14 @@ interface Suggestion {
   kind: "product" | "store" | "category";
 }
 
-function buildSuggestions(query: string, products: Product[], stores: Store[]): Suggestion[] {
+function buildSuggestions(query: string, productNames: string[], stores: Store[]): Suggestion[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const out: Suggestion[] = [];
-  for (const p of products) {
-    if (p.name.toLowerCase().includes(q)) out.push({ label: p.name, kind: "product" });
+  // Names arrive a moment after typing pauses: keep only those matching the text now.
+  for (const name of productNames) {
     if (out.length >= 5) break;
+    if (name.toLowerCase().includes(q)) out.push({ label: name, kind: "product" });
   }
   for (const s of stores) {
     if (out.length >= 7) break;
@@ -142,9 +143,10 @@ export function SearchBar({
     };
   }, [open]);
 
-  const { products } = useCatalogProducts();
-  const { stores } = useLiveStores();
-  const suggestions = buildSuggestions(value, products, stores);
+  // Asked for only once the dropdown opens, not on every page load.
+  const productNames = useProductSuggestions(value, open);
+  const { stores } = useLiveStores({ enabled: open });
+  const suggestions = buildSuggestions(value, productNames, stores);
   const hint = useTypedHint(!value && !focused);
 
   function runSearch(term: string) {

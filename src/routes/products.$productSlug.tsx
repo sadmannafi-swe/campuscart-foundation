@@ -21,6 +21,7 @@ import { CategoryIcon } from "@/components/common/CategoryIcon";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
 import { ProductReviews } from "@/components/commerce/ProductReviews";
 import { ComplaintButton } from "@/components/complaints/ComplaintButton";
+import { ErrorState } from "@/components/common/StateBlocks";
 import {
   SizeChartTable,
   VariantPicker,
@@ -31,7 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { discountPercent, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useLiveProducts, useLiveStores } from "@/lib/liveCatalog";
+import { useLiveProduct, useLiveStores } from "@/lib/liveCatalog";
 import { cart } from "@/lib/cart";
 import { productWhatsAppMessage, whatsAppLink } from "@shared/sellerPayments";
 import { openProductChat } from "@/lib/chat";
@@ -108,9 +109,9 @@ function LiveProductDetails({ slug }: { slug: string }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [openingChat, setOpeningChat] = useState(false);
-  const { data: live, isLoading } = useLiveProducts();
+  // Just this listing (GET /api/products/by-slug/:slug), not the whole catalogue.
+  const { product, isLoading, isError, retry } = useLiveProduct(slug);
   const marketplace = useMarketplace();
-  const product = live?.find((p) => p.slug === slug);
   const category = categories.find((c) => c.slug === product?.categorySlug);
   const img = useImageFallback(product?.image);
 
@@ -137,6 +138,12 @@ function LiveProductDetails({ slug }: { slug: string }) {
         <BackButton className="mb-3" />
         {isLoading ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
+        ) : isError && !product ? (
+          <ErrorState
+            title="Couldn't load this listing"
+            description="Check your connection and try again."
+            onRetry={retry}
+          />
         ) : !product ? (
           <div className="py-16 text-center">
             <h1 className="text-xl font-semibold">Product unavailable</h1>

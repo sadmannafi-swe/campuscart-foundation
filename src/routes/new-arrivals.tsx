@@ -3,9 +3,8 @@ import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
 import { EmptyState } from "@/components/common/StateBlocks";
-import { ProductGrid } from "@/components/commerce/ProductGrid";
-import { getProductsByTag } from "@/data/marketplace";
-import { useLiveProducts } from "@/lib/liveCatalog";
+import { CatalogResults } from "@/components/commerce/CatalogResults";
+import { useCatalog } from "@/lib/liveCatalog";
 
 export const Route = createFileRoute("/new-arrivals")({
   head: () => ({
@@ -23,8 +22,8 @@ export const Route = createFileRoute("/new-arrivals")({
 });
 
 function NewArrivalsPage() {
-  const { data: live = [], isLoading } = useLiveProducts();
-  const items = [...live, ...getProductsByTag("new")];
+  // Every live listing, newest first, a page at a time.
+  const items = useCatalog({ sort: "newest" });
   return (
     <SiteLayout>
       <div className="container-page py-8">
@@ -32,17 +31,20 @@ function NewArrivalsPage() {
         <PageBreadcrumb items={[{ label: "Home", to: "/" }, { label: "New arrivals" }]} />
         <h1 className="text-2xl font-semibold sm:text-3xl">New arrivals</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          {items.length} listings published recently by campus sellers.
+          {items.isLoading
+            ? "Loading listings…"
+            : `${items.total} listings published recently by campus sellers.`}
         </p>
         <div className="mt-8">
-          {items.length === 0 && !isLoading ? (
-            <EmptyState
-              title="No new listings yet"
-              description="Fresh listings from campus sellers will appear here."
-            />
-          ) : (
-            <ProductGrid products={items} />
-          )}
+          <CatalogResults
+            catalog={items}
+            empty={
+              <EmptyState
+                title="No new listings yet"
+                description="Fresh listings from campus sellers will appear here."
+              />
+            }
+          />
         </div>
       </div>
     </SiteLayout>

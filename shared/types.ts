@@ -122,6 +122,27 @@ export interface PublicProduct extends Omit<
   review_count: number;
 }
 
+/** One page of a marketplace's public catalogue (GET /api/catalog). */
+export interface CatalogPage {
+  items: PublicProduct[];
+  /** Listings matching the filters, across all pages. */
+  total: number;
+  page: number;
+  limit: number;
+  has_more: boolean;
+}
+
+/** Live listings in one category (GET /api/catalog/categories). */
+export interface CategoryCount {
+  category: string;
+  count: number;
+}
+
+/** Product names for the search bar's suggestions (GET /api/catalog/suggest). */
+export interface CatalogSuggestions {
+  products: string[];
+}
+
 export interface PublicStore {
   id: string;
   name: string;

@@ -233,9 +233,13 @@ export const uuid = z.string().uuid();
 
 /**
  * Cache-Control for responses that are identical for every visitor (no cookies,
- * no user data). Browsers always revalidate (max-age=0); Vercel's CDN may serve
- * the response for 30 s and keep serving it for up to 60 s more while it fetches a
- * fresh copy in the background. Everything else under /api stays `no-store`.
+ * no user data). Vercel's CDN may serve the response for 30 s and keep serving it
+ * for up to 60 s more while it fetches a fresh copy in the background. Browsers
+ * honour stale-while-revalidate too: a copy is stale at once (max-age=0), but within
+ * that 60 s window the browser may show it while refreshing it in the background.
+ * Either way a visitor can see data up to ~90 s old; the app adds a `fresh` query
+ * parameter right after its own changes to skip both caches. Everything else under
+ * /api stays `no-store`.
  *
  * Use it ONLY on GET routes that never read the session, cookies or the
  * Authorization header, and whose output depends on nothing but the URL.

@@ -10,7 +10,8 @@ import { ProductRail } from "@/components/commerce/ProductRail";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ProductGridSkeleton } from "@/components/common/StateBlocks";
-import { useFeaturedLiveStores, useLiveProducts } from "@/lib/liveCatalog";
+import { CATALOG_MAX_LIMIT } from "@shared/catalog";
+import { useCatalog, useFeaturedLiveStores } from "@/lib/liveCatalog";
 import { setMarketplace } from "@/lib/marketplace";
 import { useActiveEvent, type HomeEvent } from "@/lib/events";
 import {
@@ -53,9 +54,10 @@ function HomePage() {
   // Entering the DIU marketplace selects it for catalogue, chat and checkout.
   useEffect(() => setMarketplace("diu"), []);
   const { data: event } = useActiveEvent("diu");
-  const { data: allLive = [], isLoading: loadingLive } = useLiveProducts();
-  const live = allLive.filter((p) => p.universitySlug === "diu");
-  const featuredProducts = live.filter((p) => p.featuredIn === "diu");
+  // Two small pages instead of the whole catalogue: the featured listings (up to 60)
+  // and the newest 24 for "All Products".
+  const featured = useCatalog({ featured: true }, { university: "diu", limit: CATALOG_MAX_LIMIT });
+  const latest = useCatalog({}, { university: "diu" });
   const { data: featuredStores = [], isLoading: loadingStores } = useFeaturedLiveStores("diu");
 
   return (
@@ -87,10 +89,10 @@ function HomePage() {
         </HomeSection>
 
         <HomeSection title="Featured Products">
-          {loadingLive ? (
+          {featured.isLoading ? (
             <ProductGridSkeleton rows={1} />
-          ) : featuredProducts.length > 0 ? (
-            <ProductGrid products={featuredProducts} />
+          ) : featured.products.length > 0 ? (
+            <ProductGrid products={featured.products} />
           ) : (
             <p className="text-sm text-muted-foreground">Featured products will appear here.</p>
           )}
@@ -125,9 +127,9 @@ function HomePage() {
             </Link>
           }
         >
-          {loadingLive ? (
+          {latest.isLoading ? (
             <ProductGridSkeleton rows={2} />
-          ) : live.length === 0 ? (
+          ) : latest.products.length === 0 ? (
             <EmptyState
               title="No listings yet"
               description="Products from verified DIU sellers will show up here as soon as they're published."
@@ -138,7 +140,7 @@ function HomePage() {
               }
             />
           ) : (
-            <ProductGrid products={live.slice(0, 24)} />
+            <ProductGrid products={latest.products.slice(0, 24)} />
           )}
         </HomeSection>
       </div>

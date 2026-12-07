@@ -19,6 +19,7 @@ import {
   normalizeOrderStatus,
   type OrderStatus,
 } from "../../shared/types";
+import { PRODUCT_CATEGORY_NAMES } from "../../shared/catalog";
 import { revenueSummary } from "./billing";
 import { col, type OrderDoc } from "./db";
 
@@ -166,18 +167,6 @@ export function heatmap(orders: OrderDoc[]): Heatmap {
   }
   return h;
 }
-
-/** Marketplace categories (slugs as stored on products). */
-const CATEGORY_NAMES: Record<string, string> = {
-  textbooks: "Textbooks & Notes",
-  electronics: "Electronics",
-  stationery: "Stationery",
-  fashion: "Campus Fashion",
-  food: "Food & Snacks",
-  hostel: "Hostel Essentials",
-  sports: "Sports & Fitness",
-  services: "Student Services",
-};
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
   confirmed: "Confirmed (pending money)",
@@ -466,7 +455,7 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
         .toArray()
     ).map((p) => [p._id, p.category]),
   );
-  const catName = new Map(Object.entries(CATEGORY_NAMES));
+  const catName = new Map(Object.entries(PRODUCT_CATEGORY_NAMES));
 
   const group = (key: (o: OrderDoc) => string, label: (k: string) => string, limit = 8) => {
     const by = new Map<string, Breakdown>();

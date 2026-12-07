@@ -9,7 +9,7 @@
     "dev:api": "tsx watch --env-file-if-exists=.env.local server/dev.ts",
     "build": "vite build && node scripts/build-vercel.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p server/tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p server/tsconfig.json && tsc -p server/tsconfig.parity.json",
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",

@@ -14,5 +14,7 @@
     "isolatedModules": true,
     "resolveJsonModule": true
   },
-  "include": ["./**/*.ts", "../shared/**/*.ts", "../scripts/**/*.ts"]
+  "include": ["./**/*.ts", "../shared/**/*.ts", "../scripts/**/*.ts"],
+  // Imports browser code too: type-checked by tsconfig.parity.json instead.
+  "exclude": ["./catalog.test.ts"]
 }

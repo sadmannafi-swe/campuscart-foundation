@@ -5,7 +5,7 @@ import { BackButton } from "@/components/common/BackButton";
 import { ItemThumb } from "@/components/commerce/ItemThumb";
 import { Button } from "@/components/ui/button";
 import { cart, lineKey, resolveLine, useCart, type CartItem } from "@/lib/cart";
-import { useCatalogProducts } from "@/lib/liveCatalog";
+import { useLiveProductsById } from "@/lib/liveCatalog";
 import { formatPrice } from "@/lib/format";
 
 export const Route = createFileRoute("/cart")({
@@ -23,14 +23,9 @@ export const Route = createFileRoute("/cart")({
 
 function CartPage() {
   const { items: stored } = useCart();
-  const { products } = useCatalogProducts();
   // Show today's (variant) prices and stock limits; the server re-checks both at checkout.
-  const lines = stored.map((i) =>
-    resolveLine(
-      i,
-      products.find((p) => p.id === i.productId),
-    ),
-  );
+  const { byId } = useLiveProductsById(stored.map((i) => i.productId));
+  const lines = stored.map((i) => resolveLine(i, byId.get(i.productId)));
   const items = lines.map((l) => l.item);
   const count = items.reduce((n, i) => n + i.quantity, 0);
   const subtotal = items.reduce((n, i) => n + i.price * i.quantity, 0);

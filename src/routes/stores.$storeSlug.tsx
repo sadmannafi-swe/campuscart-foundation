@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { BadgeCheck, CalendarDays, Clock, MapPin, Package } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
@@ -6,14 +7,15 @@ import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
 import { Rating } from "@/components/common/Rating";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
-import { EmptyState } from "@/components/common/StateBlocks";
+import { LoadMoreButton } from "@/components/common/LoadMoreButton";
+import { EmptyState, ErrorState } from "@/components/common/StateBlocks";
 import { FollowButton } from "@/components/stores/FollowButton";
 import { ComplaintButton } from "@/components/complaints/ComplaintButton";
 import { useStoreFollow } from "@/lib/follows";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
-import { useLiveProducts, useLiveStore } from "@/lib/liveCatalog";
+import { useCatalog, useLiveStore } from "@/lib/liveCatalog";
 import type { Product, Store } from "@/lib/types";
 import { getProductsByStore, getStoreBySlug } from "@/data/marketplace";
 
@@ -66,9 +68,10 @@ function StoreDetailsPage() {
 }
 
 function LiveStorePage({ id }: { id: string }) {
-  const { data: live = [] } = useLiveProducts();
+  // The store and its first page of listings load in parallel.
+  const catalog = useCatalog({ stores: [id] });
   const { data: row, isLoading } = useLiveStore(id);
-  if (isLoading) {
+  if (isLoading || (row && catalog.isLoading)) {
     return (
       <SiteLayout>
         <div className="grid place-items-center py-20">
@@ -90,7 +93,6 @@ function LiveStorePage({ id }: { id: string }) {
       </SiteLayout>
     );
   }
-  const products = live.filter((p) => p.storeId === id);
   const store: Store = {
     id: row.id,
     slug: row.id,
@@ -100,7 +102,7 @@ function LiveStorePage({ id }: { id: string }) {
     description: row.description,
     rating: 0,
     reviewCount: 0,
-    productCount: products.length,
+    productCount: catalog.total,
     status: "open",
     location: "On campus",
     responseTime: "Usually within a day",
@@ -114,7 +116,23 @@ function LiveStorePage({ id }: { id: string }) {
     accentTo: "to-accent-soft",
     initials: row.name.slice(0, 2).toUpperCase(),
   };
-  return <StoreView store={store} products={products} live />;
+  return (
+    <StoreView
+      store={store}
+      products={catalog.products}
+      live
+      onRetryProducts={catalog.isError && catalog.products.length === 0 ? catalog.retry : undefined}
+      more={
+        <LoadMoreButton
+          shown={catalog.products.length}
+          total={catalog.total}
+          hasMore={catalog.hasMore}
+          loading={catalog.loadingMore}
+          onLoadMore={catalog.loadMore}
+        />
+      }
+    />
+  );
 }
 
 /** Visitors can report a store; its own seller can't (the follow status already says so). */
@@ -132,11 +150,17 @@ function StoreView({
   store,
   products,
   live,
+  more,
+  onRetryProducts,
 }: {
   store: Store;
   products: Product[];
   /** a real seller store (sample-catalogue stores can't be followed) */
   live: boolean;
+  /** Shown under the listings ("Load more"). */
+  more?: ReactNode;
+  /** Set when the listings failed to load. */
+  onRetryProducts?: (() => void) | undefined;
 }) {
   const info = [
     { icon: MapPin, label: "Location", value: store.location },
@@ -210,13 +234,22 @@ function StoreView({
         <section className="mt-10">
           <h2 className="text-xl font-semibold sm:text-2xl">Products from {store.name}</h2>
           <div className="mt-5">
-            {products.length === 0 ? (
+            {onRetryProducts ? (
+              <ErrorState
+                title="Couldn't load this store's listings"
+                description="Check your connection and try again."
+                onRetry={onRetryProducts}
+              />
+            ) : products.length === 0 ? (
               <EmptyState
                 title="No products listed yet"
                 description="This store hasn't published any listings."
               />
             ) : (
-              <ProductGrid products={products} />
+              <>
+                <ProductGrid products={products} />
+                {more}
+              </>
             )}
           </div>
         </section>

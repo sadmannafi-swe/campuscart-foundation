@@ -201,15 +201,15 @@ function Wizard({
       if (product) {
         await apiPatch(`/seller/products/${product.id}`, payload);
         await queryClient.invalidateQueries({ queryKey: ["seller-products", store.id] });
+        // Show the edit in this browser's catalogue views right away, past the CDN copy.
+        await refreshLiveProducts(queryClient);
         toast.success("Product updated");
         void navigate({ to: "/sell/dashboard/products" });
       } else {
         const created = await apiPost<SellerProduct>("/seller/products", payload);
         await queryClient.invalidateQueries({ queryKey: ["seller-products", store.id] });
         // Load the marketplace past the CDN cache so "View product" finds it right away.
-        await refreshLiveProducts(queryClient, store.university_slug).catch(() => {
-          void queryClient.invalidateQueries({ queryKey: ["live-products"] });
-        });
+        await refreshLiveProducts(queryClient);
         setDone({ id: created.id, name: created.name });
         top.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       }

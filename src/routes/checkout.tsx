@@ -28,7 +28,7 @@ import {
   useCheckoutPaymentOptions,
   type CheckoutMethod,
 } from "@/components/commerce/CheckoutPayment";
-import { useCatalogProducts } from "@/lib/liveCatalog";
+import { useLiveProduct, useLiveProductsById } from "@/lib/liveCatalog";
 import { formatPrice } from "@/lib/format";
 import { marketplaceName, useMarketplace } from "@/lib/marketplace";
 
@@ -68,12 +68,17 @@ function CheckoutPage() {
   const { buy, qty, variant } = Route.useSearch();
   const { user, profile, loading } = useAuth();
   const { items: cartItems } = useCart();
-  const { products, isLoading: productsLoading } = useCatalogProducts();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   // Buy Now: a single product held only on this page — never added to the cart.
-  const buyProduct = buy ? products.find((p) => p.slug === buy) : undefined;
+  const { product: buyProduct, isLoading: buyLoading } = useLiveProduct(buy ?? "", {
+    enabled: Boolean(buy),
+  });
+  // Today's details of the cart's listings (prices, stock, availability).
+  const { byId, isLoading: cartLoading } = useLiveProductsById(
+    buy ? [] : cartItems.map((i) => i.productId),
+  );
   const [buyQty, setBuyQty] = useState(Math.max(1, Math.min(10, qty ?? 1)));
 
   const buyVariant = buyProduct?.variantRows?.find((v) => v.id === variant);
@@ -97,12 +102,9 @@ function CheckoutPage() {
         : []
       : cartItems;
     return raw.map((i) =>
-      resolveLine(
-        i,
-        products.find((p) => p.id === i.productId),
-      ),
+      resolveLine(i, buyProduct?.id === i.productId ? buyProduct : byId.get(i.productId)),
     );
-  }, [buy, buyProduct, buyVariant, buyQty, cartItems, products]);
+  }, [buy, buyProduct, buyVariant, buyQty, cartItems, byId]);
   const items = lines.map((l) => l.item);
   const lineOf = (i: CartItem) => lines.find((l) => lineKey(l.item) === lineKey(i))!;
 
@@ -205,7 +207,7 @@ function CheckoutPage() {
         <BackButton className="mb-3" />
         <h1 className="text-2xl font-semibold">Checkout</h1>
 
-        {loading || (buy && productsLoading) ? (
+        {loading || buyLoading || cartLoading ? (
           <div className="mt-10 grid place-items-center">
             <Loader2 className="size-6 animate-spin text-primary" />
           </div>

@@ -16,7 +16,7 @@ import { col, toApi, type EventDoc } from "../lib/db";
 import { badRequest, me, newId, notFound, parse, requireAdmin } from "../lib/http";
 import { adminAnalytics } from "../lib/analytics";
 import { ANALYTICS_RANGES } from "../../shared/analytics";
-import { marketplaceProducts } from "./public";
+import { marketplaceProducts } from "../lib/catalog";
 import { orderToApi } from "./orders";
 import { publicOwners } from "../lib/modules";
 import { getTarget, moduleCollection } from "../lib/targets";

@@ -5,7 +5,7 @@ import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
 import { SearchBar } from "@/components/layout/SearchBar";
-import { ProductGrid } from "@/components/commerce/ProductGrid";
+import { CatalogResults } from "@/components/commerce/CatalogResults";
 import { EmptyState } from "@/components/common/StateBlocks";
 import { CategoryIcon } from "@/components/common/CategoryIcon";
 import { Button } from "@/components/ui/button";
@@ -25,9 +25,8 @@ import {
 } from "@/components/ui/select";
 import { categories } from "@/data/marketplace";
 import type { Store } from "@/lib/types";
-import { useCatalogProducts, useLiveStores } from "@/lib/liveCatalog";
+import { useCatalog, useCategoryCounts, useLiveStores } from "@/lib/liveCatalog";
 import {
-  filterProducts,
   sortOptions,
   ratingOptions,
   countActiveFilters,
@@ -105,9 +104,11 @@ function ProductsPage() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: "/products/" });
 
-  const { products } = useCatalogProducts();
+  const scope = search.q ? (search.scope ?? "marketplace") : "marketplace";
+  // Filtered, sorted and counted by the API, a page at a time.
+  const catalog = useCatalog(search, { enabled: scope === "marketplace" });
+  const counts = useCategoryCounts();
   const { stores } = useLiveStores();
-  const results = useMemo(() => filterProducts(products, search), [products, search]);
   const activeCategory = categories.find((c) => c.slug === search.category);
   const activeCount = countActiveFilters(search);
 
@@ -168,13 +169,13 @@ function ProductsPage() {
 
   const resetFilters = () =>
     navigate({ search: (prev) => ({ q: prev.q, sort: prev.sort, scope: prev.scope }) });
-  const scope = search.q ? (search.scope ?? "marketplace") : "marketplace";
 
   const filters = (
     <FilterPanel
       selectedCats={selectedCats}
       selectedStores={selectedStores}
       stores={stores}
+      counts={counts}
       min={search.min ?? PRICE_MIN}
       max={search.max ?? PRICE_MAX}
       rating={search.rating ?? 0}
@@ -214,8 +215,10 @@ function ProductsPage() {
                   : "All products"}
             </h1>
             {scope === "marketplace" && (
-              <p className="mt-0.5 text-sm text-muted-foreground">
-                {results.length} {results.length === 1 ? "listing" : "listings"} found
+              <p className="mt-0.5 text-sm text-muted-foreground" aria-live="polite">
+                {catalog.isLoading
+                  ? "Searching…"
+                  : `${catalog.total} ${catalog.total === 1 ? "listing" : "listings"} found`}
               </p>
             )}
           </div>
@@ -374,26 +377,27 @@ function ProductsPage() {
               </aside>
 
               <div className="min-w-0">
-                {results.length === 0 ? (
-                  <EmptyState
-                    title="No products found"
-                    description="Nothing matched this search and filter combination."
-                    action={
-                      <div className="flex flex-wrap justify-center gap-2">
-                        <Button variant="outline" onClick={resetFilters}>
-                          Clear filters
-                        </Button>
-                        <Button asChild>
-                          <Link to="/products" search={{}}>
-                            Try another search
-                          </Link>
-                        </Button>
-                      </div>
-                    }
-                  />
-                ) : (
-                  <ProductGrid products={results} />
-                )}
+                <CatalogResults
+                  catalog={catalog}
+                  empty={
+                    <EmptyState
+                      title="No products found"
+                      description="Nothing matched this search and filter combination."
+                      action={
+                        <div className="flex flex-wrap justify-center gap-2">
+                          <Button variant="outline" onClick={resetFilters}>
+                            Clear filters
+                          </Button>
+                          <Button asChild>
+                            <Link to="/products" search={{}}>
+                              Try another search
+                            </Link>
+                          </Button>
+                        </div>
+                      }
+                    />
+                  }
+                />
               </div>
             </div>
           </>
@@ -407,6 +411,7 @@ function FilterPanel({
   selectedCats,
   selectedStores,
   stores,
+  counts,
   min,
   max,
   rating,
@@ -420,6 +425,8 @@ function FilterPanel({
   selectedCats: string[];
   selectedStores: string[];
   stores: Store[];
+  /** Live listings per category slug. */
+  counts: Record<string, number>;
   min: number;
   max: number;
   rating: number;
@@ -452,7 +459,7 @@ function FilterPanel({
                 />
                 <CategoryIcon name={category.icon} className="size-4" />
                 <span className="flex-1 truncate">{category.name}</span>
-                <span className="text-xs text-muted-foreground">{category.productCount}</span>
+                <span className="text-xs text-muted-foreground">{counts[category.slug] ?? 0}</span>
               </label>
             </li>
           ))}

@@ -1,25 +1,34 @@
 import { Router } from "express";
 import type {
+  CatalogPage,
+  CatalogSuggestions,
+  CategoryCount,
   PublicEvent,
   PublicProduct,
   PublicReview,
   PublicStore,
   PublicStoreSummary,
 } from "../../shared/types";
-import { col, toApi, type EventDoc, type StoreDoc } from "../lib/db";
+import { PRODUCT_LOOKUP_MAX } from "../../shared/catalog";
+import { col, type EventDoc, type StoreDoc } from "../lib/db";
 import { marketplaceParam, notFound, PUBLIC_CDN_CACHE } from "../lib/http";
 import { activePromotions } from "../lib/billing";
-import { NOT_HIDDEN, withoutModeration } from "../lib/productVisibility";
+import { strParam } from "../lib/modules";
+import { NOT_HIDDEN } from "../lib/productVisibility";
+import {
+  catalogPage,
+  categoryCounts,
+  featuredSlug,
+  listParam,
+  marketplaceProducts,
+  parseCatalogQuery,
+  productBySlug,
+  productsByIds,
+  suggestProductNames,
+  UUID_RE,
+} from "../lib/catalog";
 
 export const publicRouter = Router();
-
-/**
- * Featured = picked by an admin OR in a paid promotion that is running right now
- * (starts_at <= now < expires_at). Promotions are never written onto the products or
- * stores, so they stop the moment they expire and the admin's own picks are untouched.
- */
-const featuredSlug = (manual: string | null, promoted: boolean, university: string) =>
-  promoted ? university : manual;
 
 export const publicStore = (s: StoreDoc): PublicStore => ({
   id: s._id,
@@ -35,64 +44,51 @@ export const publicStore = (s: StoreDoc): PublicStore => ({
 });
 
 /**
- * Active listings of approved stores in ONE university marketplace, newest first, with
- * rating aggregates. Only the `products` collection: Pre-Owned listings live elsewhere
- * and can never appear here. `match` narrows the products (used by search).
+ * Legacy: the first 500 listings in one response. The app now pages through
+ * GET /catalog; this stays for app versions still open in browsers from before.
  */
-export async function marketplaceProducts(
-  university: string,
-  match: Record<string, unknown> = {},
-): Promise<PublicProduct[]> {
-  const stores = await col
-    .stores()
-    .find(
-      { status: "approved", university_slug: university },
-      { projection: { name: 1, seller_id: 1, whatsapp: 1 } },
-    )
-    .toArray();
-  const storeById = new Map(stores.map((s) => [s._id, s]));
-  const products = await col
-    .products()
-    .find({
-      ...match,
-      ...NOT_HIDDEN,
-      is_active: true,
-      university_slug: university,
-      store_id: { $in: [...storeById.keys()] },
-    })
-    .sort({ created_at: -1 })
-    .limit(500)
-    .toArray();
-  const ratings = await col
-    .reviews()
-    .aggregate<{ _id: string; avg: number; count: number }>([
-      { $match: { product_id: { $in: products.map((p) => p._id) } } },
-      { $group: { _id: "$product_id", avg: { $avg: "$rating" }, count: { $sum: 1 } } },
-    ])
-    .toArray();
-  const ratingBy = new Map(ratings.map((r) => [r._id, r]));
-  const promo = await activePromotions(university);
-  // The owner's account id is internal: public listings identify the store instead.
-  return products.map(({ user_id: _owner, ...p }) => ({
-    ...toApi(withoutModeration(p)),
-    // SKUs are the seller's internal codes: not part of the public listing.
-    ...(p.variants ? { variants: p.variants.map(({ sku: _sku, ...v }) => v) } : {}),
-    featured_university_slug: featuredSlug(
-      p.featured_university_slug,
-      promo.productKeys.has(`${p.store_id}:${p._id}`),
-      university,
-    ),
-    store_name: storeById.get(p.store_id)?.name ?? "Campus seller",
-    seller_id: storeById.get(p.store_id)?.seller_id ?? "",
-    store_whatsapp: storeById.get(p.store_id)?.whatsapp ?? null,
-    rating: Math.round((ratingBy.get(p._id)?.avg ?? 0) * 10) / 10,
-    review_count: ratingBy.get(p._id)?.count ?? 0,
-  }));
-}
-
 publicRouter.get("/products", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
   const out = await marketplaceProducts(university);
+  res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
+});
+
+/** One page of the catalogue: filtered, sorted and counted on the server. */
+publicRouter.get("/catalog", async (req, res) => {
+  const university = marketplaceParam(req.query["university"]);
+  const out: CatalogPage = await catalogPage(university, parseCatalogQuery(req.query));
+  res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
+});
+
+/** Live listings per category. */
+publicRouter.get("/catalog/categories", async (req, res) => {
+  const university = marketplaceParam(req.query["university"]);
+  const out: CategoryCount[] = await categoryCounts(university);
+  res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
+});
+
+/** Listing names for the search bar's suggestions. */
+publicRouter.get("/catalog/suggest", async (req, res) => {
+  const university = marketplaceParam(req.query["university"]);
+  const out: CatalogSuggestions = {
+    products: await suggestProductNames(university, strParam(req.query["q"]) ?? ""),
+  };
+  res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
+});
+
+/** The listing behind a product link (/products/<name>-<first 8 of the id>). */
+publicRouter.get("/products/by-slug/:slug", async (req, res) => {
+  const university = marketplaceParam(req.query["university"]);
+  const product: PublicProduct | null = await productBySlug(university, String(req.params["slug"]));
+  if (!product) throw notFound("Product unavailable");
+  res.set("cache-control", PUBLIC_CDN_CACHE).json(product);
+});
+
+/** Current details of a cart's listings (`ids=a,b`); unavailable ones are left out. */
+publicRouter.get("/products/lookup", async (req, res) => {
+  const university = marketplaceParam(req.query["university"]);
+  const ids = listParam(req.query["ids"], UUID_RE, PRODUCT_LOOKUP_MAX);
+  const out: PublicProduct[] = await productsByIds(university, ids);
   res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
 });
 

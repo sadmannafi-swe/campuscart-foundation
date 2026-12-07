@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { categories } from "@/data/marketplace";
 import { useAuth } from "@/lib/auth";
+import { useCategoryCounts } from "@/lib/liveCatalog";
 import { useUnreadChatTotal } from "@/lib/chat";
 import { useNotifications } from "@/lib/notifications";
 
@@ -39,6 +40,24 @@ const primaryLinks = [
 const desktopLinks = [...primaryLinks, { label: "Pre-Owned", to: "/preowned" as const }];
 
 const activeProps = { className: "text-foreground after:scale-x-100" };
+
+/** The Categories menu's rows; mounted (and counted) only while the menu is open. */
+function CategoryMenuItems() {
+  const counts = useCategoryCounts();
+  return categories.map((category) => (
+    <DropdownMenuItem key={category.id} asChild>
+      <Link
+        to="/products"
+        search={{ category: category.slug, q: undefined, sort: undefined }}
+        className="flex items-center gap-2"
+      >
+        <CategoryIcon name={category.icon} className="size-4 text-muted-foreground" />
+        <span className="flex-1">{category.name}</span>
+        <span className="text-xs text-muted-foreground">{counts[category.slug] ?? 0}</span>
+      </Link>
+    </DropdownMenuItem>
+  ));
+}
 
 export function Header() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -69,24 +88,7 @@ export function Header() {
                   Categories
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">
-                  {categories.map((category) => (
-                    <DropdownMenuItem key={category.id} asChild>
-                      <Link
-                        to="/products"
-                        search={{ category: category.slug, q: undefined, sort: undefined }}
-                        className="flex items-center gap-2"
-                      >
-                        <CategoryIcon
-                          name={category.icon}
-                          className="size-4 text-muted-foreground"
-                        />
-                        <span className="flex-1">{category.name}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {category.productCount}
-                        </span>
-                      </Link>
-                    </DropdownMenuItem>
-                  ))}
+                  <CategoryMenuItems />
                 </DropdownMenuContent>
               </DropdownMenu>
               {desktopLinks.map((link) => (

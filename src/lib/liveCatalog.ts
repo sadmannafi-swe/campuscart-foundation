@@ -1,27 +1,38 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
-import type { PublicProduct, PublicStore, PublicStoreSummary } from "@shared/types";
-import { api } from "@/lib/api";
+import { useEffect, useMemo, useState } from "react";
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useQuery,
+  type QueryClient,
+} from "@tanstack/react-query";
+import type {
+  CatalogPage,
+  CatalogSuggestions,
+  CategoryCount,
+  PublicProduct,
+  PublicStore,
+  PublicStoreSummary,
+} from "@shared/types";
+import {
+  CATALOG_PAGE_SIZE,
+  NEW_LISTING_DAYS,
+  PRODUCT_LOOKUP_MAX,
+  productSlug,
+} from "@shared/catalog";
+import { api, ApiError } from "@/lib/api";
+import { filterProducts, type CatalogQuery } from "@/lib/catalog";
 import { thumbUrl } from "@/lib/uploads";
 import { useMarketplace } from "@/lib/marketplace";
 import type { Product, Store } from "@/lib/types";
 import { categories, products as sampleProducts, stores as sampleStores } from "@/data/marketplace";
 
-const slugify = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "");
+/** A product's link slug: the API resolves it (GET /api/products/by-slug/:slug). */
+export const liveProductSlug = productSlug;
 
-export const liveProductSlug = (name: string, id: string) =>
-  `${slugify(name) || "listing"}-${id.slice(0, 8)}`;
-
-const NEW_WINDOW_DAYS = 30;
-
-/** Live listings published by approved campus stores, mapped to the buyer Product shape. */
 /** Map an API listing to the buyer Product shape (pure; unit-tested). */
 export function liveProductFromApi(row: PublicProduct, now = Date.now()): Product {
   const image = row.images[0];
-  const isNew = now - new Date(row.created_at).getTime() < NEW_WINDOW_DAYS * 86_400_000;
+  const isNew = now - new Date(row.created_at).getTime() < NEW_LISTING_DAYS * 86_400_000;
   return {
     id: row.id,
     slug: liveProductSlug(row.name, row.id),
@@ -63,41 +74,184 @@ export function liveProductFromApi(row: PublicProduct, now = Date.now()): Produc
   } satisfies Product;
 }
 
-async function fetchLiveProducts(university: string): Promise<Product[]> {
-  const rows = await api<PublicProduct[]>(`/products?university=${encodeURIComponent(university)}`);
-  const now = Date.now();
-  return rows.map((row) => liveProductFromApi(row, now));
+const enc = encodeURIComponent;
+
+/**
+ * Right after this browser changes the catalogue (a new or edited listing, a review, a
+ * featuring), its catalogue reads skip the CDN copy (up to ~90 s old) for two minutes, so
+ * the change shows here at once. Everyone else sees it when the CDN copy expires.
+ */
+let freshUntil = 0;
+const fresh = () => (Date.now() < freshUntil ? `&fresh=${freshUntil}` : "");
+
+export async function refreshLiveProducts(qc: QueryClient): Promise<void> {
+  freshUntil = Date.now() + 2 * 60_000;
+  await Promise.all(
+    ["catalog", "catalog-categories", "product", "products-lookup"].map((key) =>
+      qc.invalidateQueries({ queryKey: [key] }),
+    ),
+  );
+}
+
+/** What a catalogue view asks for: the products page's filters plus page-specific ones. */
+export interface CatalogFilters extends CatalogQuery {
+  /** Only listings with a valid "was" price. */
+  offers?: boolean | undefined;
+  /** Only listings published in the last 30 days. */
+  recent?: boolean | undefined;
+  /** Only listings featured in the marketplace. */
+  featured?: boolean | undefined;
+}
+
+/** GET /api/catalog's query string; equal filters always give the same string. */
+export function catalogParams(
+  university: string,
+  f: CatalogFilters,
+  page: number,
+  limit: number,
+): string {
+  const p = new URLSearchParams({ university });
+  const q = f.q?.trim();
+  if (q) p.set("q", q);
+  const cats = [...new Set([...(f.cats ?? []), ...(f.category ? [f.category] : [])])];
+  if (cats.length) p.set("cats", cats.join(","));
+  if (f.stores?.length) p.set("stores", f.stores.join(","));
+  if (f.min !== undefined) p.set("min", String(f.min));
+  if (f.max !== undefined) p.set("max", String(f.max));
+  if (f.rating) p.set("rating", String(f.rating));
+  if (f.instock) p.set("instock", "1");
+  if (f.offers) p.set("offers", "1");
+  if (f.recent) p.set("new", "1");
+  if (f.featured) p.set("featured", "1");
+  if (f.sort && f.sort !== "relevance") p.set("sort", f.sort);
+  if (page > 1) p.set("page", String(page));
+  if (limit !== CATALOG_PAGE_SIZE) p.set("limit", String(limit));
+  return p.toString();
+}
+
+/** Dev-only sample listings (`npm run dev` with VITE_SAMPLE_CATALOG=true) for a view. */
+function sampleMatches(f: CatalogFilters): Product[] {
+  if (sampleProducts.length === 0) return [];
+  return filterProducts(sampleProducts, f).filter(
+    (p) =>
+      (!f.offers || p.tags.includes("offer")) &&
+      (!f.recent || p.tags.includes("new")) &&
+      (!f.featured || Boolean(p.featuredIn)),
+  );
 }
 
 /**
- * Re-load a marketplace's listings past the CDN cache (a distinct URL), e.g. right after a
- * seller publishes, so "View product" finds the new listing immediately.
+ * A catalogue view, one page at a time ("Load more" adds the next). Filtering, sorting
+ * and counting happen on the server; while new filters load, the previous results stay.
  */
-export async function refreshLiveProducts(qc: QueryClient, university: string): Promise<void> {
-  const rows = await api<PublicProduct[]>(
-    `/products?university=${encodeURIComponent(university)}&fresh=${Date.now()}`,
-  );
-  const now = Date.now();
-  qc.setQueryData(
-    ["live-products", university],
-    rows.map((row) => liveProductFromApi(row, now)),
-  );
-}
-
-/** Live listings of the current university marketplace (server-filtered). */
-export function useLiveProducts() {
-  const university = useMarketplace();
-  return useQuery({
-    queryKey: ["live-products", university],
-    queryFn: () => fetchLiveProducts(university),
+export function useCatalog(
+  filters: CatalogFilters,
+  opts: { limit?: number; enabled?: boolean; university?: string } = {},
+) {
+  const selected = useMarketplace();
+  const university = opts.university ?? selected;
+  const limit = opts.limit ?? CATALOG_PAGE_SIZE;
+  const key = catalogParams(university, filters, 1, limit);
+  const query = useInfiniteQuery({
+    queryKey: ["catalog", key],
+    queryFn: async ({ pageParam }) => {
+      const page = await api<CatalogPage>(
+        `/catalog?${catalogParams(university, filters, pageParam, limit)}${fresh()}`,
+      );
+      const now = Date.now();
+      return {
+        page: page.page,
+        total: page.total,
+        hasMore: page.has_more,
+        products: page.items.map((row) => liveProductFromApi(row, now)),
+      };
+    },
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
     staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    enabled: opts.enabled ?? true,
   });
+  // Empty outside dev, so `products` keeps the memoised live array's identity.
+  const samples = sampleMatches(filters);
+  const live = useMemo(() => query.data?.pages.flatMap((p) => p.products) ?? [], [query.data]);
+  return {
+    products: samples.length ? [...live, ...samples] : live,
+    total: (query.data?.pages[0]?.total ?? 0) + samples.length,
+    /** First load, nothing to show yet. */
+    isLoading: query.isLoading,
+    /** Showing the previous filters' results while the new ones load. */
+    isRefreshing: query.isPlaceholderData,
+    isError: query.isError,
+    hasMore: query.hasNextPage,
+    loadingMore: query.isFetchingNextPage,
+    loadMore: () => void query.fetchNextPage(),
+    retry: () => void query.refetch(),
+  };
 }
 
-/** Live seller listings (plus the dev-only sample catalogue when enabled). */
-export function useCatalogProducts() {
-  const { data, isLoading } = useLiveProducts();
-  return { products: [...(data ?? []), ...sampleProducts], isLoading };
+export type CatalogView = ReturnType<typeof useCatalog>;
+
+/** One listing, by its link slug: `product` is null when it is unavailable. */
+export function useLiveProduct(
+  slug: string,
+  opts: { enabled?: boolean } = {},
+): {
+  product: Product | null | undefined;
+  isLoading: boolean;
+  isError: boolean;
+  retry: () => void;
+} {
+  const university = useMarketplace();
+  const sample = sampleProducts.find((p) => p.slug === slug);
+  const query = useQuery({
+    queryKey: ["product", university, slug],
+    queryFn: async (): Promise<Product | null> => {
+      try {
+        return liveProductFromApi(
+          await api<PublicProduct>(
+            `/products/by-slug/${enc(slug)}?university=${enc(university)}${fresh()}`,
+          ),
+        );
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    staleTime: 30 * 1000,
+    enabled: (opts.enabled ?? true) && Boolean(slug) && !sample,
+  });
+  if (sample) return { product: sample, isLoading: false, isError: false, retry: () => {} };
+  return {
+    product: query.data,
+    isLoading: query.isLoading,
+    isError: query.isError,
+    retry: () => void query.refetch(),
+  };
+}
+
+/** Today's details of specific listings (a cart), by id; unavailable ones are absent. */
+export function useLiveProductsById(ids: string[]) {
+  const university = useMarketplace();
+  const wanted = [...new Set(ids)].sort().slice(0, PRODUCT_LOOKUP_MAX).join(",");
+  const query = useQuery({
+    queryKey: ["products-lookup", university, wanted],
+    queryFn: async () => {
+      const rows = await api<PublicProduct[]>(
+        `/products/lookup?university=${enc(university)}&ids=${wanted}${fresh()}`,
+      );
+      const now = Date.now();
+      return rows.map((row) => liveProductFromApi(row, now));
+    },
+    staleTime: 30 * 1000,
+    placeholderData: keepPreviousData,
+    enabled: wanted.length > 0,
+  });
+  const byId = useMemo(
+    () => new Map([...sampleProducts, ...(query.data ?? [])].map((p) => [p.id, p])),
+    [query.data],
+  );
+  return { byId, isLoading: query.isLoading };
 }
 
 const categoryByName = (name: string) =>
@@ -133,25 +287,65 @@ export function liveStoreToStore(s: PublicStoreSummary): Store {
 }
 
 /** Approved stores of the current marketplace, plus dev-only samples when enabled. */
-export function useLiveStores() {
+export function useLiveStores(opts: { enabled?: boolean } = {}) {
   const universitySlug = useMarketplace();
   const query = useQuery({
     queryKey: ["live-stores", universitySlug],
     staleTime: 30 * 1000,
     queryFn: async () =>
-      (
-        await api<PublicStoreSummary[]>(`/stores?university=${encodeURIComponent(universitySlug)}`)
-      ).map(liveStoreToStore),
+      (await api<PublicStoreSummary[]>(`/stores?university=${enc(universitySlug)}`)).map(
+        liveStoreToStore,
+      ),
+    enabled: opts.enabled ?? true,
   });
   return { ...query, stores: [...(query.data ?? []), ...sampleStores] };
 }
 
 /** Number of live listings per category slug. */
 export function useCategoryCounts(): Record<string, number> {
-  const { products } = useCatalogProducts();
-  const counts: Record<string, number> = {};
-  for (const p of products) counts[p.categorySlug] = (counts[p.categorySlug] ?? 0) + 1;
-  return counts;
+  const university = useMarketplace();
+  const { data } = useQuery({
+    queryKey: ["catalog-categories", university],
+    queryFn: () =>
+      api<CategoryCount[]>(`/catalog/categories?university=${enc(university)}${fresh()}`),
+    staleTime: 60 * 1000,
+  });
+  return useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of data ?? []) counts[c.category] = c.count;
+    for (const p of sampleProducts) counts[p.categorySlug] = (counts[p.categorySlug] ?? 0) + 1;
+    return counts;
+  }, [data]);
+}
+
+/** `value` once it has stopped changing for `ms`. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/** Listing names containing `term`, for the search bar (asked for once typing pauses). */
+export function useProductSuggestions(term: string, enabled: boolean): string[] {
+  const university = useMarketplace();
+  const q = useSettled(term.trim().toLowerCase().slice(0, 80), 200);
+  const { data } = useQuery({
+    queryKey: ["catalog-suggest", university, q],
+    queryFn: () =>
+      api<CatalogSuggestions>(`/catalog/suggest?university=${enc(university)}&q=${enc(q)}`),
+    staleTime: 60 * 1000,
+    placeholderData: keepPreviousData,
+    enabled: enabled && q.length > 0,
+  });
+  return useMemo(() => {
+    const samples = q
+      ? sampleProducts.filter((p) => p.name.toLowerCase().includes(q)).map((p) => p.name)
+      : [];
+    return [...new Set([...(data?.products ?? []), ...samples])];
+  }, [data, q]);
 }
 
 export interface FeaturedLiveStore {
@@ -167,7 +361,7 @@ export function useFeaturedLiveStores(universitySlug: string) {
     queryKey: ["featured-live-stores", universitySlug],
     staleTime: 30 * 1000,
     queryFn: async (): Promise<FeaturedLiveStore[]> =>
-      api<PublicStore[]>(`/stores/featured?university=${encodeURIComponent(universitySlug)}`),
+      api<PublicStore[]>(`/stores/featured?university=${enc(universitySlug)}`),
   });
 }
 
@@ -176,8 +370,6 @@ export function useLiveStore(id: string) {
   return useQuery({
     queryKey: ["live-store", id, university],
     queryFn: () =>
-      api<PublicStore>(`/stores/${id}?university=${encodeURIComponent(university)}`).catch(
-        () => null,
-      ),
+      api<PublicStore>(`/stores/${id}?university=${enc(university)}`).catch(() => null),
   });
 }

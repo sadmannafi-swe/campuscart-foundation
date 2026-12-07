@@ -1,0 +1,18 @@
+{
+  // catalog.test.ts checks the API's catalogue against the browser's own filter
+  // (src/lib/catalog.ts), so it imports both sides: type-check it with the server's
+  // settings plus what the browser code needs (DOM, Vite types, the @/ aliases).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"],
+    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@/*": ["../src/*"],
+      "@shared/*": ["../shared/*"]
+    }
+  },
+  "include": [],
+  "files": ["./catalog.test.ts"]
+}

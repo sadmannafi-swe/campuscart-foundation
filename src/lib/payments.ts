@@ -21,6 +21,7 @@ import type {
   SubmissionStatus,
 } from "@shared/types";
 import { api, apiDelete, apiPost } from "@/lib/api";
+import { refreshLiveProducts } from "@/lib/liveCatalog";
 
 // ---- Formatting (always Bangladesh time) ------------------------------------------------
 
@@ -198,7 +199,8 @@ export function useFeatureProduct(userId: string | undefined) {
     onSuccess: (data) => {
       qc.setQueryData(["seller-featuring", userId], data);
       void qc.invalidateQueries({ queryKey: ["seller-payments"] });
-      void qc.invalidateQueries({ queryKey: ["live-products"] });
+      // Featured listings changed: refresh this browser's catalogue views.
+      void refreshLiveProducts(qc);
     },
   });
 }

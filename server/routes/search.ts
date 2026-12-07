@@ -3,7 +3,7 @@ import type { ScopedSearchResult } from "../../shared/types";
 import { col } from "../lib/db";
 import { marketplaceParam } from "../lib/http";
 import { optionalUser, sortParam, strParam, textMatch } from "../lib/modules";
-import { marketplaceProducts } from "./public";
+import { marketplaceProducts } from "../lib/catalog";
 import { preownedFilter, preownedToApi } from "./preowned";
 
 /**
