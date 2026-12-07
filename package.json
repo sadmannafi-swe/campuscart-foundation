@@ -14,7 +14,10 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "make-admin": "tsx --env-file-if-exists=.env.local scripts/make-admin.ts",
-    "check:auth-indexes": "tsx --env-file-if-exists=.env.local scripts/check-auth-indexes.ts"
+    "check:auth-indexes": "tsx --env-file-if-exists=.env.local scripts/check-auth-indexes.ts",
+    "db:backup": "tsx --env-file-if-exists=.env.local scripts/db-backup.ts",
+    "db:verify-backup": "tsx scripts/db-verify-backup.ts",
+    "db:restore": "tsx scripts/db-restore.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
