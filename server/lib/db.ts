@@ -582,6 +582,8 @@ export const col = {
   paymentConfig: () => getDb().collection<PaymentConfigDoc>("payment_config"),
   paymentAudit: () => getDb().collection<PaymentAuditDoc>("payment_audit_log"),
   adminAudit: () => getDb().collection<AdminAuditDoc>("admin_audit_log"),
+  apiRateLimits: () =>
+    getDb().collection<{ _id: string; count: number; expires_at: Date }>("api_rate_limits"),
   storeFollows: () => getDb().collection<StoreFollowDoc>("store_follows"),
   billingRuns: () => getDb().collection<{ _id: string; created_at: Date }>("billing_runs"),
 };
@@ -730,6 +732,8 @@ type IndexSpec = {
   unique?: boolean;
   /** Unique only among documents that have this field (used as a lock). */
   partialOn?: string;
+  /** TTL index: documents are deleted this many seconds after the indexed date. */
+  expireAfterSeconds?: number;
 };
 const ix = (collection: string, key: Record<string, 1 | -1>, unique?: boolean): IndexSpec => ({
   collection,
@@ -787,6 +791,8 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("payment_audit_log", { store_id: 1, created_at: -1 }),
   ix("payment_audit_log", { created_at: -1 }),
   ix("admin_audit_log", { created_at: -1 }),
+  // Per-account write counters expire on their own once the window has passed.
+  { collection: "api_rate_limits", key: { expires_at: 1 }, expireAfterSeconds: 0 },
   ix("admin_audit_log", { target_type: 1, target_id: 1, created_at: -1 }),
   ix("store_follows", { user_id: 1, store_id: 1 }, true),
   ix("store_follows", { store_id: 1 }),
@@ -869,6 +875,9 @@ export function ensureIndexes(): Promise<void> {
             ...(s.unique ? { unique: true } : {}),
             ...(s.partialOn
               ? { partialFilterExpression: { [s.partialOn]: { $exists: true } } }
+              : {}),
+            ...(s.expireAfterSeconds !== undefined
+              ? { expireAfterSeconds: s.expireAfterSeconds }
               : {}),
           }),
       ),

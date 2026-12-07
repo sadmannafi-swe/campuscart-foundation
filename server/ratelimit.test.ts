@@ -109,6 +109,44 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
     expect((await signIn("bob@diu.edu.bd", "password123", "192.0.2.52")).status).toBe(200);
   });
 
+  it("caps write actions per account, not per campus IP", async () => {
+    const campusIp = "203.0.113.30";
+    const agentFor = async (email: string) => {
+      const a = request.agent(app);
+      await a
+        .post("/api/auth/sign-up/email")
+        .set("origin", ORIGIN)
+        .set("x-real-ip", campusIp)
+        .send({ email, password: "password123", name: "Writer" });
+      return a;
+    };
+    const sign = (a: ReturnType<typeof request.agent>) =>
+      a.post("/api/uploads/sign").set("origin", ORIGIN).set("x-real-ip", campusIp).send({
+        kind: "product",
+      });
+    const heavy = await agentFor("heavy@diu.edu.bd");
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++) statuses.push((await sign(heavy)).status);
+    expect(statuses.slice(0, 60).every((s) => s !== 429)).toBe(true);
+    const blocked = await sign(heavy);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers["retry-after"])).toBeGreaterThan(0);
+    // A classmate behind the same campus IP is unaffected.
+    const classmate = await agentFor("classmate@diu.edu.bd");
+    expect((await sign(classmate)).status).not.toBe(429);
+    // Anonymous writes aren't counted here (the route answers 401 itself).
+    expect(
+      (await request(app).post("/api/uploads/sign").set("origin", ORIGIN).send({})).status,
+    ).toBe(401);
+    // Counters carry an expiry and a TTL index removes them.
+    const counters = client.db(dbName).collection("api_rate_limits");
+    expect(await counters.findOne({}, { sort: { expires_at: 1 } })).toMatchObject({
+      expires_at: expect.any(Date),
+    });
+    const ttl = (await counters.indexes()).find((i) => i.key["expires_at"] === 1);
+    expect(ttl?.expireAfterSeconds).toBe(0);
+  });
+
   it("limits password-reset e-mails per address", async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 6; i++) {

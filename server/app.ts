@@ -5,6 +5,7 @@ import { getAuth, googleConfig, trustedOrigins } from "./lib/auth";
 import { reportConfigIssues } from "./lib/config";
 import { databaseMisconfigured, ensureIndexes } from "./lib/db";
 import { dbStatus } from "./lib/health";
+import { userWriteLimits } from "./lib/userRateLimit";
 import { errorHandler, STATIC_CDN_CACHE } from "./lib/http";
 import { UNIVERSITIES } from "../shared/universities";
 import { processEmailOutbox } from "./lib/outbox";
@@ -98,6 +99,7 @@ export function createApp() {
     res.set("cache-control", "no-store");
     next();
   });
+  app.use("/api", userWriteLimits);
 
   const cron = async (req: Request, res: Response) => {
     if (!cronAuthorized(req)) return res.status(401).json({ error: "Unauthorized" });
