@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ImagePicker } from "@/components/common/ImagePicker";
 import { SignInMethods } from "@/components/auth/SignInMethods";
+import { DeleteAccount } from "@/components/auth/DeleteAccount";
 import { FollowedStores } from "@/components/stores/FollowedStores";
 import { apiPatch } from "@/lib/api";
 import { useAuth, type BuyerProfile } from "@/lib/auth";
@@ -277,6 +278,8 @@ function AccountPage() {
               <LogOut className="mr-2 size-4" aria-hidden="true" />
               Sign out
             </Button>
+
+            <DeleteAccount />
           </div>
         </div>
       </div>

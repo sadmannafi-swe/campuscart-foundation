@@ -26,7 +26,11 @@ import { followsRouter } from "./routes/follows";
 import { runBillingSweep } from "./lib/billing";
 import { logError } from "./lib/log";
 
-/** /api/auth/admin/* in any spelling (case, repeated slashes, percent-encoding). */
+/**
+ * Better Auth endpoints that are closed over HTTP, in any spelling (case, repeated
+ * slashes, dot segments, percent-encoding): its admin API, and account deletion
+ * (which goes through POST /api/me/delete and its safety checks instead).
+ */
 export function isBlockedAuthPath(path: string): boolean {
   let decoded = path;
   try {
@@ -35,7 +39,7 @@ export function isBlockedAuthPath(path: string): boolean {
   } catch {
     return true; // malformed encoding: refuse rather than guess
   }
-  return /^\/api\/auth\/admin(\/|$)/i.test(
+  return /^\/api\/auth\/(admin|delete-user)(\/|$)/i.test(
     decoded.replace(/\/{2,}/g, "/").replace(/\/\.(?=\/|$)/g, ""),
   );
 }

@@ -6,7 +6,9 @@ import { assertOwnPrivateId, signedPrivateUrl, signUpload } from "../lib/cloudin
 import { fromNodeHeaders } from "better-auth/node";
 import { getAuth, googleConfig } from "../lib/auth";
 import { col, getDb, toApi } from "../lib/db";
-import { badRequest, me, parse, requireUser } from "../lib/http";
+import { isAPIError } from "better-auth/api";
+import { accountDeletionBlocker } from "../lib/accountDeletion";
+import { badRequest, HttpError, loadAuth, me, parse, requireUser } from "../lib/http";
 import { savePersonalDetails } from "../lib/profile";
 
 export const accountRouter = Router();
@@ -30,6 +32,63 @@ accountRouter.get("/me", async (req, res) => {
     student_id: (doc?.["studentId"] as string) || null,
   };
   res.json(profile);
+});
+
+/** Accounts without a password prove it's them with a sign-in this recent. */
+export const DELETE_FRESH_SIGN_IN_MS = 15 * 60 * 1000;
+
+/**
+ * Delete the signed-in account. Needs the password (or, for Google-only accounts,
+ * a sign-in from the last 15 minutes) and the word DELETE. Refused while the
+ * account still has a store, orders in progress or an admin role. Better Auth does
+ * the deletion (and calls the cleanup in lib/accountDeletion.ts first).
+ */
+accountRouter.post("/me/delete", async (req, res) => {
+  const u = me(req);
+  const body = parse(
+    z.object({
+      confirm: z.literal("DELETE", { errorMap: () => ({ message: "Type DELETE to confirm." }) }),
+      password: z.string().max(128).optional(),
+    }),
+    req.body,
+  );
+  const blocker = await accountDeletionBlocker(u.id);
+  if (blocker) throw new HttpError(409, blocker, "ACCOUNT_DELETION_BLOCKED");
+
+  const methods = await signInMethods(u.id);
+  if (methods.password && !body.password)
+    throw new HttpError(400, "Enter your password to delete your account.", "PASSWORD_REQUIRED");
+  if (!methods.password) {
+    const auth = await loadAuth(req);
+    if (!auth || Date.now() - auth.signedInAt.getTime() > DELETE_FRESH_SIGN_IN_MS)
+      throw new HttpError(
+        401,
+        "For security, sign in again, then delete your account within 15 minutes.",
+        "REAUTH_REQUIRED",
+      );
+  }
+
+  try {
+    const { headers } = await getAuth().api.deleteUser({
+      body: methods.password ? { password: body.password } : {},
+      headers: fromNodeHeaders(req.headers),
+      returnHeaders: true,
+    });
+    // Better Auth expires the session cookies on this response.
+    const cookies = headers.getSetCookie();
+    if (cookies.length > 0) res.setHeader("set-cookie", cookies);
+  } catch (err) {
+    if (!isAPIError(err)) throw err;
+    const code = String((err.body as { code?: unknown } | undefined)?.code ?? "");
+    if (code === "INVALID_PASSWORD") throw new HttpError(400, "Incorrect password.", code);
+    if (code === "SESSION_EXPIRED")
+      throw new HttpError(401, "For security, please sign in again.", "REAUTH_REQUIRED");
+    throw new HttpError(
+      err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500,
+      err.message || "Your account could not be deleted. Please try again.",
+    );
+  }
+  res.json({ ok: true });
 });
 
 /** How this account can sign in. Google and e-mail/password resolve to the same user. */

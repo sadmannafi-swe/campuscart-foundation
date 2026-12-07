@@ -5,6 +5,7 @@ import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { admin } from "better-auth/plugins";
 import { renderPasswordResetEmail, renderVerifyEmail } from "../../shared/email/authEmails";
 import { getClient, getDb } from "./db";
+import { accountDeletionBlocker, scrubUserData } from "./accountDeletion";
 import { loginGuardAfter, loginGuardBefore } from "./loginGuard";
 import { isMailConfigured, sendMail, siteUrl } from "./mailer";
 
@@ -79,6 +80,15 @@ function createAuth() {
       },
     },
     user: {
+      // Only through POST /api/me/delete (the HTTP endpoint itself is closed in app.ts).
+      deleteUser: {
+        enabled: true,
+        beforeDelete: async (user) => {
+          const blocker = await accountDeletionBlocker(user.id);
+          if (blocker) throw new APIError("BAD_REQUEST", { message: blocker });
+          await scrubUserData(user.id, user.email);
+        },
+      },
       additionalFields: {
         phone: { type: "string", required: false, defaultValue: "", input: true },
         department: { type: "string", required: false, defaultValue: "", input: true },
