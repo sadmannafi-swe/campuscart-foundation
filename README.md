@@ -175,6 +175,27 @@ seller submits — only an admin's confirmation does that.
 Collections: `platform_invoices`, `payment_submissions`, `featured_promotions`,
 `payment_config`, `payment_audit_log`, `billing_runs`.
 
+## Security notes
+
+- **Preview isolation:** a Preview deployment must set `MONGODB_DB` to a database other than
+  `campuscart`, or every API request answers 503 (it never falls back to production data).
+- **Health:** `/api/health` is public and shows only `ok`/`db`; integration details are at
+  `/api/admin/health` (admins only).
+- **Content-Security-Policy:** generated at build time (`scripts/csp.mjs`); the inline theme
+  script is allowed by hash. New external hosts (scripts, API calls, iframes) must be added there.
+- **Uploads:** signatures include an image-format allowlist (no SVG/PDF); student-ID photos are
+  signed one at a time on request (`/api/admin/applications/:storeId/student-id-photo`).
+- **Write limits:** per signed-in account, never per IP (campuses share one address) — see
+  `server/lib/userRateLimit.ts`. Over the limit the API answers 429 with `Retry-After`.
+- **Admin audit log:** moderation, featuring, events and student-ID photo views go to
+  `admin_audit_log` (`GET /api/admin/audit`); store status and payments to `payment_audit_log`.
+- **Payments:** an order can't be marked delivered while its bKash/Nagad payment awaits
+  verification; buyers can't self-cancel after payment is verified; confirming less than an
+  invoice's amount requires a note.
+- **Known, accepted:** `zod` 3 has a memory-exhaustion advisory fixed only in zod 4 (a major
+  upgrade, pending a compatibility review). Request bodies are capped at 200 KB before
+  validation, which bounds it.
+
 ## Brand images
 
 Put the logo files in `public/brand/`: `campuscart-logo.png`,
