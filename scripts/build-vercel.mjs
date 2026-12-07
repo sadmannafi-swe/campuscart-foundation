@@ -3,8 +3,9 @@
 //   .vercel/output/functions/api.func ← bundled Express app (Node.js)
 // All /api/* requests go to the function; everything else falls back to index.html.
 import { build } from "esbuild";
-import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { buildCsp } from "./csp.mjs";
 
 const FUNCTION_REGION = "bom1";
 
@@ -14,6 +15,7 @@ const fn = path.join(out, "functions/api.func");
 await rm(out, { recursive: true, force: true });
 await mkdir(fn, { recursive: true });
 await cp("dist", path.join(out, "static"), { recursive: true });
+const csp = buildCsp(await readFile("dist/index.html", "utf8"));
 
 await build({
   entryPoints: ["server/vercel.ts"],
@@ -83,6 +85,8 @@ await writeFile(
             "referrer-policy": "strict-origin-when-cross-origin",
             "permissions-policy": "camera=(), microphone=(), geolocation=()",
             "strict-transport-security": "max-age=63072000; includeSubDomains",
+            "content-security-policy": csp,
+            "cross-origin-opener-policy": "same-origin-allow-popups",
           },
           continue: true,
         },
