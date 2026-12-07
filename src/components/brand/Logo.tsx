@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { BrandImage } from "@/components/brand/BrandImage";
 import { Wordmark } from "@/components/brand/BloomMark";
-import { brandAssets } from "@/lib/brand";
+import { brandAssets, LOGO_ALT } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 
 interface LogoProps {
@@ -41,7 +41,7 @@ export function Logo({ className, size = "md", asLink = true }: LogoProps) {
         fallback="CampusCart"
         fallbackNode={<Wordmark campus="DIU" />}
         src={brandAssets.logo}
-        alt="DIU CampusCart — Your Campus. Your Marketplace."
+        alt={LOGO_ALT}
         className={cn("cc-logo-base w-auto object-contain dark:hidden", sizes[size], className)}
         width={512}
         height={512}
@@ -50,7 +50,7 @@ export function Logo({ className, size = "md", asLink = true }: LogoProps) {
         fallback="CampusCart"
         fallbackNode={<Wordmark campus="DIU" />}
         src={brandAssets.logoDark}
-        alt="DIU CampusCart — Your Campus. Your Marketplace."
+        alt={LOGO_ALT}
         className={cn(
           "cc-logo-base hidden w-auto object-contain dark:block",
           sizes[size],

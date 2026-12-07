@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { categories } from "@/data/marketplace";
 import { useAuth } from "@/lib/auth";
+import { HEADER_CLASS, HEADER_ROW_CLASS, HEADER_SEARCH_ROW_CLASS } from "@/lib/layoutClasses";
 import { useCategoryCounts } from "@/lib/liveCatalog";
 import { useUnreadChatTotal } from "@/lib/chat";
 import { useNotifications } from "@/lib/notifications";
@@ -69,12 +70,9 @@ export function Header() {
   const navigate = useNavigate();
 
   return (
-    <header
-      style={{ viewTransitionName: "site-header" }}
-      className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-md supports-backdrop-filter:bg-background/75"
-    >
+    <header style={{ viewTransitionName: "site-header" }} className={HEADER_CLASS}>
       <div className="container-page">
-        <div className="grid h-14 grid-cols-[auto_1fr_auto] items-center gap-3 lg:h-16 lg:gap-6">
+        <div className={HEADER_ROW_CLASS}>
           <Logo size="sm" className="lg:h-10" />
 
           <div className="hidden min-w-0 lg:block">
@@ -309,7 +307,7 @@ export function Header() {
           </div>
         </div>
 
-        <div className="pb-2.5 lg:hidden">
+        <div className={HEADER_SEARCH_ROW_CLASS}>
           <SearchBar
             placeholder="Search products, stores..."
             autoFocus={mobileSearchOpen}

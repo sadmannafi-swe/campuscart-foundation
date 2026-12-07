@@ -3,6 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Search, Store as StoreIcon, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { categories } from "@/data/marketplace";
+import { SEARCH_BAR_CLASS, SEARCH_FIELD_CLASS, SEARCH_INPUT_CLASS } from "@/lib/layoutClasses";
 import { useLiveStores, useProductSuggestions } from "@/lib/liveCatalog";
 import type { Store } from "@/lib/types";
 
@@ -178,7 +179,7 @@ export function SearchBar({
   const showDropdown = open && (value.trim() ? suggestions.length > 0 : true);
 
   return (
-    <div ref={containerRef} className={cn("relative w-full", className)}>
+    <div ref={containerRef} className={cn(SEARCH_BAR_CLASS, className)}>
       <form role="search" autoComplete="off" onSubmit={handleSubmit} className="w-full">
         <label htmlFor={inputId} className="sr-only">
           Search CampusCart
@@ -186,10 +187,7 @@ export function SearchBar({
 
         <div
           data-focused={focused}
-          className={cn(
-            "sb-field relative flex items-center rounded-full border border-border bg-surface transition-[border-color,box-shadow] duration-200",
-            focused && "border-transparent ring-4 ring-bloom/25",
-          )}
+          className={cn(SEARCH_FIELD_CLASS, focused && "border-transparent ring-4 ring-bloom/25")}
         >
           <Search
             className="sb-icon pointer-events-none absolute left-3.5 size-4 text-muted-foreground"
@@ -231,10 +229,7 @@ export function SearchBar({
               if (e.key === "Escape") setOpen(false);
             }}
             placeholder={placeholder ?? "Search products, stores or categories"}
-            className={cn(
-              "h-10 w-full rounded-full bg-transparent pl-10 pr-24 text-base outline-none placeholder:text-muted-foreground md:text-sm",
-              hint !== null && "placeholder:text-transparent",
-            )}
+            className={cn(SEARCH_INPUT_CLASS, hint !== null && "placeholder:text-transparent")}
           />
 
           <button

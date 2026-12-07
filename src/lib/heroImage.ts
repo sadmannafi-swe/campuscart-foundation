@@ -25,3 +25,6 @@ export const HERO_SIZES =
 export const HERO_FALLBACK = "/brand/diu-campus-banner.jpg";
 export const HERO_WIDTH = 1600;
 export const HERO_HEIGHT = 960;
+export const HERO_ALT = "Daffodil International University campus";
+/** hero-pan: the photo is taller than the banner and pans slowly (styles.css). */
+export const HERO_PHOTO_CLASS = "hero-photo hero-pan size-full object-cover";

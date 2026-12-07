@@ -1072,6 +1072,26 @@ html[data-theme-switch] header {
     object-position: 50% 45%;
   }
 }
+/* Prerendered home page (diu.html, src/lib/homeFirstPaint.ts): the static header and
+   banner hold still until React replaces them. html[data-first-paint] tells the app's
+   banner that it is already on screen, so it skips its entrance and only drifts, pans
+   and shines. :where() keeps these rules no more specific than the ones they replace. */
+[data-prerendered] *,
+[data-prerendered] *::before,
+[data-prerendered] *::after {
+  animation: none !important;
+}
+:where(html[data-first-paint]) .hero-banner {
+  animation: none;
+}
+:where(html[data-first-paint]) .hero-banner .hero-photo {
+  animation: hero-drift 24s ease-in-out 1100ms infinite alternate;
+}
+:where(html[data-first-paint]) .hero-banner .hero-photo.hero-pan {
+  animation:
+    hero-drift 24s ease-in-out 1100ms infinite alternate,
+    hero-pan 16s ease-in-out 1100ms infinite alternate;
+}
 
 /* ---- Homepage shortcut tiles: per-tile animated icons and scenes ------------- */
 /* Loops are slow and small; hover (or press) makes them livelier. SVG parts animate
@@ -1757,6 +1777,14 @@ html[data-theme-switch] header {
 }
 .cc-logo-intro[data-anim="on"] .cc-logo-base {
   animation: cc-logo-word 800ms 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* A visit that started on the prerendered home page (src/lib/homeFirstPaint.ts) already
+   showed the logo: no entrance, only the usual slow turns (hover still works). */
+:where(html[data-first-paint]) .cc-logo-intro[data-anim="on"] .cc-logo-flower {
+  animation: cc-flower-turn 9s 3s infinite;
+}
+:where(html[data-first-paint]) .cc-logo-intro[data-anim="on"] .cc-logo-base {
+  animation: none;
 }
 @media (hover: hover) {
   .cc-logo:hover .cc-logo-flower,

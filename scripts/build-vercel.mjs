@@ -1,7 +1,9 @@
 // Packages the Vite SPA + Express API in Vercel's Build Output API v3 format:
 //   .vercel/output/static/            ← dist/ (SPA)
 //   .vercel/output/functions/api.func ← bundled Express app (Node.js)
-// All /api/* requests go to the function; everything else falls back to index.html.
+// All /api/* requests go to the function; / and /diu get diu.html (index.html with the
+// home page's first paint, src/lib/homeFirstPaint.ts); everything else falls back to
+// index.html.
 import { build } from "esbuild";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +18,9 @@ await rm(out, { recursive: true, force: true });
 await mkdir(fn, { recursive: true });
 await cp("dist", path.join(out, "static"), { recursive: true });
 const csp = buildCsp(await readFile("dist/index.html", "utf8"));
+// One CSP header serves both pages, so diu.html must carry the same inline scripts.
+if (buildCsp(await readFile("dist/diu.html", "utf8")) !== csp)
+  throw new Error("dist/diu.html and dist/index.html must have the same inline scripts");
 
 await build({
   entryPoints: ["server/vercel.ts"],
@@ -102,6 +107,8 @@ await writeFile(
           continue: true,
         },
         { src: "^/api(/.*)?$", dest: "/api" },
+        // The home page, with its header and banner already in the HTML.
+        { src: "^/(diu/?)?$", dest: "/diu.html" },
         { handle: "filesystem" },
         { src: "^/(.*)$", dest: "/index.html" },
       ],

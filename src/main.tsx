@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
+import { FIRST_PAINT_ATTR } from "./lib/firstPaintFlag";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -34,8 +35,17 @@ declare module "@tanstack/react-router" {
   }
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <RouterProvider router={router} />
-  </StrictMode>,
-);
+const root = createRoot(document.getElementById("root")!);
+const render = () =>
+  root.render(
+    <StrictMode>
+      <RouterProvider router={router} />
+    </StrictMode>,
+  );
+// The home page arrives with a prerendered header and banner in #root (diu.html,
+// src/lib/homeFirstPaint.ts), which React's first render replaces. So there, render once
+// the page's code has loaded: rendering earlier would blank them while it downloads.
+// Every other page starts empty and renders at once, which splits the startup work into
+// shorter tasks.
+if (document.documentElement.hasAttribute(FIRST_PAINT_ATTR)) void router.load().finally(render);
+else render();
