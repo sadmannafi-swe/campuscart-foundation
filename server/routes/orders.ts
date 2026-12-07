@@ -362,18 +362,33 @@ ordersRouter.get("/orders", async (req, res) => {
 });
 
 ordersRouter.post("/orders/:id/cancel", async (req, res) => {
-  const order = await col
-    .orders()
-    .findOneAndUpdate(
-      { _id: req.params["id"], buyer_id: me(req).id, status: "confirmed" },
-      { $set: { status: "cancelled", updated_at: new Date() } },
-      { returnDocument: "after" },
-    );
-  if (!order)
+  const order = await col.orders().findOneAndUpdate(
+    {
+      _id: req.params["id"],
+      buyer_id: me(req).id,
+      status: "confirmed",
+      // Once the seller has confirmed receiving the money, cancelling is the
+      // seller's call (they arrange the refund).
+      "payment.status": { $ne: "verified" },
+    },
+    { $set: { status: "cancelled", updated_at: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (!order) {
+    const existing = await col
+      .orders()
+      .findOne({ _id: String(req.params["id"] ?? ""), buyer_id: me(req).id });
+    if (existing?.status === "confirmed" && existing.payment?.status === "verified") {
+      throw new HttpError(
+        409,
+        "Your payment was already confirmed by the seller. Message the seller to cancel and arrange a refund.",
+      );
+    }
     throw new HttpError(
       409,
       "Only confirmed orders can be cancelled. Delivered or cancelled orders can't change.",
     );
+  }
   await restockOrder(order);
   await notifyStatusChange(order, "cancelled");
   res.json(orderToApi(order));

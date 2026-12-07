@@ -184,7 +184,12 @@ function OrdersPage() {
                     </div>
                   </div>
                   <OrderPaymentInfo order={order} />
-                  {order.status === "confirmed" && (
+                  {order.status === "confirmed" && order.payment?.status === "verified" && (
+                    <p className="mt-3 text-right text-xs text-muted-foreground">
+                      Payment confirmed — message the seller to cancel and arrange a refund.
+                    </p>
+                  )}
+                  {order.status === "confirmed" && order.payment?.status !== "verified" && (
                     <div className="mt-3 flex justify-end">
                       <Button
                         size="sm"

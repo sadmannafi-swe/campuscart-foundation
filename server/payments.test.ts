@@ -417,7 +417,16 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
   });
 
   it("admin confirms C (paid) and rejects B with a reason; B corrects and resubmits", async () => {
+    // Accepting less than the bill needs a written reason; nothing changes without one.
     let r = await post(admin, `/api/admin/payments/submissions/${subC}/confirm`, {
+      verified_amount: 99,
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/less than the expected/);
+    expect((await db.col.paymentSubmissions().findOne({ _id: subC }))?.status).toBe(
+      "pending_verification",
+    );
+    r = await post(admin, `/api/admin/payments/submissions/${subC}/confirm`, {
       verified_amount: 100,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);

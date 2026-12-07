@@ -743,7 +743,8 @@ function SubmissionCard({
           />
           {Number(amount) < s.expected_amount && (
             <p className="text-xs text-destructive">
-              Less than the expected {formatPrice(s.expected_amount)} — consider rejecting instead.
+              Less than the expected {formatPrice(s.expected_amount)} — reject it, or add a note
+              explaining why you accept it.
             </p>
           )}
           <Textarea
@@ -755,7 +756,11 @@ function SubmissionCard({
           <div className="flex gap-2">
             <Button
               size="sm"
-              disabled={confirm.isPending || amount === ""}
+              disabled={
+                confirm.isPending ||
+                amount === "" ||
+                (Number(amount) < s.expected_amount && !text.trim())
+              }
               onClick={() =>
                 confirm.mutate(
                   { id: s.id, verified_amount: Number(amount), note: text.trim() || undefined },

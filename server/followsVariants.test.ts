@@ -754,11 +754,22 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(
         (await post(buyer, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" })).status,
       ).not.toBe(200);
-      let r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" });
+      // Goods can't be marked delivered while the payment is unchecked.
+      let r = await post(seller, `/api/seller/orders/${paidOrder}/status`, { status: "delivered" });
+      expect(r.status).toBe(409);
+      expect(r.body.error).toMatch(/Verify or reject/);
+      r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body.payment.status).toBe("verified");
       r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "reject" });
       expect(r.status).toBe(409);
+      // Once the money is confirmed the buyer can't cancel on their own.
+      r = await post(buyer, `/api/orders/${paidOrder}/cancel`);
+      expect(r.status).toBe(409);
+      expect(r.body.error).toMatch(/Message the seller/);
+      expect((await db.col.orders().findOne({ _id: paidOrder }))?.status).toBe("confirmed");
+      r = await post(seller, `/api/seller/orders/${paidOrder}/status`, { status: "delivered" });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
     });
   });
 

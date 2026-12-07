@@ -430,9 +430,21 @@ sellerRouter.post("/orders/:id/status", async (req, res) => {
   if (!canMoveOrder(current, next)) {
     throw new HttpError(409, `This order is already ${current} and cannot be changed`);
   }
-  // Compare-and-set so two tabs can't race each other.
+  // An online payment must be checked before the goods are handed over.
+  if (next === "delivered" && order.payment?.status === "pending_verification") {
+    throw new HttpError(
+      409,
+      "Verify or reject the buyer's bKash/Nagad payment before marking this order delivered",
+    );
+  }
+  // Compare-and-set so two tabs can't race each other (and a payment submitted
+  // meanwhile can't slip past the check above).
   const updated = await col.orders().findOneAndUpdate(
-    { _id: order._id, status: order.status },
+    {
+      _id: order._id,
+      status: order.status,
+      ...(next === "delivered" ? { "payment.status": { $ne: "pending_verification" } } : {}),
+    },
     {
       $set: {
         status: next,

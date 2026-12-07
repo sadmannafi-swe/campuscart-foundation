@@ -1048,6 +1048,12 @@ adminPaymentsRouter.post("/submissions/:id/confirm", async (req, res) => {
         { session, returnDocument: "after" },
       );
       if (!sub) throw new HttpError(409, "This payment is no longer waiting for verification.");
+      // Accepting less than the bill needs a written reason (kept in the audit log).
+      if (money(body.verified_amount) < money(sub.expected_amount) && !body.note) {
+        throw badRequest(
+          `Received less than the expected ৳${money(sub.expected_amount)}. Reject it, or add a note explaining why you accept it.`,
+        );
+      }
       if (sub.type === "platform_fee") {
         const inv = await col.invoices().findOneAndUpdate(
           { _id: sub.invoice_id!, status: "submitted", payment_submission_id: sub._id },
