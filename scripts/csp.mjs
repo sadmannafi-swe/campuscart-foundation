@@ -17,8 +17,9 @@ export function buildCsp(html) {
     "default-src 'self'",
     ["script-src 'self'", ...inlineScriptHashes(html)].join(" "),
     // Radix/recharts set inline styles; styles cannot run script.
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
+    "style-src 'self' 'unsafe-inline'",
+    // Fonts are self-hosted (src/assets/fonts).
+    "font-src 'self'",
     // Product and avatar photos come from Cloudinary; older listings may use other
     // https hosts, and images cannot execute script.
     "img-src 'self' data: blob: https:",
