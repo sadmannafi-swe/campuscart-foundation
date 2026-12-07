@@ -26,6 +26,20 @@ import { followsRouter } from "./routes/follows";
 import { runBillingSweep } from "./lib/billing";
 import { logError } from "./lib/log";
 
+/** /api/auth/admin/* in any spelling (case, repeated slashes, percent-encoding). */
+export function isBlockedAuthPath(path: string): boolean {
+  let decoded = path;
+  try {
+    for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(decoded); i++)
+      decoded = decodeURIComponent(decoded);
+  } catch {
+    return true; // malformed encoding: refuse rather than guess
+  }
+  return /^\/api\/auth\/admin(\/|$)/i.test(
+    decoded.replace(/\/{2,}/g, "/").replace(/\/\.(?=\/|$)/g, ""),
+  );
+}
+
 function cronAuthorized(req: Request): boolean {
   const secret = process.env["CRON_SECRET"];
   if (!secret || secret.length < 16) return false;
@@ -93,7 +107,15 @@ export function createApp() {
         "Password reset by e-mail isn't available yet. Please contact CampusCart support to recover your account.",
     });
   });
-  app.all("/api/auth/*splat", (req, res) => toNodeHandler(getAuth())(req, res));
+  // Better Auth's own admin endpoints (impersonation, role changes, bans, user
+  // removal) are closed: the console doesn't use them, and admin actions go through
+  // /api/admin, where they are audited and need a recent sign-in. Server code can
+  // still call auth.api.* directly. The check normalises case, repeated slashes and
+  // percent-encoding so no spelling of the path slips through.
+  app.all("/api/auth/*splat", (req, res) => {
+    if (isBlockedAuthPath(req.path)) return res.status(404).json({ error: "Not found" });
+    return toNodeHandler(getAuth())(req, res);
+  });
 
   app.use(express.json({ limit: "200kb" }));
 

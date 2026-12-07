@@ -333,9 +333,10 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     await users().updateOne({ email: "boss@diu.edu.bd" }, { $set: { emailVerified: true } });
     expect((await boss.get("/api/admin/access")).status).toBe(200);
     expect((await users().findOne({ email: "boss@diu.edu.bd" }))?.["role"]).toBe("admin");
-    // Better Auth admin endpoints never return the private student ID.
+    // Better Auth's admin endpoints are closed altogether (they could list users,
+    // change roles or impersonate); admin actions go through /api/admin instead.
     const list = await boss.get("/api/auth/admin/list-users");
-    expect(list.status).toBe(200);
+    expect(list.status).toBe(404);
     expect(JSON.stringify(list.body)).not.toContain("221-15-0101");
     expect(JSON.stringify(list.body)).not.toContain("studentId");
   });

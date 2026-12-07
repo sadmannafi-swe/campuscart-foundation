@@ -18,7 +18,8 @@ import {
 } from "../lib/http";
 
 export const chatRouter = Router();
-chatRouter.use(requireUser);
+// Sign-in applies to this router's own paths only, so unknown /api paths answer 404.
+chatRouter.use("/chat", requireUser);
 
 async function participantConversation(id: string, userId: string): Promise<ConversationDoc> {
   const c = await col.conversations().findOne({ _id: id });

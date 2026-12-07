@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, EyeOff, Loader2, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, EyeOff, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import type { AdminApplication, AdminOrder, StoreOrderSummary } from "@shared/types";
@@ -10,7 +10,7 @@ import { storeStatusMeta, useUniversities, type StoreStatus } from "@/lib/seller
 import { cn } from "@/lib/utils";
 import { CampusModeration } from "@/components/admin/CampusModeration";
 import { EventManager } from "@/components/admin/EventManager";
-import { useAuth } from "@/lib/auth";
+import { AdminGate } from "@/components/admin/AdminGate";
 import { formatPrice } from "@/lib/format";
 import { orderStatusMeta, shortOrderId } from "@/lib/orders";
 import { useImageFallback } from "@/lib/useImageFallback";
@@ -51,48 +51,11 @@ const tabs: Array<{ id: StoreStatus; label: string }> = [
 ];
 
 function AdminPage() {
-  const { user, loading } = useAuth();
-  const access = useQuery({
-    queryKey: ["admin-access", user?.id],
-    enabled: !!user,
-    retry: false,
-    queryFn: () => api<{ isAdmin: boolean }>("/admin/access"),
-  });
-
-  if (loading || (user && access.isLoading)) {
-    return (
-      <div className="grid min-h-screen place-items-center">
-        <Loader2 className="size-6 animate-spin text-primary" />
-      </div>
-    );
-  }
-
-  if (!user || !access.data?.isAdmin) {
-    return (
-      <div className="grid min-h-screen place-items-center px-4">
-        <div className="card-surface max-w-sm p-6 text-center">
-          <ShieldCheck className="mx-auto size-10 text-primary" aria-hidden="true" />
-          <h1 className="mt-3 text-base font-semibold">Admin access only</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {user
-              ? "Your account is not a CampusCart administrator."
-              : "Log in with your CampusCart administrator account to continue."}
-          </p>
-          <Button asChild className="mt-4 w-full">
-            {user ? (
-              <Link to="/">Back to CampusCart</Link>
-            ) : (
-              <Link to="/auth" search={{ mode: "login" }}>
-                Log in
-              </Link>
-            )}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  return <AdminConsole />;
+  return (
+    <AdminGate>
+      <AdminConsole />
+    </AdminGate>
+  );
 }
 
 function AdminConsole() {

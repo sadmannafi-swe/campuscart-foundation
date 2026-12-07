@@ -11,6 +11,8 @@ export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Machine-readable reason, returned as `code` next to `error`. */
+    public code?: string,
   ) {
     super(message);
   }
@@ -38,14 +40,35 @@ declare module "express-serve-static-core" {
   }
 }
 
+export interface AuthState {
+  user: SessionUser;
+  /** When this sign-in happened (Better Auth never moves it on refresh). */
+  signedInAt: Date;
+}
+
+/** One session lookup per request, however many middlewares ask. */
+const authByRequest = new WeakMap<Request, Promise<AuthState | null>>();
+
+export function loadAuth(req: Request): Promise<AuthState | null> {
+  let pending = authByRequest.get(req);
+  if (!pending) {
+    // Always validate against the database (not the cookie cache), so sign-out
+    // elsewhere, password resets and bans take effect immediately.
+    pending = getAuth()
+      .api.getSession({
+        headers: fromNodeHeaders(req.headers),
+        query: { disableCookieCache: true },
+      })
+      .then((s) =>
+        s?.user ? { user: s.user as SessionUser, signedInAt: new Date(s.session.createdAt) } : null,
+      );
+    authByRequest.set(req, pending);
+  }
+  return pending;
+}
+
 export async function loadSession(req: Request): Promise<SessionUser | null> {
-  // Always validate against the database (not the 5-minute cookie cache), so
-  // sign-out elsewhere, password resets and bans take effect immediately.
-  const session = await getAuth().api.getSession({
-    headers: fromNodeHeaders(req.headers),
-    query: { disableCookieCache: true },
-  });
-  return (session?.user as SessionUser | undefined) ?? null;
+  return (await loadAuth(req))?.user ?? null;
 }
 
 export async function requireUser(req: Request, _res: Response, next: NextFunction) {
@@ -73,21 +96,36 @@ function adminEmails(): string[] {
  * Admin = role "admin" in the database. E-mails listed in ADMIN_EMAILS are
  * promoted on first visit, but only once their e-mail address is verified.
  */
+/**
+ * Admin actions need a sign-in from the last 12 hours. Everyone else keeps the
+ * normal 30-day session; a stolen or forgotten admin session stops being useful
+ * for the admin console after half a day.
+ */
+export const ADMIN_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
 export async function requireAdmin(req: Request, _res: Response, next: NextFunction) {
-  const user = req.user ?? (await loadSession(req));
-  if (!user) throw new HttpError(401, "Please log in to continue");
+  const auth = await loadAuth(req);
+  if (!auth) throw new HttpError(401, "Please log in to continue");
+  const user = auth.user;
   req.user = user;
   const _id = ObjectId.isValid(user.id) ? new ObjectId(user.id) : user.id;
   const record = await col
     .users()
     .findOne({ _id } as never, { projection: { role: 1, email: 1, emailVerified: 1 } });
-  if (record?.["role"] === "admin") return next();
+  let isAdmin = record?.["role"] === "admin";
   const email = String(record?.["email"] ?? "").toLowerCase();
-  if (record?.["emailVerified"] === true && email && adminEmails().includes(email)) {
+  if (!isAdmin && record?.["emailVerified"] === true && email && adminEmails().includes(email)) {
     await col.users().updateOne({ _id } as never, { $set: { role: "admin" } });
-    return next();
+    isAdmin = true;
   }
-  throw forbidden("Admin access only");
+  if (!isAdmin) throw forbidden("Admin access only");
+  if (Date.now() - auth.signedInAt.getTime() > ADMIN_SESSION_MAX_AGE_MS)
+    throw new HttpError(
+      401,
+      "For security, please sign in again to use the admin console.",
+      "ADMIN_REAUTH_REQUIRED",
+    );
+  return next();
 }
 
 export function parse<T extends ZodTypeAny>(schema: T, value: unknown): z.infer<T> {
@@ -150,7 +188,10 @@ export function zodMessage(err: ZodError): string {
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   // An error must never be cached, even if the route had already chosen a CDN cache header.
   if (!res.headersSent) res.set("cache-control", "no-store");
-  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  if (err instanceof HttpError)
+    return res
+      .status(err.status)
+      .json(err.code ? { error: err.message, code: err.code } : { error: err.message });
   if (err instanceof ZodError) {
     return res.status(400).json({ error: zodMessage(err) });
   }

@@ -35,7 +35,8 @@ import { processEmailOutbox } from "../lib/outbox";
 import { logError } from "../lib/log";
 
 export const ordersRouter = Router();
-ordersRouter.use(requireUser);
+// Sign-in applies to this router's own paths only, so unknown /api paths answer 404.
+ordersRouter.use(["/orders", "/reviews"], requireUser);
 
 export function orderToApi(o: OrderDoc): Order {
   const { items, payment_trx_key: _trxKey, ...rest } = o;

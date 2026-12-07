@@ -3,6 +3,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** Machine-readable reason from the API (`code`), e.g. "ADMIN_REAUTH_REQUIRED". */
+    public code?: string,
   ) {
     super(message);
   }
@@ -38,7 +40,11 @@ export async function api<T>(
         : res.status === 401
           ? "Please log in to continue"
           : "Something went wrong. Please try again.";
-    throw new ApiError(res.status, message);
+    const code =
+      data && typeof data === "object" && "code" in data && typeof data.code === "string"
+        ? data.code
+        : undefined;
+    throw new ApiError(res.status, message, code);
   }
   return data as T;
 }

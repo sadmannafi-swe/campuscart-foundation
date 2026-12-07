@@ -10,7 +10,8 @@ import { badRequest, me, parse, requireUser } from "../lib/http";
 import { savePersonalDetails } from "../lib/profile";
 
 export const accountRouter = Router();
-accountRouter.use(requireUser);
+// Sign-in applies to this router's own paths only, so unknown /api paths answer 404.
+accountRouter.use(["/me", "/notifications", "/uploads"], requireUser);
 
 const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
 
