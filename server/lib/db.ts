@@ -16,6 +16,10 @@ import type {
   BloodGroup,
   BloodRequestStatus,
   ChatKind,
+  ComplaintAction,
+  ComplaintCategory,
+  ComplaintStatus,
+  ComplaintTarget,
   ContactPreference,
   InvoiceStatus,
   PaymentMethod,
@@ -33,6 +37,7 @@ import type {
   ReportTarget,
   OrderStatus,
 } from "../../shared/types";
+import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, COMPLAINT_TARGETS } from "../../shared/types";
 import { errorMessage } from "./log";
 
 /**
@@ -567,6 +572,46 @@ export interface ReportDoc {
   created_at: Date;
 }
 
+/** One step in a marketplace complaint's history. */
+export interface ComplaintHistoryDoc {
+  action: ComplaintAction;
+  /** The reporter or the admin who acted. */
+  actor_id: string;
+  /** Resolution note or internal admin note; never shown to the seller. */
+  note: string | null;
+  at: Date;
+}
+
+/**
+ * A complaint about a product, a store or an order (`complaints`). Readable by the
+ * reporter and admins only.
+ */
+export interface ComplaintDoc {
+  _id: string;
+  university_slug: string;
+  target_type: ComplaintTarget;
+  target_id: string;
+  /** Name when filed (product, store or order number): the record may change or go away. */
+  target_label: string;
+  /** The store involved: the product's store, the store itself, or the order's store. */
+  store_id: string | null;
+  reporter_id: string;
+  category: ComplaintCategory;
+  description: string;
+  status: ComplaintStatus;
+  /**
+   * "<reporter>:<type>:<target>" while open or in review, removed once closed. Unique, so
+   * a reporter has at most one active complaint about the same thing.
+   */
+  open_key?: string;
+  /** Shown to the reporter once resolved or dismissed. */
+  resolution_note: string | null;
+  history: ComplaintHistoryDoc[];
+  closed_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
 export const col = {
   sellers: () => getDb().collection<SellerDoc>("sellers"),
   sellerIdentities: () => getDb().collection<SellerIdentityDoc>("seller_identities"),
@@ -584,6 +629,7 @@ export const col = {
   donors: () => getDb().collection<DonorProfileDoc>("donor_profiles"),
   basha: () => getDb().collection<BashaDoc>("bashalagbe_listings"),
   reports: () => getDb().collection<ReportDoc>("reports"),
+  complaints: () => getDb().collection<ComplaintDoc>("complaints"),
   events: () => getDb().collection<EventDoc>("marketplace_events"),
   invoices: () => getDb().collection<PlatformInvoiceDoc>("platform_invoices"),
   paymentSubmissions: () => getDb().collection<PaymentSubmissionDoc>("payment_submissions"),
@@ -691,6 +737,34 @@ const validators: Record<string, Document> = {
         target_type: { enum: ["preowned", "blood_request", "donor", "basha"] },
         status: { enum: ["open", "reviewed", "dismissed"] },
         created_at: date,
+      },
+    },
+  },
+  complaints: {
+    $jsonSchema: {
+      bsonType: "object",
+      required: [
+        "_id",
+        "university_slug",
+        "target_type",
+        "target_id",
+        "target_label",
+        "reporter_id",
+        "category",
+        "description",
+        "status",
+        "history",
+        "created_at",
+        "updated_at",
+      ],
+      properties: {
+        target_type: { enum: [...COMPLAINT_TARGETS] },
+        category: { enum: [...new Set(Object.values(COMPLAINT_CATEGORIES).flat())] },
+        description: { bsonType: "string", maxLength: 1000 },
+        status: { enum: [...COMPLAINT_STATUSES] },
+        history: { bsonType: "array", maxItems: 200 },
+        created_at: date,
+        updated_at: date,
       },
     },
   },
@@ -806,6 +880,12 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("store_follows", { user_id: 1, store_id: 1 }, true),
   ix("store_follows", { store_id: 1 }),
   ix("store_follows", { user_id: 1, created_at: -1 }),
+  // Marketplace complaints: one active complaint per reporter and target, the reporter's
+  // list (also the daily cap), the admin queue by status, and open complaints per target.
+  lockIx("complaints", "open_key"),
+  ix("complaints", { reporter_id: 1, created_at: -1 }),
+  ix("complaints", { status: 1, created_at: -1 }),
+  ix("complaints", { target_type: 1, target_id: 1, status: 1 }),
   // Better Auth's MongoDB adapter creates its own field indexes at runtime (user.email,
   // session.token, session.userId, account.userId, verification.identifier, rateLimit.key).
   // It has none for the Google sign-in lookup by provider + provider account id, which

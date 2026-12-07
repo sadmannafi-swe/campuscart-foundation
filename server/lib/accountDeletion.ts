@@ -10,7 +10,8 @@
  * Deleted: the user, sessions and sign-in methods (Better Auth), notifications,
  * store follows, campus posts (pre-owned, blood requests, donor profile, BashaLagbe)
  * and the sign-in attempt counter.
- * Anonymised: review author names, the buyer name in chats, report authorship.
+ * Anonymised: review author names, the buyer name in chats, report and complaint
+ * authorship (complaint text stays for the admins).
  * Kept unchanged: completed orders (the seller's sales and fee records) and chat
  * messages (the other person's conversation too).
  */
@@ -53,6 +54,14 @@ export async function scrubUserData(userId: string, email: string): Promise<void
       .conversations()
       .updateMany({ buyer_id: userId }, { $set: { buyer_name: DELETED_USER_NAME } }),
     col.reports().updateMany({ reporter_id: userId }, { $set: { reporter_id: reporterTag } }),
+    // Complaints stay for the admins (they concern a seller), but no longer point at the
+    // account. The open-complaint lock embeds the user id, so it goes too.
+    col
+      .complaints()
+      .updateMany(
+        { reporter_id: userId },
+        { $set: { reporter_id: reporterTag }, $unset: { open_key: "" } },
+      ),
     getDb()
       .collection("auth_attempts")
       .deleteOne({ _id: email.trim().toLowerCase() } as never),

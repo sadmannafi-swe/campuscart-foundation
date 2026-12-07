@@ -20,6 +20,7 @@ import { Rating } from "@/components/common/Rating";
 import { CategoryIcon } from "@/components/common/CategoryIcon";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
 import { ProductReviews } from "@/components/commerce/ProductReviews";
+import { ComplaintButton } from "@/components/complaints/ComplaintButton";
 import {
   SizeChartTable,
   VariantPicker,
@@ -360,6 +361,9 @@ function LiveProductInfo({
           WhatsApp isn't available — this seller hasn't added a number yet.
         </p>
       )}
+      <div className="mt-4 flex justify-end">
+        <ComplaintButton targetType="product" targetId={product.id} />
+      </div>
       <ProductReviews productId={product.id} />
     </div>
   );

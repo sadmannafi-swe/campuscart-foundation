@@ -989,3 +989,115 @@ export interface FollowedStore extends PublicStore {
   followed_at: string;
   follower_count: number;
 }
+
+// ---- Marketplace complaints ------------------------------------------------------------
+// A signed-in user reports a product, a store, or one of their own orders. Only the
+// reporter and admins can read a complaint; the seller is never told who complained.
+// (Campus posts keep using the separate REPORT_* flow above.)
+
+export const COMPLAINT_TARGETS = ["product", "store", "order"] as const;
+export type ComplaintTarget = (typeof COMPLAINT_TARGETS)[number];
+
+export const COMPLAINT_CATEGORIES = {
+  product: ["counterfeit", "prohibited", "misleading", "wrong_price", "offensive", "other"],
+  store: ["scam", "impersonation", "unresponsive", "harassment", "prohibited", "other"],
+  order: [
+    "not_delivered",
+    "wrong_item",
+    "not_as_described",
+    "payment",
+    "refund",
+    "seller_conduct",
+    "other",
+  ],
+} as const satisfies Record<ComplaintTarget, readonly string[]>;
+export type ComplaintCategory = (typeof COMPLAINT_CATEGORIES)[ComplaintTarget][number];
+
+export const COMPLAINT_CATEGORY_LABELS: Record<ComplaintCategory, string> = {
+  counterfeit: "Fake or counterfeit item",
+  prohibited: "Prohibited or illegal items",
+  misleading: "Misleading description or photos",
+  wrong_price: "Wrong or misleading price",
+  offensive: "Offensive content",
+  scam: "Scam or fraud",
+  impersonation: "Pretending to be someone else",
+  unresponsive: "Seller doesn't respond",
+  harassment: "Harassment or abusive messages",
+  not_delivered: "Order not delivered",
+  wrong_item: "Wrong or damaged item",
+  not_as_described: "Item not as described",
+  payment: "Payment problem",
+  refund: "Refund not received",
+  seller_conduct: "Seller's behaviour",
+  other: "Something else",
+};
+
+export const COMPLAINT_STATUSES = ["open", "in_review", "resolved", "dismissed"] as const;
+export type ComplaintStatus = (typeof COMPLAINT_STATUSES)[number];
+
+/** Steps in a complaint's history. "note" entries are internal to admins. */
+export type ComplaintAction =
+  "created" | "in_review" | "reopened" | "resolved" | "dismissed" | "note";
+
+/** A complaint as its reporter sees it ("My complaints"). */
+export interface MyComplaint {
+  id: string;
+  target_type: ComplaintTarget;
+  target_id: string;
+  /** Product name, store name or order number when the complaint was filed. */
+  target_label: string;
+  category: ComplaintCategory;
+  description: string;
+  status: ComplaintStatus;
+  /** CampusCart's answer once the complaint is resolved or dismissed. */
+  resolution_note: string | null;
+  /** Status changes, oldest first. Internal admin notes are never included. */
+  timeline: Array<{ status: ComplaintStatus; at: string }>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminComplaintRow {
+  id: string;
+  target_type: ComplaintTarget;
+  target_id: string;
+  target_label: string;
+  store_id: string | null;
+  store_name: string | null;
+  category: ComplaintCategory;
+  status: ComplaintStatus;
+  reporter_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminComplaintHistoryEntry {
+  action: ComplaintAction;
+  actor_name: string;
+  note: string | null;
+  at: string;
+}
+
+export interface AdminComplaintDetail extends AdminComplaintRow {
+  description: string;
+  resolution_note: string | null;
+  reporter_id: string;
+  /** Admins only, to contact the reporter; null once the account is deleted. */
+  reporter_email: string | null;
+  /** Where the reported product, store or order stands now, in words. */
+  target_state: string;
+  /** Other complaints about the same product, store or order that are still open. */
+  other_open_on_target: number;
+  /** Every complaint this reporter has filed (including this one). */
+  reporter_total: number;
+  history: AdminComplaintHistoryEntry[];
+}
+
+export interface AdminComplaintList {
+  complaints: AdminComplaintRow[];
+  total: number;
+  page: number;
+  page_size: number;
+  /** How many complaints are in each status (for the tabs). */
+  counts: Record<ComplaintStatus, number>;
+}

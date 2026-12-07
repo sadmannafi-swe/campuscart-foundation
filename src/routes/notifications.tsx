@@ -72,6 +72,7 @@ function BuyerNotificationsPage() {
                   onClick={() => {
                     if (!n.read_at) markRead.mutate([n.id]);
                     if (n.order_id) void navigate({ to: "/orders", search: { order: n.order_id } });
+                    else if (n.kind.startsWith("complaint_")) void navigate({ to: "/complaints" });
                   }}
                   className={cn(
                     "card-surface flex w-full items-start gap-3 p-3 text-left",

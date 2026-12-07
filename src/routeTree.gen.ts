@@ -19,6 +19,7 @@ import { Route as CategoriesRouteImport } from './routes/categories'
 import { Route as CcadmingoRouteImport } from './routes/ccadmingo'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as CheckoutRouteImport } from './routes/checkout'
+import { Route as ComplaintsRouteImport } from './routes/complaints'
 import { Route as DiuRouteImport } from './routes/diu'
 import { Route as NewArrivalsRouteImport } from './routes/new-arrivals'
 import { Route as NotificationsRouteImport } from './routes/notifications'
@@ -30,6 +31,7 @@ import { Route as AccountBashaRouteImport } from './routes/account_.basha'
 import { Route as AccountBloodRouteImport } from './routes/account_.blood'
 import { Route as AccountPreownedRouteImport } from './routes/account_.preowned'
 import { Route as AdminAnalyticsRouteImport } from './routes/admin_.analytics'
+import { Route as AdminComplaintsRouteImport } from './routes/admin_.complaints'
 import { Route as AdminPaymentsRouteImport } from './routes/admin_.payments'
 import { Route as AdminProductsRouteImport } from './routes/admin_.products'
 import { Route as AdminUsersRouteImport } from './routes/admin_.users'
@@ -126,6 +128,11 @@ const CheckoutRoute = CheckoutRouteImport.update({
   path: '/checkout',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ComplaintsRoute = ComplaintsRouteImport.update({
+  id: '/complaints',
+  path: '/complaints',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DiuRoute = DiuRouteImport.update({
   id: '/diu',
   path: '/diu',
@@ -179,6 +186,11 @@ const AccountPreownedRoute = AccountPreownedRouteImport.update({
 const AdminAnalyticsRoute = AdminAnalyticsRouteImport.update({
   id: '/admin_/analytics',
   path: '/admin/analytics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminComplaintsRoute = AdminComplaintsRouteImport.update({
+  id: '/admin_/complaints',
+  path: '/admin/complaints',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminPaymentsRoute = AdminPaymentsRouteImport.update({
@@ -425,6 +437,7 @@ export interface FileRoutesByFullPath {
   '/ccadmingo': typeof CcadmingoRoute
   '/chat': typeof ChatRoute
   '/checkout': typeof CheckoutRoute
+  '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
@@ -436,6 +449,7 @@ export interface FileRoutesByFullPath {
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
+  '/admin/complaints': typeof AdminComplaintsRoute
   '/admin/payments': typeof AdminPaymentsRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/users': typeof AdminUsersRoute
@@ -493,6 +507,7 @@ export interface FileRoutesByTo {
   '/ccadmingo': typeof CcadmingoRoute
   '/chat': typeof ChatRoute
   '/checkout': typeof CheckoutRoute
+  '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
@@ -504,6 +519,7 @@ export interface FileRoutesByTo {
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
+  '/admin/complaints': typeof AdminComplaintsRoute
   '/admin/payments': typeof AdminPaymentsRoute
   '/admin/products': typeof AdminProductsRoute
   '/admin/users': typeof AdminUsersRoute
@@ -561,6 +577,7 @@ export interface FileRoutesById {
   '/ccadmingo': typeof CcadmingoRoute
   '/chat': typeof ChatRoute
   '/checkout': typeof CheckoutRoute
+  '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
@@ -572,6 +589,7 @@ export interface FileRoutesById {
   '/account_/blood': typeof AccountBloodRoute
   '/account_/preowned': typeof AccountPreownedRoute
   '/admin_/analytics': typeof AdminAnalyticsRoute
+  '/admin_/complaints': typeof AdminComplaintsRoute
   '/admin_/payments': typeof AdminPaymentsRoute
   '/admin_/products': typeof AdminProductsRoute
   '/admin_/users': typeof AdminUsersRoute
@@ -631,6 +649,7 @@ export interface FileRouteTypes {
     | '/ccadmingo'
     | '/chat'
     | '/checkout'
+    | '/complaints'
     | '/diu'
     | '/new-arrivals'
     | '/notifications'
@@ -642,6 +661,7 @@ export interface FileRouteTypes {
     | '/account/blood'
     | '/account/preowned'
     | '/admin/analytics'
+    | '/admin/complaints'
     | '/admin/payments'
     | '/admin/products'
     | '/admin/users'
@@ -699,6 +719,7 @@ export interface FileRouteTypes {
     | '/ccadmingo'
     | '/chat'
     | '/checkout'
+    | '/complaints'
     | '/diu'
     | '/new-arrivals'
     | '/notifications'
@@ -710,6 +731,7 @@ export interface FileRouteTypes {
     | '/account/blood'
     | '/account/preowned'
     | '/admin/analytics'
+    | '/admin/complaints'
     | '/admin/payments'
     | '/admin/products'
     | '/admin/users'
@@ -766,6 +788,7 @@ export interface FileRouteTypes {
     | '/ccadmingo'
     | '/chat'
     | '/checkout'
+    | '/complaints'
     | '/diu'
     | '/new-arrivals'
     | '/notifications'
@@ -777,6 +800,7 @@ export interface FileRouteTypes {
     | '/account_/blood'
     | '/account_/preowned'
     | '/admin_/analytics'
+    | '/admin_/complaints'
     | '/admin_/payments'
     | '/admin_/products'
     | '/admin_/users'
@@ -835,6 +859,7 @@ export interface RootRouteChildren {
   CcadmingoRoute: typeof CcadmingoRoute
   ChatRoute: typeof ChatRoute
   CheckoutRoute: typeof CheckoutRoute
+  ComplaintsRoute: typeof ComplaintsRoute
   DiuRoute: typeof DiuRoute
   NewArrivalsRoute: typeof NewArrivalsRoute
   NotificationsRoute: typeof NotificationsRoute
@@ -846,6 +871,7 @@ export interface RootRouteChildren {
   AccountBloodRoute: typeof AccountBloodRoute
   AccountPreownedRoute: typeof AccountPreownedRoute
   AdminAnalyticsRoute: typeof AdminAnalyticsRoute
+  AdminComplaintsRoute: typeof AdminComplaintsRoute
   AdminPaymentsRoute: typeof AdminPaymentsRoute
   AdminProductsRoute: typeof AdminProductsRoute
   AdminUsersRoute: typeof AdminUsersRoute
@@ -949,6 +975,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CheckoutRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/complaints': {
+      id: '/complaints'
+      path: '/complaints'
+      fullPath: '/complaints'
+      preLoaderRoute: typeof ComplaintsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/diu': {
       id: '/diu'
       path: '/diu'
@@ -1024,6 +1057,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/analytics'
       fullPath: '/admin/analytics'
       preLoaderRoute: typeof AdminAnalyticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin_/complaints': {
+      id: '/admin_/complaints'
+      path: '/admin/complaints'
+      fullPath: '/admin/complaints'
+      preLoaderRoute: typeof AdminComplaintsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin_/payments': {
@@ -1398,6 +1438,7 @@ const rootRouteChildren: RootRouteChildren = {
   CcadmingoRoute: CcadmingoRoute,
   ChatRoute: ChatRoute,
   CheckoutRoute: CheckoutRoute,
+  ComplaintsRoute: ComplaintsRoute,
   DiuRoute: DiuRoute,
   NewArrivalsRoute: NewArrivalsRoute,
   NotificationsRoute: NotificationsRoute,
@@ -1409,6 +1450,7 @@ const rootRouteChildren: RootRouteChildren = {
   AccountBloodRoute: AccountBloodRoute,
   AccountPreownedRoute: AccountPreownedRoute,
   AdminAnalyticsRoute: AdminAnalyticsRoute,
+  AdminComplaintsRoute: AdminComplaintsRoute,
   AdminPaymentsRoute: AdminPaymentsRoute,
   AdminProductsRoute: AdminProductsRoute,
   AdminUsersRoute: AdminUsersRoute,

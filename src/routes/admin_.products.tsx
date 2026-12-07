@@ -24,6 +24,9 @@ import { useImageFallback } from "@/lib/useImageFallback";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/admin_/products")({
+  // ?q= pre-fills the search (links from a complaint about a product).
+  validateSearch: (s: Record<string, unknown>): { q?: string } =>
+    typeof s["q"] === "string" && s["q"] ? { q: s["q"].slice(0, 100) } : {},
   head: () => ({
     meta: [
       { title: "Products — CampusCart Admin" },
@@ -105,8 +108,9 @@ function Thumb({ src }: { src: string | null }) {
 }
 
 function AdminProductsPage() {
-  const [text, setText] = useState("");
-  const [q, setQ] = useState("");
+  const { q: initial = "" } = Route.useSearch();
+  const [text, setText] = useState(initial);
+  const [q, setQ] = useState(initial);
   const [status, setStatus] = useState<StatusFilter>("");
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<AdminProductRow | null>(null);

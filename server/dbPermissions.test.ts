@@ -91,6 +91,27 @@ describe.skipIf(!MONGO)("API without collMod permission (Atlas readWrite)", () =
     expect((await b.get("/api/auth/get-session")).body?.user?.email).toBe("seller@diu.edu.bd");
   });
 
+  it("still creates a NEW collection with its validator (no collMod needed)", async () => {
+    // `complaints` didn't exist before: readWrite may create it, validator included.
+    const [info] = await client
+      .db(dbName)
+      .listCollections({ name: "complaints" }, { nameOnly: false })
+      .toArray();
+    expect(
+      (info as { options?: { validator?: { $jsonSchema?: unknown } } } | undefined)?.options
+        ?.validator?.$jsonSchema,
+    ).toBeTruthy();
+    const indexes = await client.db(dbName).collection("complaints").listIndexes().toArray();
+    expect(indexes.map((i) => Object.keys(i["key"]).join(","))).toEqual(
+      expect.arrayContaining([
+        "open_key",
+        "reporter_id,created_at",
+        "status,created_at",
+        "target_type,target_id,status",
+      ]),
+    );
+  });
+
   it("never touches existing documents", async () => {
     expect(
       await client

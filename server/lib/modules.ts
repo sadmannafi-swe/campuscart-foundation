@@ -15,7 +15,8 @@ export async function optionalUser(req: Request): Promise<SessionUser | null> {
   return user;
 }
 
-const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
+/** Better Auth stores user ids as ObjectIds; everything else refers to them as strings. */
+export const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
 
 /** Public names for a set of user ids (name and join date only, never contact details). */
 export async function publicOwners(ids: string[]): Promise<Map<string, PublicOwner>> {

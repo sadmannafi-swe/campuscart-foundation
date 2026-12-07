@@ -9,6 +9,7 @@ import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { ItemThumb } from "@/components/commerce/ItemThumb";
 import { WriteReview } from "@/components/commerce/WriteReview";
+import { ComplaintButton } from "@/components/complaints/ComplaintButton";
 import { useBuyerReviews } from "@/lib/reviews";
 import { canWriteReview } from "@/lib/reviewRules";
 import { Button } from "@/components/ui/button";
@@ -189,8 +190,9 @@ function OrdersPage() {
                       Payment confirmed — message the seller to cancel and arrange a refund.
                     </p>
                   )}
-                  {order.status === "confirmed" && order.payment?.status !== "verified" && (
-                    <div className="mt-3 flex justify-end">
+                  <div className="mt-3 flex flex-wrap justify-end gap-2">
+                    <ComplaintButton targetType="order" targetId={order.id} appearance="button" />
+                    {order.status === "confirmed" && order.payment?.status !== "verified" && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -201,8 +203,8 @@ function OrdersPage() {
                       >
                         Cancel order
                       </Button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </li>
               );
             })}

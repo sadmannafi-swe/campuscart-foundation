@@ -4,7 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, EyeOff, Loader2, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import type { AdminApplication, AdminOrder, StoreOrderSummary } from "@shared/types";
+import type {
+  AdminApplication,
+  AdminOrder,
+  ComplaintStatus,
+  StoreOrderSummary,
+} from "@shared/types";
 import { api, apiPost } from "@/lib/api";
 import { storeStatusMeta, useUniversities, type StoreStatus } from "@/lib/seller";
 import { cn } from "@/lib/utils";
@@ -87,6 +92,12 @@ function AdminConsole() {
     queryKey: ["cc-admin-applications"],
     queryFn: () => api<AdminApplication[]>("/admin/applications"),
   });
+  const { data: complaintCounts } = useQuery({
+    queryKey: ["admin-complaints-summary"],
+    queryFn: () => api<Record<ComplaintStatus, number>>("/admin/complaints/summary"),
+    refetchInterval: 60000,
+  });
+  const complaintsWaiting = complaintCounts ? complaintCounts.open + complaintCounts.in_review : 0;
 
   const update = useMutation({
     mutationFn: (data: {
@@ -151,12 +162,31 @@ function AdminConsole() {
         </Link>
         <Link
           to="/admin/products"
-          className="card-surface mb-6 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+          className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
         >
           <span>
             <span className="block text-sm font-semibold">Products</span>
             <span className="block text-xs text-muted-foreground">
               Find listings, hide ones that break the rules, restore them
+            </span>
+          </span>
+          <span className="text-sm font-medium text-primary">Open →</span>
+        </Link>
+        <Link
+          to="/admin/complaints"
+          className="card-surface mb-6 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+        >
+          <span>
+            <span className="flex items-center gap-2 text-sm font-semibold">
+              Complaints
+              {!!complaintsWaiting && (
+                <span className="rounded-full bg-destructive px-2 py-0.5 text-[11px] font-semibold text-destructive-foreground">
+                  {complaintsWaiting} waiting
+                </span>
+              )}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              Buyer complaints about products, stores and orders
             </span>
           </span>
           <span className="text-sm font-medium text-primary">Open →</span>

@@ -7,6 +7,7 @@ describe("per-account write limits", () => {
     expect(writeLimitFor("POST", "/chat/conversations/abc/messages").bucket).toBe("chat");
     expect(writeLimitFor("POST", "/chat/open").bucket).toBe("chat");
     expect(writeLimitFor("POST", "/reports").bucket).toBe("report");
+    expect(writeLimitFor("POST", "/complaints")).toMatchObject({ bucket: "complaint", max: 5 });
     expect(writeLimitFor("POST", "/preowned").bucket).toBe("listing");
     expect(writeLimitFor("POST", "/seller/products/").bucket).toBe("listing");
     expect(writeLimitFor("POST", "/uploads/sign").bucket).toBe("upload");

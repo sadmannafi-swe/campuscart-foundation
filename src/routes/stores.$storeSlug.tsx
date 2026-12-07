@@ -8,6 +8,8 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import { ProductGrid } from "@/components/commerce/ProductGrid";
 import { EmptyState } from "@/components/common/StateBlocks";
 import { FollowButton } from "@/components/stores/FollowButton";
+import { ComplaintButton } from "@/components/complaints/ComplaintButton";
+import { useStoreFollow } from "@/lib/follows";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
@@ -115,6 +117,17 @@ function LiveStorePage({ id }: { id: string }) {
   return <StoreView store={store} products={products} live />;
 }
 
+/** Visitors can report a store; its own seller can't (the follow status already says so). */
+function ReportStore({ storeId }: { storeId: string }) {
+  const { data } = useStoreFollow(storeId);
+  if (data?.can_follow === false) return null;
+  return (
+    <div className="mt-4 flex justify-end">
+      <ComplaintButton targetType="store" targetId={storeId} />
+    </div>
+  );
+}
+
 function StoreView({
   store,
   products,
@@ -176,6 +189,7 @@ function StoreView({
             <div className="mt-5 flex flex-wrap gap-3">
               {live && <FollowButton storeId={store.id} />}
             </div>
+            {live && <ReportStore storeId={store.id} />}
           </div>
         </section>
 

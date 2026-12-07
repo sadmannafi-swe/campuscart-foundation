@@ -3,6 +3,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   Bell,
   Droplet,
+  Flag,
   HeartHandshake,
   Home,
   Loader2,
@@ -77,6 +78,7 @@ const campusLinks = [
 const quickLinks = [
   { label: "Orders", to: "/orders" as const, icon: Package },
   { label: "Notifications", to: "/notifications" as const, icon: Bell },
+  { label: "Complaints", to: "/complaints" as const, icon: Flag },
   { label: "Cart", to: "/cart" as const, icon: ShoppingCart },
 ];
 

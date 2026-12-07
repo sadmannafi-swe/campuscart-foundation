@@ -20,6 +20,9 @@ export function writeLimitFor(method: string, path: string): WriteLimit {
   if (method === "POST" && /^\/chat\/(open|open-context|conversations\/[^/]+\/messages)$/.test(p))
     return { bucket: "chat", max: 60, windowSec: 60 };
   if (method === "POST" && p === "/reports") return { bucket: "report", max: 20, windowSec: 3600 };
+  // Marketplace complaints are read one by one by an admin: a tighter cap (plus a daily one).
+  if (method === "POST" && p === "/complaints")
+    return { bucket: "complaint", max: 5, windowSec: 3600 };
   if (
     method === "POST" &&
     ["/preowned", "/basha", "/blood/requests", "/seller/products"].includes(p)
