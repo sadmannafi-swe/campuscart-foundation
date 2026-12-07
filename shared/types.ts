@@ -319,6 +319,8 @@ export interface UploadSignature {
   signature: string;
   folder: string;
   type: "upload" | "authenticated";
+  /** Signed: must be sent unchanged as `allowed_formats`. */
+  allowedFormats: string;
 }
 
 // ---- Campus modules: Pre-Owned, Blood Donation, BashaLagbe ----------------

@@ -522,6 +522,15 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
     const sig = (await post(buyer, "/api/uploads/sign", { kind: "student-id" })).body;
     expect(sig).toMatchObject({ cloudName: "testcloud", type: "authenticated" });
     expect(sig.folder).toBe(`campuscart/student-id/${await userIdOf(buyer)}`);
+    // The format allowlist (no SVG/PDF) is part of what Cloudinary verifies.
+    expect(sig.allowedFormats.split(",")).toEqual(expect.arrayContaining(["jpg", "png", "webp"]));
+    expect(sig.allowedFormats).not.toMatch(/svg|pdf/);
+    const { v2: cld } = await import("cloudinary");
+    const signed = (params: Record<string, string | number>) =>
+      cld.utils.api_sign_request(params, "secret");
+    const base = { folder: sig.folder, timestamp: sig.timestamp, type: "authenticated" };
+    expect(sig.signature).toBe(signed({ ...base, allowed_formats: sig.allowedFormats }));
+    expect(sig.signature).not.toBe(signed(base)); // dropping the allowlist breaks the signature
     expect((await post(buyer, "/api/uploads/sign", { kind: "anything" })).status).toBe(400);
   });
 

@@ -39,16 +39,36 @@ export const isPrivateKind = (kind: UploadKind) => kind === "student-id" || kind
 
 export const uploadFolder = (kind: UploadKind, userId: string) => `campuscart/${kind}/${userId}`;
 
+/**
+ * Raster formats a browser upload may use. Cloudinary rejects anything else
+ * (SVG can carry scripts, PDF/PSD are documents), and because the list is part
+ * of the signed parameters a client cannot drop or widen it.
+ */
+export const ALLOWED_IMAGE_FORMATS = "jpg,jpeg,png,webp,gif,heic,heif,avif";
+
 /** Signature for a direct browser → Cloudinary upload into the user's own folder. */
 export function signUpload(kind: UploadKind, userId: string): UploadSignature {
   const c = requireConfig();
   const timestamp = Math.floor(Date.now() / 1000);
   const folder = uploadFolder(kind, userId);
   const type = isPrivateKind(kind) ? "authenticated" : "upload";
-  const params: Record<string, string | number> = { folder, timestamp };
+  const allowedFormats = ALLOWED_IMAGE_FORMATS;
+  const params: Record<string, string | number> = {
+    allowed_formats: allowedFormats,
+    folder,
+    timestamp,
+  };
   if (type === "authenticated") params["type"] = type;
   const signature = cloudinary.utils.api_sign_request(params, c.apiSecret);
-  return { cloudName: c.cloudName, apiKey: c.apiKey, timestamp, signature, folder, type };
+  return {
+    cloudName: c.cloudName,
+    apiKey: c.apiKey,
+    timestamp,
+    signature,
+    folder,
+    type,
+    allowedFormats,
+  };
 }
 
 /** Accept only public delivery URLs from our cloud, inside the user's folder for that kind. */

@@ -9,7 +9,9 @@ const MAX_BYTES = 8 * 1024 * 1024;
  * (student ID and profile photos) the Cloudinary public_id.
  */
 export async function uploadImage(file: File, kind: UploadKind): Promise<string> {
-  if (!file.type.startsWith("image/")) throw new Error("Please choose an image file.");
+  if (!file.type.startsWith("image/") || /svg/i.test(file.type)) {
+    throw new Error("Please choose a JPG, PNG or WebP image.");
+  }
   if (file.size > MAX_BYTES) throw new Error("Images must be smaller than 8 MB.");
   const sig = await apiPost<UploadSignature>("/uploads/sign", { kind });
   const form = new FormData();
@@ -18,6 +20,7 @@ export async function uploadImage(file: File, kind: UploadKind): Promise<string>
   form.append("timestamp", String(sig.timestamp));
   form.append("signature", sig.signature);
   form.append("folder", sig.folder);
+  form.append("allowed_formats", sig.allowedFormats);
   if (sig.type === "authenticated") form.append("type", "authenticated");
   const res = await fetch(`https://api.cloudinary.com/v1_1/${sig.cloudName}/image/upload`, {
     method: "POST",
