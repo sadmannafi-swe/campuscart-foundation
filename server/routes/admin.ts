@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import {
   REPORT_TARGETS,
@@ -25,6 +25,36 @@ import { configStatus, dbStatus } from "../lib/health";
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
+
+/** Record an admin action. Best effort: a failed log write never undoes the action. */
+async function logAdmin(
+  req: Request,
+  action: string,
+  target_type: string,
+  target_id: string | null,
+  note: string | null = null,
+) {
+  try {
+    await col.adminAudit().insertOne({
+      _id: newId(),
+      actor_id: me(req).id,
+      action,
+      target_type,
+      target_id,
+      note: note ? note.slice(0, 300) : null,
+      created_at: new Date(),
+    });
+  } catch (err) {
+    console.error("[admin-audit] write failed:", err);
+  }
+}
+
+/** The latest admin actions, newest first. */
+adminRouter.get("/audit", async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query["limit"]) || 100, 1), 500);
+  const rows = await col.adminAudit().find().sort({ created_at: -1 }).limit(limit).toArray();
+  res.json(rows.map((r) => toApi(r)));
+});
 
 /** Platform-wide analytics (admins only). */
 adminRouter.get("/analytics", async (req, res) => {
@@ -188,6 +218,13 @@ adminRouter.post("/feature", async (req, res) => {
       .products()
       .updateOne({ _id: body.id }, { $set: { featured_university_slug: body.universitySlug } });
   }
+  await logAdmin(
+    req,
+    body.universitySlug ? "feature" : "unfeature",
+    body.kind,
+    body.id,
+    body.universitySlug,
+  );
   res.json({ ok: true });
 });
 
@@ -266,6 +303,12 @@ adminRouter.post("/modules/:kind/:id/moderation", async (req, res) => {
     { $set: { moderation, updated_at: new Date() } } as never,
   );
   if (r.matchedCount === 0) throw notFound("Record not found");
+  await logAdmin(
+    req,
+    `module_${moderation === "hidden" ? "hide" : "show"}`,
+    kind,
+    req.params["id"]!,
+  );
   res.json({ ok: true });
 });
 
@@ -280,6 +323,7 @@ adminRouter.delete("/modules/:kind/:id", async (req, res) => {
       { target_type: kind, target_id: id, status: "open" },
       { $set: { status: "reviewed", reviewed_at: new Date() } },
     );
+  await logAdmin(req, "module_delete", kind, id);
   res.json({ ok: true });
 });
 
@@ -323,6 +367,7 @@ adminRouter.patch("/reports/:id", async (req, res) => {
       { $set: { status, reviewed_at: status === "open" ? null : new Date() } },
     );
   if (r.matchedCount === 0) throw notFound("Report not found");
+  await logAdmin(req, `report_${status}`, "report", req.params["id"]!);
   res.json({ ok: true });
 });
 
@@ -393,6 +438,7 @@ adminRouter.post("/events", async (req, res) => {
   };
   await col.events().insertOne(doc);
   if (doc.is_active) await deactivateOthers(doc.university_slug, doc._id);
+  await logAdmin(req, "event_create", "event", doc._id, doc.title);
   res.status(201).json(eventToApi(doc));
 });
 
@@ -414,11 +460,13 @@ adminRouter.patch("/events/:id", async (req, res) => {
   await col.events().updateOne({ _id: existing._id }, { $set: set });
   const updated = (await col.events().findOne({ _id: existing._id }))!;
   if (updated.is_active) await deactivateOthers(updated.university_slug, updated._id);
+  await logAdmin(req, "event_update", "event", updated._id, Object.keys(body).join(","));
   res.json(eventToApi(updated));
 });
 
 adminRouter.delete("/events/:id", async (req, res) => {
   const r = await col.events().deleteOne({ _id: req.params["id"] });
   if (r.deletedCount === 0) throw notFound("Event not found");
+  await logAdmin(req, "event_delete", "event", req.params["id"]!);
   res.json({ ok: true });
 });

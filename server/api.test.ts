@@ -1372,6 +1372,22 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       expect((await del(adminAgent, `/api/admin/modules/basha/${flat}`)).status).toBe(200);
       expect((await request(app).get(`/api/basha/${flat}`)).status).toBe(404);
       expect((await adminAgent.get("/api/admin/modules/nope")).status).toBe(400);
+
+      // Every moderation step is in the admin audit log, newest first; admins only.
+      expect((await bob.get("/api/admin/audit")).status).toBe(403);
+      const log = (await adminAgent.get("/api/admin/audit")).body as {
+        action: string;
+        target_type: string;
+        target_id: string;
+        actor_id: string;
+      }[];
+      const adminId = await userIdOf(adminAgent);
+      expect(log.slice(0, 3).map((e) => [e.action, e.target_type, e.target_id])).toEqual([
+        ["module_delete", "basha", flat],
+        ["report_reviewed", "report", reports[0].id],
+        ["module_hide", "preowned", calc],
+      ]);
+      expect(log.slice(0, 3).every((e) => e.actor_id === adminId)).toBe(true);
     });
 
     it("owners delete their own records", async () => {

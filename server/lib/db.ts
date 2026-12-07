@@ -526,6 +526,18 @@ export interface PaymentAuditDoc {
   created_at: Date;
 }
 
+/** Who did what in the admin console (moderation, featuring, events, sensitive views). */
+export interface AdminAuditDoc {
+  _id: string;
+  actor_id: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  /** Short human-readable detail; never secrets or student IDs. */
+  note: string | null;
+  created_at: Date;
+}
+
 /** A buyer following a store: one document per (user, store), enforced by a unique index. */
 export interface StoreFollowDoc {
   _id: string;
@@ -569,6 +581,7 @@ export const col = {
   promotions: () => getDb().collection<PromotionDoc>("featured_promotions"),
   paymentConfig: () => getDb().collection<PaymentConfigDoc>("payment_config"),
   paymentAudit: () => getDb().collection<PaymentAuditDoc>("payment_audit_log"),
+  adminAudit: () => getDb().collection<AdminAuditDoc>("admin_audit_log"),
   storeFollows: () => getDb().collection<StoreFollowDoc>("store_follows"),
   billingRuns: () => getDb().collection<{ _id: string; created_at: Date }>("billing_runs"),
 };
@@ -773,6 +786,8 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("featured_promotions", { status: 1, expires_at: 1 }),
   ix("payment_audit_log", { store_id: 1, created_at: -1 }),
   ix("payment_audit_log", { created_at: -1 }),
+  ix("admin_audit_log", { created_at: -1 }),
+  ix("admin_audit_log", { target_type: 1, target_id: 1, created_at: -1 }),
   ix("store_follows", { user_id: 1, store_id: 1 }, true),
   ix("store_follows", { store_id: 1 }),
   ix("store_follows", { user_id: 1, created_at: -1 }),
