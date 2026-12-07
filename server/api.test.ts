@@ -161,7 +161,18 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
     const apps = await adminAgent.get("/api/admin/applications");
     expect(apps.body).toHaveLength(2);
     expect(apps.body[0].studentId).toBe("221-15-0001");
-    expect(apps.body[0].studentIdImageUrl).toContain("/authenticated/");
+    // The list carries no signed photo links; each photo is signed on request and logged.
+    expect(JSON.stringify(apps.body)).not.toContain("/authenticated/");
+    expect(apps.body[0].hasStudentIdImage).toBe(true);
+    const photoPath = `/api/admin/applications/${apps.body[0].store.id}/student-id-photo`;
+    expect((await request(app).get(photoPath)).status).toBe(401);
+    const photo = await adminAgent.get(photoPath);
+    expect(photo.status).toBe(200);
+    expect(photo.body.url).toContain("/authenticated/");
+    expect((await adminAgent.get("/api/admin/audit")).body[0]).toMatchObject({
+      action: "view_student_id_photo",
+      target_id: apps.body[0].store.id,
+    });
     for (const id of [storeA, storeB]) {
       expect(
         (await post(adminAgent, `/api/admin/stores/${id}/status`, { status: "approved" })).status,

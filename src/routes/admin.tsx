@@ -216,7 +216,7 @@ function AdminConsole() {
 
         <ul className="mt-5 space-y-3">
           {visible.map(
-            ({ store, seller, studentId, studentIdImageUrl, logoUrl, universityName }) => {
+            ({ store, seller, studentId, hasStudentIdImage, logoUrl, universityName }) => {
               const uni = universities.find((u) => u.slug === store.university_slug);
               const meta = storeStatusMeta[store.status];
               return (
@@ -297,14 +297,8 @@ function AdminConsole() {
 
                   <div className="mt-3">
                     <p className="text-xs text-muted-foreground">Student ID photo (admin only)</p>
-                    {studentIdImageUrl ? (
-                      <a href={studentIdImageUrl} target="_blank" rel="noreferrer noopener">
-                        <img
-                          src={studentIdImageUrl}
-                          alt="Student ID"
-                          className="mt-1 max-h-48 rounded-xl border border-border object-contain"
-                        />
-                      </a>
+                    {hasStudentIdImage ? (
+                      <StudentIdPhoto storeId={store.id} />
                     ) : (
                       <p className="text-xs font-semibold">Not submitted</p>
                     )}
@@ -586,5 +580,43 @@ function FeatureBlock({
         ))
       )}
     </details>
+  );
+}
+
+/** Fetches a signed link only when the admin asks to see the photo (each view is logged). */
+function StudentIdPhoto({ storeId }: { storeId: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  if (!url) {
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        className="mt-1"
+        disabled={loading}
+        onClick={async () => {
+          setLoading(true);
+          try {
+            const r = await api<{ url: string }>(`/admin/applications/${storeId}/student-id-photo`);
+            setUrl(r.url);
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : "Could not load the photo.");
+          } finally {
+            setLoading(false);
+          }
+        }}
+      >
+        {loading && <Loader2 className="size-4 animate-spin" />} Show student ID photo
+      </Button>
+    );
+  }
+  return (
+    <a href={url} target="_blank" rel="noreferrer noopener">
+      <img
+        src={url}
+        alt="Student ID"
+        className="mt-1 max-h-48 rounded-xl border border-border object-contain"
+      />
+    </a>
   );
 }

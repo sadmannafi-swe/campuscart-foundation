@@ -269,7 +269,8 @@ export interface AdminApplication {
   store: Store;
   seller: Seller | null;
   studentId: string | null;
-  studentIdImageUrl: string | null;
+  /** The photo itself is signed on demand: GET /api/admin/applications/:storeId/student-id-photo. */
+  hasStudentIdImage: boolean;
   logoUrl: string | null;
   universityName: string | null;
 }

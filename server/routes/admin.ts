@@ -92,12 +92,26 @@ adminRouter.get("/applications", async (_req, res) => {
       store: toApi(store),
       seller: seller ? toApi(seller) : null,
       studentId: identity?.student_id ?? null,
-      studentIdImageUrl: signedPrivateUrl(identity?.student_id_image ?? null),
+      hasStudentIdImage: Boolean(identity?.student_id_image),
       logoUrl: store.logo_path,
       universityName: universityBySlug(store.university_slug)?.name ?? null,
     } as AdminApplication;
   });
   res.json(out);
+});
+
+/**
+ * One applicant's student ID photo, signed when an admin asks to see it (and
+ * logged), instead of a signed link for every applicant in the list.
+ */
+adminRouter.get("/applications/:storeId/student-id-photo", async (req, res) => {
+  const store = await col.stores().findOne({ _id: String(req.params["storeId"] ?? "") });
+  if (!store) throw notFound("Store not found");
+  const identity = await col.sellerIdentities().findOne({ _id: store.seller_id });
+  const url = signedPrivateUrl(identity?.student_id_image ?? null);
+  if (!url) throw notFound("No student ID photo was submitted");
+  await logAdmin(req, "view_student_id_photo", "store", store._id);
+  res.set("cache-control", "no-store").json({ url });
 });
 
 adminRouter.post("/stores/:id/status", async (req, res) => {
