@@ -340,10 +340,20 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     expect(JSON.stringify(list.body)).not.toContain("studentId");
   });
 
-  it("reports configuration without leaking values", async () => {
-    const h = (await request(app).get("/api/health")).body;
-    expect(h).toMatchObject({ gmail: true, cloudinary: true });
-    expect(JSON.stringify(h)).not.toContain("secret");
-    expect(JSON.stringify(h)).not.toContain("testcloud");
+  it("public health shows only liveness; configuration is admin-only and never leaks values", async () => {
+    const pub = (await request(app).get("/api/health")).body;
+    expect(pub).toEqual({ ok: true, db: "ok" });
+
+    expect((await request(app).get("/api/admin/health")).status).toBe(401);
+    const boss = request.agent(app);
+    await post(boss, "/api/auth/sign-in/email", {
+      email: "boss@diu.edu.bd",
+      password: "password123",
+    });
+    const res = await boss.get("/api/admin/health");
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, db: "ok", gmail: true, cloudinary: true });
+    expect(JSON.stringify(res.body)).not.toContain("secret");
+    expect(JSON.stringify(res.body)).not.toContain("testcloud");
   });
 });

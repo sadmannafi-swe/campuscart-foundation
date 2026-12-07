@@ -43,8 +43,8 @@ cloudinary.com → **Settings → API Keys** → copy the **API environment vari
 Previews must set `MONGODB_DB` to their own database (not `campuscart`); otherwise every API
 request answers 503 "Preview database not configured" instead of touching production data.
 Best practice: give Preview its own Atlas user (and ideally cluster) in `MONGODB_URI` too.
-Previews automatically use their own URL for e-mail links. After deploying, open `/api/health`:
-it reports `db`, `cloudinary`, `gmail`, `cron`, `admins` as configured or not (never values).
+Previews automatically use their own URL for e-mail links. After deploying, open `/api/health`
+(public: only `ok` and `db`); signed in as an admin, `/api/admin/health` reports `db`, `cloudinary`, `gmail`, `cron`, `admins` as configured or not (never values).
 
 ## E. Brand logos (`public/brand/`, exact names)
 

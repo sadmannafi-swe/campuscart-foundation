@@ -88,7 +88,8 @@ the **API environment variable** (`cloudinary://KEY:SECRET@CLOUD`) → `CLOUDINA
 | `REQUIRE_EMAIL_VERIFICATION`                                    | `true` to require confirmed e-mails (needs Gmail)                      |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                      | optional — turns on "Continue with Google" (see below)                 |
 
-After deploying, open `/api/health` — it reports `db`, `cloudinary`, `gmail`,
+After deploying, open `/api/health` (public: only `ok` and `db`). Signed in as an admin,
+`/api/admin/health` reports `db`, `cloudinary`, `gmail`,
 `cron` and `admins` as configured / not configured (never the values).
 
 ### 5. Google sign-in (optional)
@@ -100,7 +101,7 @@ After deploying, open `/api/health` — it reports `db`, `cloudinary`, `gmail`,
    - Authorised redirect URI: `https://campuscart-foundation.vercel.app/api/auth/callback/google`
 3. Copy the client ID and secret into Vercel as `GOOGLE_CLIENT_ID` and
    `GOOGLE_CLIENT_SECRET` (Production), then redeploy. The "Continue with Google"
-   button appears on the login pages once both are set; `/api/health` shows `google: true`.
+   button appears on the login pages once both are set; `/api/admin/health` shows `google: true`.
 
 A Google sign-in joins an existing password account with the same e-mail only if that
 account's e-mail was already verified; otherwise the user is asked to log in with their

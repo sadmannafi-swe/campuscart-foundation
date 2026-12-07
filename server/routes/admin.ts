@@ -21,6 +21,7 @@ import { orderToApi } from "./orders";
 import { publicOwners } from "../lib/modules";
 import { getTarget, moduleCollection } from "../lib/targets";
 import { audit } from "../lib/billing";
+import { configStatus, dbStatus } from "../lib/health";
 
 export const adminRouter = Router();
 adminRouter.use(requireAdmin);
@@ -33,6 +34,12 @@ adminRouter.get("/analytics", async (req, res) => {
 
 adminRouter.get("/access", (_req, res) => {
   res.json({ isAdmin: true });
+});
+
+/** Database and integration status as yes/no flags (never values). */
+adminRouter.get("/health", async (_req, res) => {
+  const db = await dbStatus();
+  res.set("cache-control", "no-store").json({ ok: db === "ok", db, ...configStatus() });
 });
 
 adminRouter.get("/applications", async (_req, res) => {
