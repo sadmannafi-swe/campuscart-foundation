@@ -1,16 +1,19 @@
 import { useCart } from "@/lib/cart";
-import { useState } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Bell,
+  ChevronDown,
   Droplet,
   Home as HomeIcon,
   Menu,
   MessageCircle,
   Search,
   ShoppingCart,
+  Store,
   User,
 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/Logo";
 import { SearchBar } from "@/components/layout/SearchBar";
 import { CategoryIcon } from "@/components/common/CategoryIcon";
@@ -212,70 +215,84 @@ export function Header() {
                 <SheetHeader>
                   <SheetTitle className="text-left">Browse CampusCart</SheetTitle>
                 </SheetHeader>
-                <ThemeRow />
-                <nav className="cascade mt-4 space-y-1" aria-label="Mobile">
-                  {[
-                    { label: "Home", to: "/diu" as const },
-                    ...primaryLinks,
-                    { label: "Orders", to: "/orders" as const },
-                    { label: "Profile", to: "/account" as const },
-                  ].map((link, i) => (
+                {/* Home, Pre-Owned, Orders, Messages, Cart and Profile are in the bottom
+                    bar on phones and tablets, and in the header on desktop: never repeated
+                    here. */}
+                <nav aria-label="Menu" className="mt-2">
+                  {/* Desktop shows these in the header itself. */}
+                  <MenuSection title="Shop" className="lg:hidden">
+                    <div className="cascade space-y-1">
+                      {primaryLinks.map((link, i) => (
+                        <Link
+                          key={link.to}
+                          to={link.to}
+                          style={{ "--i": i } as React.CSSProperties}
+                          className={MENU_LINK_CLASS}
+                          activeProps={{ className: "bg-bloom-soft text-foreground" }}
+                        >
+                          {link.label}
+                        </Link>
+                      ))}
+                      <MenuCategories
+                        style={{ "--i": primaryLinks.length } as React.CSSProperties}
+                      />
+                    </div>
+                  </MenuSection>
+
+                  <MenuSection title="Campus services">
                     <Link
-                      key={link.to}
-                      to={link.to}
-                      style={{ "--i": i } as React.CSSProperties}
-                      className="block rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
-                      activeProps={{ className: "bg-bloom-soft text-foreground" }}
+                      to="/blood"
+                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-blood-soft"
+                      activeProps={{ className: "bg-blood-soft" }}
                     >
-                      {link.label}
+                      <span className="grid size-8 place-items-center rounded-[10px] bg-blood-soft text-blood">
+                        <Droplet className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="flex-1">
+                        Blood Donation
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          Requests and donors
+                        </span>
+                      </span>
                     </Link>
-                  ))}
+                    <Link
+                      to="/basha"
+                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-basha-soft"
+                      activeProps={{ className: "bg-basha-soft" }}
+                    >
+                      <span className="grid size-8 place-items-center rounded-[10px] bg-basha-soft text-basha">
+                        <HomeIcon className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="flex-1">
+                        BashaLagbe
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          Rooms, roommates, apartments
+                        </span>
+                      </span>
+                    </Link>
+                  </MenuSection>
+
+                  <MenuSection title="Selling">
+                    <Link
+                      to="/sell"
+                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
+                      activeProps={{ className: "bg-bloom-soft" }}
+                    >
+                      <span className="grid size-8 place-items-center rounded-[10px] bg-bloom-soft text-foreground">
+                        <Store className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="flex-1">
+                        Sell on CampusCart
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          Open or manage your campus store
+                        </span>
+                      </span>
+                    </Link>
+                  </MenuSection>
                 </nav>
-                <p className="mt-6 px-3 text-xs font-semibold text-muted-foreground">
-                  Campus services
-                </p>
-                <div className="mt-2 space-y-1">
-                  <Link
-                    to="/blood"
-                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-blood-soft"
-                    activeProps={{ className: "bg-blood-soft" }}
-                  >
-                    <span className="grid size-8 place-items-center rounded-[10px] bg-blood-soft text-blood">
-                      <Droplet className="size-4" aria-hidden="true" />
-                    </span>
-                    <span className="flex-1">
-                      Blood Donation
-                      <span className="block text-xs font-normal text-muted-foreground">
-                        Requests and donors
-                      </span>
-                    </span>
-                  </Link>
-                  <Link
-                    to="/basha"
-                    className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-basha-soft"
-                    activeProps={{ className: "bg-basha-soft" }}
-                  >
-                    <span className="grid size-8 place-items-center rounded-[10px] bg-basha-soft text-basha">
-                      <HomeIcon className="size-4" aria-hidden="true" />
-                    </span>
-                    <span className="flex-1">
-                      BashaLagbe
-                      <span className="block text-xs font-normal text-muted-foreground">
-                        Rooms, roommates, apartments
-                      </span>
-                    </span>
-                  </Link>
-                </div>
-                <div className="mt-2 px-3">
-                  <Link
-                    to="/sell"
-                    className="block rounded-lg px-3 py-2.5 text-sm font-medium text-foreground underline decoration-bloom decoration-2 underline-offset-4 transition-colors hover:bg-muted"
-                  >
-                    Sell on CampusCart
-                  </Link>
-                </div>
+
                 {!user && (
-                  <div className="mt-4 grid gap-2 px-3">
+                  <div className="mt-5 grid gap-2 px-3">
                     <Button asChild size="sm">
                       <Link to="/auth" search={{ mode: "login" }}>
                         Log in
@@ -288,20 +305,7 @@ export function Header() {
                     </Button>
                   </div>
                 )}
-                <p className="mt-6 px-3 text-xs font-semibold text-muted-foreground">Categories</p>
-                <div className="mt-2 space-y-1">
-                  {categories.map((category) => (
-                    <Link
-                      key={category.id}
-                      to="/products"
-                      search={{ category: category.slug, q: undefined, sort: undefined }}
-                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-muted"
-                    >
-                      <CategoryIcon name={category.icon} className="size-4 text-muted-foreground" />
-                      {category.name}
-                    </Link>
-                  ))}
-                </div>
+                <ThemeRow />
               </SheetContent>
             </Sheet>
           </div>
@@ -319,11 +323,97 @@ export function Header() {
   );
 }
 
+const MENU_LINK_CLASS =
+  "block rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted";
+
+/** A titled group of the menu. */
+function MenuSection({
+  title,
+  className,
+  children,
+}: {
+  title: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const headingId = useId();
+  return (
+    <div role="group" aria-labelledby={headingId} className={cn("mt-5", className)}>
+      <h3 id={headingId} className="px-3 text-xs font-semibold text-muted-foreground">
+        {title}
+      </h3>
+      <div className="mt-2 space-y-1">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * The menu's categories: one row that slides the list open and shut (closed each time
+ * the menu opens). A disclosure button, so it works by touch, mouse and keyboard, and
+ * screen readers hear whether it is expanded. While closed the list is inert: no focus
+ * lands on links that cannot be seen.
+ */
+function MenuCategories({ style }: { style?: CSSProperties }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  return (
+    <div style={style}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((o) => !o)}
+        className={cn(
+          MENU_LINK_CLASS,
+          "flex w-full cursor-pointer items-center justify-between text-left",
+          open && "bg-muted",
+        )}
+      >
+        Categories
+        <ChevronDown
+          aria-hidden="true"
+          className={cn(
+            "size-4 text-muted-foreground transition-transform duration-300 ease-[var(--ease-bloom)] motion-reduce:transition-none",
+            open && "rotate-180",
+          )}
+        />
+      </button>
+      {/* Height animates through the grid row (0fr to 1fr): no measuring, and only the
+          menu's own content moves. */}
+      <div
+        id={panelId}
+        inert={!open}
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-300 ease-[var(--ease-bloom)] motion-reduce:transition-none",
+          open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+        )}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <ul className="space-y-1 pl-3 pt-1">
+            {categories.map((category) => (
+              <li key={category.id}>
+                <Link
+                  to="/products"
+                  search={{ category: category.slug, q: undefined, sort: undefined }}
+                  className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-muted"
+                >
+                  <CategoryIcon name={category.icon} className="size-4 text-muted-foreground" />
+                  {category.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Phone menu: the light/dark match switch, larger and labelled. */
 function ThemeRow() {
   const theme = useTheme();
   return (
-    <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-3">
+    <div className="mt-6 flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-3">
       <div className="min-w-0">
         <p className="text-sm font-medium">Appearance</p>
         <p className="text-xs text-muted-foreground">
