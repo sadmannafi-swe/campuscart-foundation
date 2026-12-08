@@ -16,7 +16,6 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as CartRouteImport } from './routes/cart'
 import { Route as CategoriesRouteImport } from './routes/categories'
-import { Route as CcadmingoRouteImport } from './routes/ccadmingo'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as ComplaintsRouteImport } from './routes/complaints'
@@ -37,6 +36,7 @@ import { Route as BashaNewRouteImport } from './routes/basha.new'
 import { Route as BloodIndexRouteImport } from './routes/blood.index'
 import { Route as BloodDonorRouteImport } from './routes/blood.donor'
 import { Route as CampusCampusSlugRouteImport } from './routes/campus.$campusSlug'
+import { Route as CcadmingoIndexRouteImport } from './routes/ccadmingo.index'
 import { Route as CcadmingoSplatRouteImport } from './routes/ccadmingo_.$'
 import { Route as CcadmingoAnalyticsRouteImport } from './routes/ccadmingo_.analytics'
 import { Route as CcadmingoComplaintsRouteImport } from './routes/ccadmingo_.complaints'
@@ -113,11 +113,6 @@ const CartRoute = CartRouteImport.update({
 const CategoriesRoute = CategoriesRouteImport.update({
   id: '/categories',
   path: '/categories',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const CcadmingoRoute = CcadmingoRouteImport.update({
-  id: '/ccadmingo',
-  path: '/ccadmingo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatRoute = ChatRouteImport.update({
@@ -218,6 +213,11 @@ const BloodDonorRoute = BloodDonorRouteImport.update({
 const CampusCampusSlugRoute = CampusCampusSlugRouteImport.update({
   id: '/campus/$campusSlug',
   path: '/campus/$campusSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoIndexRoute = CcadmingoIndexRouteImport.update({
+  id: '/ccadmingo/',
+  path: '/ccadmingo/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CcadmingoSplatRoute = CcadmingoSplatRouteImport.update({
@@ -446,7 +446,6 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/cart': typeof CartRoute
   '/categories': typeof CategoriesRoute
-  '/ccadmingo': typeof CcadmingoRoute
   '/chat': typeof ChatRoute
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
@@ -483,6 +482,7 @@ export interface FileRoutesByFullPath {
   '/stores/$storeSlug': typeof StoresStoreSlugRoute
   '/basha/': typeof BashaIndexRoute
   '/blood/': typeof BloodIndexRoute
+  '/ccadmingo/': typeof CcadmingoIndexRoute
   '/preowned/': typeof PreownedIndexRoute
   '/products/': typeof ProductsIndexRoute
   '/sell/': typeof SellIndexRoute
@@ -518,7 +518,6 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/cart': typeof CartRoute
   '/categories': typeof CategoriesRoute
-  '/ccadmingo': typeof CcadmingoRoute
   '/chat': typeof ChatRoute
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
@@ -554,6 +553,7 @@ export interface FileRoutesByTo {
   '/stores/$storeSlug': typeof StoresStoreSlugRoute
   '/basha': typeof BashaIndexRoute
   '/blood': typeof BloodIndexRoute
+  '/ccadmingo': typeof CcadmingoIndexRoute
   '/preowned': typeof PreownedIndexRoute
   '/products': typeof ProductsIndexRoute
   '/sell': typeof SellIndexRoute
@@ -590,7 +590,6 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/cart': typeof CartRoute
   '/categories': typeof CategoriesRoute
-  '/ccadmingo': typeof CcadmingoRoute
   '/chat': typeof ChatRoute
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
@@ -627,6 +626,7 @@ export interface FileRoutesById {
   '/stores/$storeSlug': typeof StoresStoreSlugRoute
   '/basha/': typeof BashaIndexRoute
   '/blood/': typeof BloodIndexRoute
+  '/ccadmingo/': typeof CcadmingoIndexRoute
   '/preowned/': typeof PreownedIndexRoute
   '/products/': typeof ProductsIndexRoute
   '/sell/': typeof SellIndexRoute
@@ -664,7 +664,6 @@ export interface FileRouteTypes {
     | '/auth'
     | '/cart'
     | '/categories'
-    | '/ccadmingo'
     | '/chat'
     | '/checkout'
     | '/complaints'
@@ -701,6 +700,7 @@ export interface FileRouteTypes {
     | '/stores/$storeSlug'
     | '/basha/'
     | '/blood/'
+    | '/ccadmingo/'
     | '/preowned/'
     | '/products/'
     | '/sell/'
@@ -736,7 +736,6 @@ export interface FileRouteTypes {
     | '/auth'
     | '/cart'
     | '/categories'
-    | '/ccadmingo'
     | '/chat'
     | '/checkout'
     | '/complaints'
@@ -772,6 +771,7 @@ export interface FileRouteTypes {
     | '/stores/$storeSlug'
     | '/basha'
     | '/blood'
+    | '/ccadmingo'
     | '/preowned'
     | '/products'
     | '/sell'
@@ -807,7 +807,6 @@ export interface FileRouteTypes {
     | '/auth'
     | '/cart'
     | '/categories'
-    | '/ccadmingo'
     | '/chat'
     | '/checkout'
     | '/complaints'
@@ -844,6 +843,7 @@ export interface FileRouteTypes {
     | '/stores/$storeSlug'
     | '/basha/'
     | '/blood/'
+    | '/ccadmingo/'
     | '/preowned/'
     | '/products/'
     | '/sell/'
@@ -880,7 +880,6 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   CartRoute: typeof CartRoute
   CategoriesRoute: typeof CategoriesRoute
-  CcadmingoRoute: typeof CcadmingoRoute
   ChatRoute: typeof ChatRoute
   CheckoutRoute: typeof CheckoutRoute
   ComplaintsRoute: typeof ComplaintsRoute
@@ -916,6 +915,7 @@ export interface RootRouteChildren {
   StoresStoreSlugRoute: typeof StoresStoreSlugRoute
   BashaIndexRoute: typeof BashaIndexRoute
   BloodIndexRoute: typeof BloodIndexRoute
+  CcadmingoIndexRoute: typeof CcadmingoIndexRoute
   PreownedIndexRoute: typeof PreownedIndexRoute
   ProductsIndexRoute: typeof ProductsIndexRoute
   SellIndexRoute: typeof SellIndexRoute
@@ -977,13 +977,6 @@ declare module '@tanstack/react-router' {
       path: '/categories'
       fullPath: '/categories'
       preLoaderRoute: typeof CategoriesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/ccadmingo': {
-      id: '/ccadmingo'
-      path: '/ccadmingo'
-      fullPath: '/ccadmingo'
-      preLoaderRoute: typeof CcadmingoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/chat': {
@@ -1124,6 +1117,13 @@ declare module '@tanstack/react-router' {
       path: '/campus/$campusSlug'
       fullPath: '/campus/$campusSlug'
       preLoaderRoute: typeof CampusCampusSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo/': {
+      id: '/ccadmingo/'
+      path: '/ccadmingo'
+      fullPath: '/ccadmingo/'
+      preLoaderRoute: typeof CcadmingoIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/ccadmingo_/$': {
@@ -1484,7 +1484,6 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   CartRoute: CartRoute,
   CategoriesRoute: CategoriesRoute,
-  CcadmingoRoute: CcadmingoRoute,
   ChatRoute: ChatRoute,
   CheckoutRoute: CheckoutRoute,
   ComplaintsRoute: ComplaintsRoute,
@@ -1520,6 +1519,7 @@ const rootRouteChildren: RootRouteChildren = {
   StoresStoreSlugRoute: StoresStoreSlugRoute,
   BashaIndexRoute: BashaIndexRoute,
   BloodIndexRoute: BloodIndexRoute,
+  CcadmingoIndexRoute: CcadmingoIndexRoute,
   PreownedIndexRoute: PreownedIndexRoute,
   ProductsIndexRoute: ProductsIndexRoute,
   SellIndexRoute: SellIndexRoute,

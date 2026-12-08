@@ -31,7 +31,7 @@ interface FeaturableProduct {
   featured_university_slug: string | null;
 }
 
-export const Route = createFileRoute("/ccadmingo")({
+export const Route = createFileRoute("/ccadmingo/")({
   head: () => ({
     meta: [
       { title: "CampusCart Admin Console" },

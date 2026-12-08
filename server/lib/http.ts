@@ -93,16 +93,16 @@ export function adminEmails(): string[] {
 }
 
 /**
- * Admin = role "admin" in the database. E-mails listed in ADMIN_EMAILS are
- * promoted on first visit, but only once their e-mail address is verified.
- */
-/**
  * Admin actions need a sign-in from the last 12 hours. Everyone else keeps the
  * normal 30-day session; a stolen or forgotten admin session stops being useful
  * for the admin console after half a day.
  */
 export const ADMIN_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * Admin = role "admin" in the database. E-mails listed in ADMIN_EMAILS are
+ * promoted on first visit, but only once their e-mail address is verified.
+ */
 export async function requireAdmin(req: Request, _res: Response, next: NextFunction) {
   const auth = await loadAuth(req);
   if (!auth) throw new HttpError(401, "Please log in to continue");
