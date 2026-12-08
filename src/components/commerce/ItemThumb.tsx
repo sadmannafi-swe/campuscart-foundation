@@ -3,7 +3,15 @@ import { thumbUrl } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 import { useImageFallback } from "@/lib/useImageFallback";
 
-export function ItemThumb({ path, alt, className }: { path?: string | null | undefined; alt: string; className?: string }) {
+export function ItemThumb({
+  path,
+  alt,
+  className,
+}: {
+  path?: string | null | undefined;
+  alt: string;
+  className?: string;
+}) {
   const url = thumbUrl(path, 200);
   const img = useImageFallback(url);
   return (
@@ -14,7 +22,13 @@ export function ItemThumb({ path, alt, className }: { path?: string | null | und
       )}
     >
       {img.showImage && url ? (
-        <img src={url} alt={alt} className="size-full object-cover" loading="lazy" onError={img.onError} />
+        <img
+          src={url}
+          alt={alt}
+          className="size-full object-cover"
+          loading="lazy"
+          onError={img.onError}
+        />
       ) : (
         <Package className="size-6 text-primary/60" aria-hidden="true" />
       )}

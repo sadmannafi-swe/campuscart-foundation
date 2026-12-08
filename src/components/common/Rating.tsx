@@ -10,7 +10,13 @@ interface RatingProps {
   showValue?: boolean;
 }
 
-export function Rating({ value, reviewCount, size = "sm", className, showValue = true }: RatingProps) {
+export function Rating({
+  value,
+  reviewCount,
+  size = "sm",
+  className,
+  showValue = true,
+}: RatingProps) {
   const star = size === "sm" ? "size-3.5" : "size-4";
   return (
     <div
@@ -26,10 +32,10 @@ export function Rating({ value, reviewCount, size = "sm", className, showValue =
           />
         ))}
       </span>
-      {showValue && <span className="text-xs font-semibold text-foreground">{value.toFixed(1)}</span>}
-      {reviewCount !== undefined && (
-        <span className="text-xs">({formatCount(reviewCount)})</span>
+      {showValue && (
+        <span className="text-xs font-semibold text-foreground">{value.toFixed(1)}</span>
       )}
+      {reviewCount !== undefined && <span className="text-xs">({formatCount(reviewCount)})</span>}
     </div>
   );
 }

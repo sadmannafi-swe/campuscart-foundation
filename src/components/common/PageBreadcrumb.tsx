@@ -31,7 +31,6 @@ export function PageBreadcrumb({ items }: { items: Crumb[] }) {
             {index < items.length - 1 && <BreadcrumbSeparator />}
           </Fragment>
         ))}
-
       </BreadcrumbList>
     </Breadcrumb>
   );

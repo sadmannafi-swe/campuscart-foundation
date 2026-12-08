@@ -60,9 +60,31 @@ writeFileSync(RAW, "");
 
 const UNI = "diu";
 const SEARCH_WORDS = [
-  "book", "calculator", "shirt", "bag", "lamp", "notes", "pen", "headphone", "cable",
-  "charger", "mouse", "keyboard", "bottle", "shoes", "watch", "tshirt", "food", "cake",
-  "laptop", "phone", "fan", "pillow", "jacket", "mug", "sticker",
+  "book",
+  "calculator",
+  "shirt",
+  "bag",
+  "lamp",
+  "notes",
+  "pen",
+  "headphone",
+  "cable",
+  "charger",
+  "mouse",
+  "keyboard",
+  "bottle",
+  "shoes",
+  "watch",
+  "tshirt",
+  "food",
+  "cake",
+  "laptop",
+  "phone",
+  "fan",
+  "pillow",
+  "jacket",
+  "mug",
+  "sticker",
 ];
 
 // ───────────────────────── measurement ─────────────────────────
@@ -97,7 +119,9 @@ async function req(vu, name, path, { method = "GET", body, kind = "api", read = 
     headers.origin = BASE;
   }
   const start = performance.now();
-  let status = 0, error = null, data = null;
+  let status = 0,
+    error = null,
+    data = null;
   try {
     const res = await fetch(BASE + path, {
       method,
@@ -117,7 +141,11 @@ async function req(vu, name, path, { method = "GET", body, kind = "api", read = 
     if (read) {
       const text = await res.text();
       if (kind === "api" && res.headers.get("content-type")?.includes("json")) {
-        try { data = JSON.parse(text); } catch { /* counted by status */ }
+        try {
+          data = JSON.parse(text);
+        } catch {
+          /* counted by status */
+        }
       }
     } else {
       await res.body?.cancel();
@@ -133,14 +161,18 @@ async function req(vu, name, path, { method = "GET", body, kind = "api", read = 
 
 // ───────────────────────── catalogue (learned at runtime) ─────────────────────────
 const catalog = { products: [], stores: [], categories: [], assets: [] };
-function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
+function pick(a) {
+  return a[Math.floor(Math.random() * a.length)];
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const think = () => sleep(THINK_MIN + Math.random() * (THINK_MAX - THINK_MIN));
 
 async function learnCatalog() {
   const probe = { id: 0, jar: {}, cookie: "" };
   const html = await fetch(BASE + "/diu", { headers: baseHeaders }).then((r) => r.text());
-  catalog.assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+  catalog.assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g)].map(
+    (m) => m[1],
+  );
   const p = await req(probe, "learn:products", `/api/products?university=${UNI}`);
   const s = await req(probe, "learn:stores", `/api/stores?university=${UNI}`);
   catalog.products = Array.isArray(p.data) ? p.data : [];
@@ -157,9 +189,13 @@ async function learnCatalog() {
 // ───────────────────────── user journeys ─────────────────────────
 /** A full page load: HTML + static assets (CDN) + the SPA's session check. */
 async function openPage(vu, path) {
-  await req(vu, "page:" + path.split("?")[0].replace(/\/[0-9a-f-]{8,}.*$/, "/:id"), path, { kind: "page", read: false });
+  await req(vu, "page:" + path.split("?")[0].replace(/\/[0-9a-f-]{8,}.*$/, "/:id"), path, {
+    kind: "page",
+    read: false,
+  });
   if (!vu.assetsLoaded) {
-    for (const a of catalog.assets) await req(vu, "static:asset", a, { kind: "static", read: false });
+    for (const a of catalog.assets)
+      await req(vu, "static:asset", a, { kind: "static", read: false });
     vu.assetsLoaded = true;
   }
   await req(vu, "auth:get-session", "/api/auth/get-session");
@@ -196,7 +232,11 @@ const steps = {
   },
   async search(vu) {
     const q = pick(SEARCH_WORDS) + (Math.random() < 0.3 ? " " + pick(SEARCH_WORDS) : "");
-    await req(vu, "api:search", `/api/search?university=${UNI}&scope=marketplace&q=${encodeURIComponent(q)}`);
+    await req(
+      vu,
+      "api:search",
+      `/api/search?university=${UNI}&scope=marketplace&q=${encodeURIComponent(q)}`,
+    );
   },
   async category(vu) {
     // Category pages filter the (CDN-cached) product list in the browser.
@@ -246,7 +286,10 @@ const steps = {
     const r = await req(vu, "api:notifications", "/api/notifications?audience=buyer");
     const unread = Array.isArray(r.data) ? r.data.filter((n) => !n.read_at).map((n) => n.id) : [];
     if (unread.length)
-      await req(vu, "api:notifications/read", "/api/notifications/read", { method: "POST", body: { ids: unread.slice(0, 20) } });
+      await req(vu, "api:notifications/read", "/api/notifications/read", {
+        method: "POST",
+        body: { ids: unread.slice(0, 20) },
+      });
   },
   async myAccount(vu) {
     if (!vu.signedIn) return;
@@ -256,9 +299,19 @@ const steps = {
 
 // Weighted next step: mostly browsing, a little auth and writing.
 const WEIGHTS = [
-  ["home", 10], ["browseStores", 10], ["store", 14], ["product", 20], ["search", 12],
-  ["category", 10], ["addToCart", 8], ["viewCart", 6], ["loginPage", 3], ["registerPage", 2],
-  ["follow", 3], ["notifications", 2], ["myAccount", 2],
+  ["home", 10],
+  ["browseStores", 10],
+  ["store", 14],
+  ["product", 20],
+  ["search", 12],
+  ["category", 10],
+  ["addToCart", 8],
+  ["viewCart", 6],
+  ["loginPage", 3],
+  ["registerPage", 2],
+  ["follow", 3],
+  ["notifications", 2],
+  ["myAccount", 2],
 ];
 const TOTAL_W = WEIGHTS.reduce((s, [, w]) => s + w, 0);
 function nextStep() {
@@ -280,16 +333,29 @@ async function vuLoop(vu) {
       if (!vu.started) {
         await steps.home(vu);
         vu.started = true;
-        if (vu.account && Math.random() < 0.8) { await think(); await steps.signIn(vu); }
+        if (vu.account && Math.random() < 0.8) {
+          await think();
+          await steps.signIn(vu);
+        }
       } else {
         await steps[nextStep()](vu);
       }
     } catch (e) {
-      record({ vu: vu.id, name: "vu:exception", method: "-", kind: "vu", status: 0, ms: 0, ok: false, error: String(e?.message ?? e) });
+      record({
+        vu: vu.id,
+        name: "vu:exception",
+        method: "-",
+        kind: "vu",
+        status: 0,
+        ms: 0,
+        ok: false,
+        error: String(e?.message ?? e),
+      });
     }
     await think();
     // About 1 in 25 steps a visitor leaves and a new one arrives (fresh page load).
-    if (Math.random() < 0.04) Object.assign(vu, { started: false, cart: new Set(), assetsLoaded: false });
+    if (Math.random() < 0.04)
+      Object.assign(vu, { started: false, cart: new Set(), assetsLoaded: false });
   }
 }
 
@@ -298,7 +364,12 @@ function setVUs(n) {
     const id = vus.length + 1;
     const wantsAccount = ACCOUNTS.length && Math.random() < LOGIN_SHARE;
     const vu = {
-      id, active: true, jar: {}, cookie: "", cart: new Set(), started: false,
+      id,
+      active: true,
+      jar: {},
+      cookie: "",
+      cart: new Set(),
+      started: false,
       account: wantsAccount ? ACCOUNTS[nextAccount++ % ACCOUNTS.length] : null,
     };
     vus.push(vu);
@@ -335,7 +406,14 @@ const guard = setInterval(() => {
 async function main() {
   await learnCatalog();
   const plan = STAGES.map((n, i) => ({ n, sec: i === STAGES.length - 1 ? HOLD_SEC : STAGE_SEC }));
-  const meta = { base: BASE, stages: plan, think: [THINK_MIN, THINK_MAX], started: new Date().toISOString(), loginShare: LOGIN_SHARE, accounts: ACCOUNTS.length };
+  const meta = {
+    base: BASE,
+    stages: plan,
+    think: [THINK_MIN, THINK_MAX],
+    started: new Date().toISOString(),
+    loginShare: LOGIN_SHARE,
+    accounts: ACCOUNTS.length,
+  };
   writeFileSync(join(OUT, "meta.json"), JSON.stringify(meta, null, 2));
   for (const { n, sec } of plan) {
     if (stopping) break;
@@ -355,5 +433,11 @@ async function main() {
   writeFileSync(join(OUT, "meta.json"), JSON.stringify(meta, null, 2));
   console.log(`done → ${OUT}${abortReason ? ` (auto-stopped: ${abortReason})` : ""}`);
 }
-process.on("SIGINT", () => { console.log("stopping…"); stopping = true; });
-main().catch((e) => { console.error(e.message); process.exit(1); });
+process.on("SIGINT", () => {
+  console.log("stopping…");
+  stopping = true;
+});
+main().catch((e) => {
+  console.error(e.message);
+  process.exit(1);
+});
