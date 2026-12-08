@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { MongoClient } from "mongodb";
 import { productSlug } from "../shared/catalog";
+import { vercelRoutes } from "../scripts/routes.mjs";
 import { SITE_ORIGIN } from "../shared/site";
 import type { ProductDoc, StoreDoc } from "./lib/db";
 import { SITEMAP_CACHE, SITEMAP_PAGES, sitemapXml } from "./routes/sitemap";
@@ -87,11 +88,11 @@ describe("robots.txt and the site's address", () => {
   });
 
   it("is routed to the API, before static files", () => {
-    const build = readFileSync("scripts/build-vercel.mjs", "utf8");
-    const route = '{ src: "^/sitemap\\\\.xml$", dest: "/api" }';
-    const at = build.indexOf(route);
-    expect(at).toBeGreaterThan(build.indexOf('{ src: "^/api(/.*)?$", dest: "/api" }'));
-    expect(at).toBeLessThan(build.indexOf('{ handle: "filesystem" }'));
+    const routes = vercelRoutes("");
+    const at = routes.findIndex((r) => r.src === "^/sitemap\\.xml$");
+    expect(routes[at]).toEqual({ src: "^/sitemap\\.xml$", dest: "/api" });
+    expect(at).toBeGreaterThan(routes.findIndex((r) => r.src === "^/api(/.*)?$"));
+    expect(at).toBeLessThan(routes.findIndex((r) => r.handle === "filesystem"));
     expect(new RegExp("^/sitemap\\.xml$").test("/sitemap.xml")).toBe(true);
     expect(new RegExp("^/sitemap\\.xml$").test("/sitemap-xml")).toBe(false);
   });

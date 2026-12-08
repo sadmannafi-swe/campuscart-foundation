@@ -28,7 +28,7 @@ import { api, apiPost } from "@/lib/api";
 import { complaintStatusMeta, complaintTargetLabel } from "@/lib/complaints";
 import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute("/admin_/complaints")({
+export const Route = createFileRoute("/ccadmingo_/complaints")({
   head: () => ({
     meta: [
       { title: "Complaints — CampusCart Admin" },
@@ -141,7 +141,7 @@ function AdminComplaintsPage() {
     <div className="min-h-screen bg-background">
       <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:py-8">
         <Link
-          to="/admin"
+          to="/ccadmingo"
           className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-4" aria-hidden="true" /> Admin console
@@ -531,7 +531,7 @@ function TargetLinks({ c }: { c: AdminComplaintDetail }) {
     "inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline";
   if (c.target_type === "product")
     return (
-      <Link to="/admin/products" search={{ q: c.target_id }} className={linkClass}>
+      <Link to="/ccadmingo/products" search={{ q: c.target_id }} className={linkClass}>
         Moderate this product <ExternalLink className="size-3" aria-hidden="true" />
       </Link>
     );

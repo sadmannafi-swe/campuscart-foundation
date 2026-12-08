@@ -30,17 +30,19 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AccountBashaRouteImport } from './routes/account_.basha'
 import { Route as AccountBloodRouteImport } from './routes/account_.blood'
 import { Route as AccountPreownedRouteImport } from './routes/account_.preowned'
-import { Route as AdminAnalyticsRouteImport } from './routes/admin_.analytics'
-import { Route as AdminComplaintsRouteImport } from './routes/admin_.complaints'
-import { Route as AdminPaymentsRouteImport } from './routes/admin_.payments'
-import { Route as AdminProductsRouteImport } from './routes/admin_.products'
-import { Route as AdminUsersRouteImport } from './routes/admin_.users'
+import { Route as AdminSplatRouteImport } from './routes/admin.$'
 import { Route as BashaIndexRouteImport } from './routes/basha.index'
 import { Route as BashaListingIdRouteImport } from './routes/basha.$listingId'
 import { Route as BashaNewRouteImport } from './routes/basha.new'
 import { Route as BloodIndexRouteImport } from './routes/blood.index'
 import { Route as BloodDonorRouteImport } from './routes/blood.donor'
 import { Route as CampusCampusSlugRouteImport } from './routes/campus.$campusSlug'
+import { Route as CcadmingoSplatRouteImport } from './routes/ccadmingo_.$'
+import { Route as CcadmingoAnalyticsRouteImport } from './routes/ccadmingo_.analytics'
+import { Route as CcadmingoComplaintsRouteImport } from './routes/ccadmingo_.complaints'
+import { Route as CcadmingoPaymentsRouteImport } from './routes/ccadmingo_.payments'
+import { Route as CcadmingoProductsRouteImport } from './routes/ccadmingo_.products'
+import { Route as CcadmingoUsersRouteImport } from './routes/ccadmingo_.users'
 import { Route as ChatConversationIdRouteImport } from './routes/chat_.$conversationId'
 import { Route as EventsEventIdRouteImport } from './routes/events.$eventId'
 import { Route as PreownedIndexRouteImport } from './routes/preowned.index'
@@ -183,30 +185,10 @@ const AccountPreownedRoute = AccountPreownedRouteImport.update({
   path: '/account/preowned',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AdminAnalyticsRoute = AdminAnalyticsRouteImport.update({
-  id: '/admin_/analytics',
-  path: '/admin/analytics',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminComplaintsRoute = AdminComplaintsRouteImport.update({
-  id: '/admin_/complaints',
-  path: '/admin/complaints',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminPaymentsRoute = AdminPaymentsRouteImport.update({
-  id: '/admin_/payments',
-  path: '/admin/payments',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminProductsRoute = AdminProductsRouteImport.update({
-  id: '/admin_/products',
-  path: '/admin/products',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AdminUsersRoute = AdminUsersRouteImport.update({
-  id: '/admin_/users',
-  path: '/admin/users',
-  getParentRoute: () => rootRouteImport,
+const AdminSplatRoute = AdminSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => AdminRoute,
 } as any)
 const BashaIndexRoute = BashaIndexRouteImport.update({
   id: '/basha/',
@@ -236,6 +218,36 @@ const BloodDonorRoute = BloodDonorRouteImport.update({
 const CampusCampusSlugRoute = CampusCampusSlugRouteImport.update({
   id: '/campus/$campusSlug',
   path: '/campus/$campusSlug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoSplatRoute = CcadmingoSplatRouteImport.update({
+  id: '/ccadmingo_/$',
+  path: '/ccadmingo/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoAnalyticsRoute = CcadmingoAnalyticsRouteImport.update({
+  id: '/ccadmingo_/analytics',
+  path: '/ccadmingo/analytics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoComplaintsRoute = CcadmingoComplaintsRouteImport.update({
+  id: '/ccadmingo_/complaints',
+  path: '/ccadmingo/complaints',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoPaymentsRoute = CcadmingoPaymentsRouteImport.update({
+  id: '/ccadmingo_/payments',
+  path: '/ccadmingo/payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoProductsRoute = CcadmingoProductsRouteImport.update({
+  id: '/ccadmingo_/products',
+  path: '/ccadmingo/products',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoUsersRoute = CcadmingoUsersRouteImport.update({
+  id: '/ccadmingo_/users',
+  path: '/ccadmingo/users',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatConversationIdRoute = ChatConversationIdRouteImport.update({
@@ -430,7 +442,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/account': typeof AccountRoute
-  '/admin': typeof AdminRoute
+  '/admin': typeof AdminRouteWithChildren
   '/auth': typeof AuthRoute
   '/cart': typeof CartRoute
   '/categories': typeof CategoriesRoute
@@ -448,15 +460,17 @@ export interface FileRoutesByFullPath {
   '/account/basha': typeof AccountBashaRoute
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
-  '/admin/analytics': typeof AdminAnalyticsRoute
-  '/admin/complaints': typeof AdminComplaintsRoute
-  '/admin/payments': typeof AdminPaymentsRoute
-  '/admin/products': typeof AdminProductsRoute
-  '/admin/users': typeof AdminUsersRoute
+  '/admin/$': typeof AdminSplatRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
   '/blood/donor': typeof BloodDonorRoute
   '/campus/$campusSlug': typeof CampusCampusSlugRoute
+  '/ccadmingo/$': typeof CcadmingoSplatRoute
+  '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
+  '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
+  '/ccadmingo/products': typeof CcadmingoProductsRoute
+  '/ccadmingo/users': typeof CcadmingoUsersRoute
   '/chat/$conversationId': typeof ChatConversationIdRoute
   '/events/$eventId': typeof EventsEventIdRoute
   '/preowned/$listingId': typeof PreownedListingIdRoute
@@ -500,7 +514,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/account': typeof AccountRoute
-  '/admin': typeof AdminRoute
+  '/admin': typeof AdminRouteWithChildren
   '/auth': typeof AuthRoute
   '/cart': typeof CartRoute
   '/categories': typeof CategoriesRoute
@@ -518,15 +532,17 @@ export interface FileRoutesByTo {
   '/account/basha': typeof AccountBashaRoute
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
-  '/admin/analytics': typeof AdminAnalyticsRoute
-  '/admin/complaints': typeof AdminComplaintsRoute
-  '/admin/payments': typeof AdminPaymentsRoute
-  '/admin/products': typeof AdminProductsRoute
-  '/admin/users': typeof AdminUsersRoute
+  '/admin/$': typeof AdminSplatRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
   '/blood/donor': typeof BloodDonorRoute
   '/campus/$campusSlug': typeof CampusCampusSlugRoute
+  '/ccadmingo/$': typeof CcadmingoSplatRoute
+  '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
+  '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
+  '/ccadmingo/products': typeof CcadmingoProductsRoute
+  '/ccadmingo/users': typeof CcadmingoUsersRoute
   '/chat/$conversationId': typeof ChatConversationIdRoute
   '/events/$eventId': typeof EventsEventIdRoute
   '/preowned/$listingId': typeof PreownedListingIdRoute
@@ -570,7 +586,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/about': typeof AboutRoute
   '/account': typeof AccountRoute
-  '/admin': typeof AdminRoute
+  '/admin': typeof AdminRouteWithChildren
   '/auth': typeof AuthRoute
   '/cart': typeof CartRoute
   '/categories': typeof CategoriesRoute
@@ -588,15 +604,17 @@ export interface FileRoutesById {
   '/account_/basha': typeof AccountBashaRoute
   '/account_/blood': typeof AccountBloodRoute
   '/account_/preowned': typeof AccountPreownedRoute
-  '/admin_/analytics': typeof AdminAnalyticsRoute
-  '/admin_/complaints': typeof AdminComplaintsRoute
-  '/admin_/payments': typeof AdminPaymentsRoute
-  '/admin_/products': typeof AdminProductsRoute
-  '/admin_/users': typeof AdminUsersRoute
+  '/admin/$': typeof AdminSplatRoute
   '/basha/$listingId': typeof BashaListingIdRoute
   '/basha/new': typeof BashaNewRoute
   '/blood/donor': typeof BloodDonorRoute
   '/campus/$campusSlug': typeof CampusCampusSlugRoute
+  '/ccadmingo_/$': typeof CcadmingoSplatRoute
+  '/ccadmingo_/analytics': typeof CcadmingoAnalyticsRoute
+  '/ccadmingo_/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo_/payments': typeof CcadmingoPaymentsRoute
+  '/ccadmingo_/products': typeof CcadmingoProductsRoute
+  '/ccadmingo_/users': typeof CcadmingoUsersRoute
   '/chat_/$conversationId': typeof ChatConversationIdRoute
   '/events/$eventId': typeof EventsEventIdRoute
   '/preowned/$listingId': typeof PreownedListingIdRoute
@@ -660,15 +678,17 @@ export interface FileRouteTypes {
     | '/account/basha'
     | '/account/blood'
     | '/account/preowned'
-    | '/admin/analytics'
-    | '/admin/complaints'
-    | '/admin/payments'
-    | '/admin/products'
-    | '/admin/users'
+    | '/admin/$'
     | '/basha/$listingId'
     | '/basha/new'
     | '/blood/donor'
     | '/campus/$campusSlug'
+    | '/ccadmingo/$'
+    | '/ccadmingo/analytics'
+    | '/ccadmingo/complaints'
+    | '/ccadmingo/payments'
+    | '/ccadmingo/products'
+    | '/ccadmingo/users'
     | '/chat/$conversationId'
     | '/events/$eventId'
     | '/preowned/$listingId'
@@ -730,15 +750,17 @@ export interface FileRouteTypes {
     | '/account/basha'
     | '/account/blood'
     | '/account/preowned'
-    | '/admin/analytics'
-    | '/admin/complaints'
-    | '/admin/payments'
-    | '/admin/products'
-    | '/admin/users'
+    | '/admin/$'
     | '/basha/$listingId'
     | '/basha/new'
     | '/blood/donor'
     | '/campus/$campusSlug'
+    | '/ccadmingo/$'
+    | '/ccadmingo/analytics'
+    | '/ccadmingo/complaints'
+    | '/ccadmingo/payments'
+    | '/ccadmingo/products'
+    | '/ccadmingo/users'
     | '/chat/$conversationId'
     | '/events/$eventId'
     | '/preowned/$listingId'
@@ -799,15 +821,17 @@ export interface FileRouteTypes {
     | '/account_/basha'
     | '/account_/blood'
     | '/account_/preowned'
-    | '/admin_/analytics'
-    | '/admin_/complaints'
-    | '/admin_/payments'
-    | '/admin_/products'
-    | '/admin_/users'
+    | '/admin/$'
     | '/basha/$listingId'
     | '/basha/new'
     | '/blood/donor'
     | '/campus/$campusSlug'
+    | '/ccadmingo_/$'
+    | '/ccadmingo_/analytics'
+    | '/ccadmingo_/complaints'
+    | '/ccadmingo_/payments'
+    | '/ccadmingo_/products'
+    | '/ccadmingo_/users'
     | '/chat_/$conversationId'
     | '/events/$eventId'
     | '/preowned/$listingId'
@@ -852,7 +876,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AboutRoute: typeof AboutRoute
   AccountRoute: typeof AccountRoute
-  AdminRoute: typeof AdminRoute
+  AdminRoute: typeof AdminRouteWithChildren
   AuthRoute: typeof AuthRoute
   CartRoute: typeof CartRoute
   CategoriesRoute: typeof CategoriesRoute
@@ -870,15 +894,16 @@ export interface RootRouteChildren {
   AccountBashaRoute: typeof AccountBashaRoute
   AccountBloodRoute: typeof AccountBloodRoute
   AccountPreownedRoute: typeof AccountPreownedRoute
-  AdminAnalyticsRoute: typeof AdminAnalyticsRoute
-  AdminComplaintsRoute: typeof AdminComplaintsRoute
-  AdminPaymentsRoute: typeof AdminPaymentsRoute
-  AdminProductsRoute: typeof AdminProductsRoute
-  AdminUsersRoute: typeof AdminUsersRoute
   BashaListingIdRoute: typeof BashaListingIdRoute
   BashaNewRoute: typeof BashaNewRoute
   BloodDonorRoute: typeof BloodDonorRoute
   CampusCampusSlugRoute: typeof CampusCampusSlugRoute
+  CcadmingoSplatRoute: typeof CcadmingoSplatRoute
+  CcadmingoAnalyticsRoute: typeof CcadmingoAnalyticsRoute
+  CcadmingoComplaintsRoute: typeof CcadmingoComplaintsRoute
+  CcadmingoPaymentsRoute: typeof CcadmingoPaymentsRoute
+  CcadmingoProductsRoute: typeof CcadmingoProductsRoute
+  CcadmingoUsersRoute: typeof CcadmingoUsersRoute
   ChatConversationIdRoute: typeof ChatConversationIdRoute
   EventsEventIdRoute: typeof EventsEventIdRoute
   PreownedListingIdRoute: typeof PreownedListingIdRoute
@@ -1052,40 +1077,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountPreownedRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/admin_/analytics': {
-      id: '/admin_/analytics'
-      path: '/admin/analytics'
-      fullPath: '/admin/analytics'
-      preLoaderRoute: typeof AdminAnalyticsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin_/complaints': {
-      id: '/admin_/complaints'
-      path: '/admin/complaints'
-      fullPath: '/admin/complaints'
-      preLoaderRoute: typeof AdminComplaintsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin_/payments': {
-      id: '/admin_/payments'
-      path: '/admin/payments'
-      fullPath: '/admin/payments'
-      preLoaderRoute: typeof AdminPaymentsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin_/products': {
-      id: '/admin_/products'
-      path: '/admin/products'
-      fullPath: '/admin/products'
-      preLoaderRoute: typeof AdminProductsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/admin_/users': {
-      id: '/admin_/users'
-      path: '/admin/users'
-      fullPath: '/admin/users'
-      preLoaderRoute: typeof AdminUsersRouteImport
-      parentRoute: typeof rootRouteImport
+    '/admin/$': {
+      id: '/admin/$'
+      path: '/$'
+      fullPath: '/admin/$'
+      preLoaderRoute: typeof AdminSplatRouteImport
+      parentRoute: typeof AdminRoute
     }
     '/basha/': {
       id: '/basha/'
@@ -1127,6 +1124,48 @@ declare module '@tanstack/react-router' {
       path: '/campus/$campusSlug'
       fullPath: '/campus/$campusSlug'
       preLoaderRoute: typeof CampusCampusSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/$': {
+      id: '/ccadmingo_/$'
+      path: '/ccadmingo/$'
+      fullPath: '/ccadmingo/$'
+      preLoaderRoute: typeof CcadmingoSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/analytics': {
+      id: '/ccadmingo_/analytics'
+      path: '/ccadmingo/analytics'
+      fullPath: '/ccadmingo/analytics'
+      preLoaderRoute: typeof CcadmingoAnalyticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/complaints': {
+      id: '/ccadmingo_/complaints'
+      path: '/ccadmingo/complaints'
+      fullPath: '/ccadmingo/complaints'
+      preLoaderRoute: typeof CcadmingoComplaintsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/payments': {
+      id: '/ccadmingo_/payments'
+      path: '/ccadmingo/payments'
+      fullPath: '/ccadmingo/payments'
+      preLoaderRoute: typeof CcadmingoPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/products': {
+      id: '/ccadmingo_/products'
+      path: '/ccadmingo/products'
+      fullPath: '/ccadmingo/products'
+      preLoaderRoute: typeof CcadmingoProductsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/users': {
+      id: '/ccadmingo_/users'
+      path: '/ccadmingo/users'
+      fullPath: '/ccadmingo/users'
+      preLoaderRoute: typeof CcadmingoUsersRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/chat_/$conversationId': {
@@ -1384,6 +1423,16 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AdminRouteChildren {
+  AdminSplatRoute: typeof AdminSplatRoute
+}
+
+const AdminRouteChildren: AdminRouteChildren = {
+  AdminSplatRoute: AdminSplatRoute,
+}
+
+const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
+
 interface SellDashboardRouteChildren {
   SellDashboardAnalyticsRoute: typeof SellDashboardAnalyticsRoute
   SellDashboardEarningsRoute: typeof SellDashboardEarningsRoute
@@ -1431,7 +1480,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AboutRoute: AboutRoute,
   AccountRoute: AccountRoute,
-  AdminRoute: AdminRoute,
+  AdminRoute: AdminRouteWithChildren,
   AuthRoute: AuthRoute,
   CartRoute: CartRoute,
   CategoriesRoute: CategoriesRoute,
@@ -1449,15 +1498,16 @@ const rootRouteChildren: RootRouteChildren = {
   AccountBashaRoute: AccountBashaRoute,
   AccountBloodRoute: AccountBloodRoute,
   AccountPreownedRoute: AccountPreownedRoute,
-  AdminAnalyticsRoute: AdminAnalyticsRoute,
-  AdminComplaintsRoute: AdminComplaintsRoute,
-  AdminPaymentsRoute: AdminPaymentsRoute,
-  AdminProductsRoute: AdminProductsRoute,
-  AdminUsersRoute: AdminUsersRoute,
   BashaListingIdRoute: BashaListingIdRoute,
   BashaNewRoute: BashaNewRoute,
   BloodDonorRoute: BloodDonorRoute,
   CampusCampusSlugRoute: CampusCampusSlugRoute,
+  CcadmingoSplatRoute: CcadmingoSplatRoute,
+  CcadmingoAnalyticsRoute: CcadmingoAnalyticsRoute,
+  CcadmingoComplaintsRoute: CcadmingoComplaintsRoute,
+  CcadmingoPaymentsRoute: CcadmingoPaymentsRoute,
+  CcadmingoProductsRoute: CcadmingoProductsRoute,
+  CcadmingoUsersRoute: CcadmingoUsersRoute,
   ChatConversationIdRoute: ChatConversationIdRoute,
   EventsEventIdRoute: EventsEventIdRoute,
   PreownedListingIdRoute: PreownedListingIdRoute,

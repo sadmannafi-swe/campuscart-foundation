@@ -319,7 +319,7 @@ function BillingNote({ billing }: { billing: RefundBillingInfo }) {
         {formatPrice(billing.invoice.fee)} on {formatPrice(billing.invoice.eligible_sales)} of sales
         ({billing.invoice.status.replace("_", " ")}). A refund never changes an issued bill; if the
         seller should pay less, settle it in{" "}
-        <Link to="/admin/payments" className="font-semibold underline">
+        <Link to="/ccadmingo/payments" className="font-semibold underline">
           Payments
         </Link>
         .

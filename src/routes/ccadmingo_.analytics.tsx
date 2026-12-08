@@ -36,7 +36,7 @@ import {
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 
-export const Route = createFileRoute("/admin_/analytics")({
+export const Route = createFileRoute("/ccadmingo_/analytics")({
   head: () => ({
     meta: [
       { title: "Platform Analytics — CampusCart Admin" },
@@ -65,7 +65,7 @@ function AdminAnalyticsPage() {
     <div className="min-h-screen bg-background">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:py-8">
         <Link
-          to="/admin"
+          to="/ccadmingo"
           className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-4" aria-hidden="true" /> Admin console
@@ -255,7 +255,7 @@ function RevenueSection({ r }: { r: AdminRevenueAnalytics }) {
           </p>
         </div>
         <Link
-          to="/admin/payments"
+          to="/ccadmingo/payments"
           className="hidden shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline sm:inline-flex"
         >
           Payment management <ArrowRight className="size-3.5" aria-hidden="true" />

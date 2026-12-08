@@ -1,13 +1,14 @@
 // Packages the Vite SPA + Express API in Vercel's Build Output API v3 format:
 //   .vercel/output/static/            ← dist/ (SPA)
 //   .vercel/output/functions/api.func ← bundled Express app (Node.js)
-// All /api/* requests and /sitemap.xml go to the function; / and /diu get diu.html
-// (index.html with the home page's first paint, src/lib/homeFirstPaint.ts); everything
-// else falls back to index.html.
+// Routing is in routes.mjs: /api/* and /sitemap.xml go to the function; / and /diu get
+// diu.html (index.html with the home page's first paint, src/lib/homeFirstPaint.ts);
+// /admin addresses redirect to the home page; everything else falls back to index.html.
 import { build } from "esbuild";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildCsp } from "./csp.mjs";
+import { vercelRoutes } from "./routes.mjs";
 
 const FUNCTION_REGION = "bom1";
 
@@ -81,39 +82,7 @@ await writeFile(
   JSON.stringify(
     {
       version: 3,
-      routes: [
-        {
-          src: "^/(.*)$",
-          headers: {
-            "x-content-type-options": "nosniff",
-            "x-frame-options": "DENY",
-            "referrer-policy": "strict-origin-when-cross-origin",
-            "permissions-policy": "camera=(), microphone=(), geolocation=()",
-            "strict-transport-security": "max-age=63072000; includeSubDomains",
-            "content-security-policy": csp,
-            "cross-origin-opener-policy": "same-origin-allow-popups",
-          },
-          continue: true,
-        },
-        {
-          src: "^/assets/(.*)$",
-          headers: { "cache-control": "public, max-age=31536000, immutable" },
-          continue: true,
-        },
-        // Home banner sizes: versioned names, never overwritten (scripts/make-hero-images.sh).
-        {
-          src: "^/brand/hero/(.*)$",
-          headers: { "cache-control": "public, max-age=31536000, immutable" },
-          continue: true,
-        },
-        { src: "^/api(/.*)?$", dest: "/api" },
-        // Built from the database by the API (server/routes/sitemap.ts).
-        { src: "^/sitemap\\.xml$", dest: "/api" },
-        // The home page, with its header and banner already in the HTML.
-        { src: "^/(diu/?)?$", dest: "/diu.html" },
-        { handle: "filesystem" },
-        { src: "^/(.*)$", dest: "/index.html" },
-      ],
+      routes: vercelRoutes(csp),
       crons: [
         { path: "/api/cron/order-emails", schedule: "17 3 * * *" },
         // 18:05 UTC = 00:05 in Dhaka: invoices on the 1st, overdue on the 11th.

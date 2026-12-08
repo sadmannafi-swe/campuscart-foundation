@@ -23,7 +23,7 @@ import { storeStatusMeta } from "@/lib/seller";
 import { useImageFallback } from "@/lib/useImageFallback";
 import { cn } from "@/lib/utils";
 
-export const Route = createFileRoute("/admin_/products")({
+export const Route = createFileRoute("/ccadmingo_/products")({
   // ?q= pre-fills the search (links from a complaint about a product).
   validateSearch: (s: Record<string, unknown>): { q?: string } =>
     typeof s["q"] === "string" && s["q"] ? { q: s["q"].slice(0, 100) } : {},
@@ -145,7 +145,7 @@ function AdminProductsPage() {
     <div className="min-h-screen bg-background">
       <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:py-8">
         <Link
-          to="/admin"
+          to="/ccadmingo"
           className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-4" aria-hidden="true" /> Admin console

@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { MongoClient } from "mongodb";
+import { readFileSync } from "node:fs";
 import { isBlockedAuthPath } from "./app";
 
 const MONGO = process.env["TEST_MONGODB_URI"];
@@ -157,5 +158,66 @@ describe.skipIf(!MONGO)("admin surface", () => {
     const r = await someone.agent.get("/api/admin/access");
     expect(r.status).toBe(403);
     expect(r.body.code).toBeUndefined();
+  });
+
+  it("refuses every /api/admin endpoint to visitors (401) and to buyers and sellers (403)", async () => {
+    // Every router mounted under /api/admin, exactly as server/app.ts mounts them.
+    const appSource = readFileSync("server/app.ts", "utf8");
+    const mounted = [...appSource.matchAll(/app\.use\("(\/api\/admin[^"]*)",\s*(\w+)\)/g)].map(
+      (m) => `${m[1]} ${m[2]}`,
+    );
+    const { requireAdmin } = await import("./lib/http");
+    const routers = {
+      adminPaymentsRouter: (await import("./routes/payments")).adminPaymentsRouter,
+      adminUsersRouter: (await import("./routes/adminUsers")).adminUsersRouter,
+      adminProductsRouter: (await import("./routes/adminProducts")).adminProductsRouter,
+      adminComplaintsRouter: (await import("./routes/adminComplaints")).adminComplaintsRouter,
+      adminRefundsRouter: (await import("./routes/adminRefunds")).adminRefundsRouter,
+      adminRouter: (await import("./routes/admin")).adminRouter,
+    };
+    expect(mounted.map((m) => m.split(" ")[1]).sort()).toEqual(Object.keys(routers).sort());
+
+    type Layer = { route?: { path: string; methods: Record<string, boolean> }; handle: unknown };
+    const endpoints: Array<[string, string]> = [];
+    for (const entry of mounted) {
+      const [mount, name] = entry.split(" ") as [string, keyof typeof routers];
+      const stack = (routers[name] as unknown as { stack: Layer[] }).stack;
+      // requireAdmin runs before anything else the router does.
+      expect(stack[0]?.handle, name).toBe(requireAdmin);
+      for (const layer of stack.slice(1)) {
+        expect(layer.route, `${name}: only routes after requireAdmin`).toBeDefined();
+        const path = layer.route!.path.replace(/:(\w+)/g, "00000000-0000-4000-8000-000000000000");
+        expect(path, `${name} ${layer.route!.path}`).not.toMatch(/[*{}]/);
+        for (const method of Object.keys(layer.route!.methods).filter((m) => m !== "_all"))
+          endpoints.push([method, `${mount}${path === "/" ? "" : path}`]);
+      }
+    }
+    expect(endpoints.length).toBeGreaterThan(30);
+
+    const buyer = await signUp("buyer-sweep@diu.edu.bd");
+    const seller = await signUp("seller-sweep@diu.edu.bd");
+    await client
+      .db(dbName)
+      .collection("stores")
+      .insertOne({
+        _id: "11111111-1111-4111-8111-111111111111" as never,
+        seller_id: seller.id,
+        name: "Sweep Store",
+        status: "approved",
+        university_slug: "diu",
+        created_at: new Date(),
+      });
+    const anon = request(app);
+    for (const [method, path] of endpoints) {
+      const send = (agent: typeof anon) =>
+        (agent as unknown as Record<string, (p: string) => request.Test>)[method]!(path)
+          .set("origin", ORIGIN)
+          .send({});
+      expect((await send(anon)).status, `visitor ${method} ${path}`).toBe(401);
+      expect((await send(buyer.agent as never)).status, `buyer ${method} ${path}`).toBe(403);
+      expect((await send(seller.agent as never)).status, `seller ${method} ${path}`).toBe(403);
+    }
+    // Nobody was promoted along the way.
+    expect(await users().countDocuments({ role: "admin", email: /sweep/ })).toBe(0);
   });
 });

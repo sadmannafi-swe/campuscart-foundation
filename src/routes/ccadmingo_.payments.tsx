@@ -61,7 +61,7 @@ import { storeStatusMeta } from "@/lib/seller";
 import { cn } from "@/lib/utils";
 import { useCountUp } from "@/components/analytics/Charts";
 
-export const Route = createFileRoute("/admin_/payments")({
+export const Route = createFileRoute("/ccadmingo_/payments")({
   head: () => ({
     meta: [
       { title: "Payment Management — CampusCart Admin" },
@@ -118,7 +118,7 @@ function PaymentsAdmin() {
     <div className="min-h-screen bg-background">
       <div className="mx-auto w-full max-w-6xl px-4 py-6">
         <Link
-          to="/admin"
+          to="/ccadmingo"
           className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="size-4" aria-hidden="true" /> Admin console

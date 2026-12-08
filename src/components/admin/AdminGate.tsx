@@ -1,17 +1,22 @@
 import { useState, type ReactNode } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
+/** Where anyone who is not a signed-in admin is sent from a console page. */
+export const ADMIN_DENIED_REDIRECT = "/diu";
+
 /**
  * Renders its children only for a CampusCart admin (checked by the server on every
  * request too — this only decides what to show). Used by every admin page.
  *
- * Admin actions need a sign-in from the last 12 hours; an older session gets a
- * "sign in again" prompt instead of the console.
+ * Visitors and signed-in buyers or sellers go to the home page: the console does not
+ * offer a login of its own (admins sign in through the normal login first). Admin
+ * actions need a sign-in from the last 12 hours; an admin with an older session gets
+ * a "sign in again" prompt (the server only says so to accounts that are admins).
  */
 export function AdminGate({ children }: { children: ReactNode }) {
   const { user, loading, signOut } = useAuth();
@@ -59,29 +64,30 @@ export function AdminGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!user || !access.data?.isAdmin) {
+  if (!user) return <Navigate to={ADMIN_DENIED_REDIRECT} replace />;
+
+  // 401/403: not an admin (or no longer signed in). Anything else is a network or
+  // server failure, which must not bounce a real admin to the home page.
+  const denied = access.error instanceof ApiError && [401, 403].includes(access.error.status);
+  if (access.error && !denied) {
     return (
       <Notice
-        title="Admin access only"
-        body={
-          user
-            ? "Your account is not a CampusCart administrator."
-            : "Log in with your CampusCart administrator account to continue."
-        }
+        title="Something went wrong"
+        body="Check your connection and try again."
         action={
-          <Button asChild className="mt-4 w-full">
-            {user ? (
-              <Link to="/">Back to CampusCart</Link>
-            ) : (
-              <Link to="/auth" search={{ mode: "login" }}>
-                Log in
-              </Link>
-            )}
-          </Button>
+          <div className="mt-4 grid gap-2">
+            <Button className="w-full" onClick={() => void access.refetch()}>
+              Try again
+            </Button>
+            <Button asChild variant="outline" className="w-full">
+              <Link to={ADMIN_DENIED_REDIRECT}>Go to the home page</Link>
+            </Button>
+          </div>
         }
       />
     );
   }
+  if (!access.data?.isAdmin) return <Navigate to={ADMIN_DENIED_REDIRECT} replace />;
   return <>{children}</>;
 }
 

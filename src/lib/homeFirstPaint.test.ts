@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { vercelRoutes } from "../../scripts/routes.mjs";
 import { brandAssets, HOME_HEADING, LOGO_ALT } from "./brand";
 import {
   HERO_ALT,
@@ -204,12 +205,12 @@ describe("home page first paint", () => {
   });
 
   it("is served for / and /diu only, like the banner preload in index.html", () => {
-    const build = readFileSync("scripts/build-vercel.mjs", "utf8");
-    const route = '{ src: "^/(diu/?)?$", dest: "/diu.html" }';
+    const routes = vercelRoutes("");
+    const at = routes.findIndex((r) => r.dest === "/diu.html");
+    expect(routes[at]).toEqual({ src: "^/(diu/?)?$", dest: "/diu.html" });
     // Before the filesystem and the index.html fallback, after the API.
-    const at = build.indexOf(route);
-    expect(at).toBeGreaterThan(build.indexOf('{ src: "^/api(/.*)?$", dest: "/api" }'));
-    expect(at).toBeLessThan(build.indexOf('{ handle: "filesystem" }'));
+    expect(at).toBeGreaterThan(routes.findIndex((r) => r.src === "^/api(/.*)?$"));
+    expect(at).toBeLessThan(routes.findIndex((r) => r.handle === "filesystem"));
     const home = /^\/(diu\/?)?$/;
     for (const p of ["/", "/diu", "/diu/"]) expect(home.test(p), p).toBe(true);
     for (const p of ["/diu-x", "/diux", "/diu/x", "/products", "/diu.html", ""])
