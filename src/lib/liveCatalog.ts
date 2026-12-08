@@ -28,6 +28,7 @@ import { rankTexts } from "@shared/search";
 import { currentMarketplace, useMarketplace } from "@/lib/marketplace";
 import type { Product, Store } from "@/lib/types";
 import { categories, products as sampleProducts, stores as sampleStores } from "@/data/marketplace";
+import { storeCategoryLabel } from "@shared/universities";
 
 /** A product's link slug: the API resolves it (GET /api/products/by-slug/:slug). */
 export const liveProductSlug = productSlug;
@@ -41,6 +42,7 @@ export function liveProductFromApi(row: PublicProduct, now = Date.now()): Produc
     slug: liveProductSlug(row.name, row.id),
     name: row.name,
     categorySlug: row.category,
+    categoryOther: row.category_other ?? undefined,
     storeId: row.store_id,
     storeName: row.store_name,
     image: thumbUrl(image, 800) ?? undefined,
@@ -302,7 +304,7 @@ export function liveStoreToStore(s: PublicStoreSummary): Store {
     slug: s.id,
     name: s.name,
     categorySlug: category?.slug ?? s.category,
-    categoryName: category?.name ?? s.category,
+    categoryName: storeCategoryLabel(s),
     description: s.description,
     rating: s.rating,
     reviewCount: s.review_count,
@@ -396,6 +398,7 @@ export interface FeaturedLiveStore {
   id: string;
   name: string;
   category: string;
+  category_other?: string | null;
   description: string;
 }
 

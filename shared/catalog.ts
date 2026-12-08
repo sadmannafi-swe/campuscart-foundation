@@ -3,6 +3,9 @@
  * category names search matches on, and the paging limits of the public catalogue.
  */
 
+/** The category a seller picks when none fits; they then name it (`category_other`). */
+export const OTHER_PRODUCT_CATEGORY = "others";
+
 /** Marketplace categories (slugs as stored on products) and their display names. */
 export const PRODUCT_CATEGORY_NAMES: Readonly<Record<string, string>> = {
   textbooks: "Textbooks & Notes",
@@ -13,7 +16,31 @@ export const PRODUCT_CATEGORY_NAMES: Readonly<Record<string, string>> = {
   hostel: "Hostel Essentials",
   sports: "Sports & Fitness",
   services: "Student Services",
+  [OTHER_PRODUCT_CATEGORY]: "Others",
 };
+
+/** The display name of a category slug, or undefined for a slug that isn't listed. */
+export const productCategoryName = (slug: string): string | undefined =>
+  Object.prototype.hasOwnProperty.call(PRODUCT_CATEGORY_NAMES, slug)
+    ? PRODUCT_CATEGORY_NAMES[slug]
+    : undefined;
+
+/** Names a custom ("Others") category must not repeat. */
+export const LISTED_PRODUCT_CATEGORIES = Object.entries(PRODUCT_CATEGORY_NAMES)
+  .filter(([slug]) => slug !== OTHER_PRODUCT_CATEGORY)
+  .map(([, name]) => name);
+
+/** The slug a seller's category means: a slug or a display name, in any letter case. */
+export function toProductCategory(value: string): string | null {
+  const v = value.trim().toLowerCase();
+  if (productCategoryName(v)) return v;
+  const byName = Object.entries(PRODUCT_CATEGORY_NAMES).find(([, n]) => n.toLowerCase() === v);
+  return byName ? byName[0] : null;
+}
+
+/** A listing's category as buyers read it: the seller's own name for "Others". */
+export const productCategoryLabel = (category: string, custom?: string | null): string =>
+  (category === OTHER_PRODUCT_CATEGORY && custom) || productCategoryName(category) || category;
 
 /** Lowercase, hyphen-separated form of a listing name, as used in product links. */
 export const slugify = (value: string) =>

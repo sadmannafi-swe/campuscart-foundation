@@ -9,7 +9,19 @@ import {
   type SellerEarnings,
   type SellerReview,
 } from "../../shared/types";
-import { PRODUCT_CONDITIONS, STORE_CATEGORIES, universityBySlug } from "../../shared/universities";
+import {
+  OTHER_STORE_CATEGORY,
+  PRODUCT_CONDITIONS,
+  STORE_CATEGORIES,
+  universityBySlug,
+} from "../../shared/universities";
+import {
+  LISTED_PRODUCT_CATEGORIES,
+  OTHER_PRODUCT_CATEGORY,
+  toProductCategory,
+} from "../../shared/catalog";
+import { customCategoryName } from "../lib/categories";
+import { forgetMarketplaceSearch } from "../lib/catalog";
 import { isValidEmail } from "../../shared/email/mime";
 import {
   ACCOUNT_TYPES,
@@ -167,6 +179,8 @@ const storeSchema = z.object({
   name: z.string().trim().min(2).max(60),
   description: z.string().trim().min(10).max(200),
   category: z.enum(STORE_CATEGORIES),
+  /** Required when the category is "Others": the seller's own category name. */
+  category_other: z.string().max(100).nullable().optional(),
   contact_number: z.string().trim().min(6).max(20),
   logo_url: z.string().url().nullable().optional(),
   whatsapp: whatsappSchema.optional(),
@@ -187,6 +201,12 @@ sellerRouter.post("/store", async (req, res) => {
     name: body.name,
     description: body.description,
     category: body.category,
+    category_other: customCategoryName(
+      body.category,
+      body.category_other,
+      OTHER_STORE_CATEGORY,
+      STORE_CATEGORIES.filter((c) => c !== OTHER_STORE_CATEGORY),
+    ),
     contact_number: body.contact_number,
     logo_path: body.logo_url ? assertOwnImageUrl(body.logo_url, "store-logo", u.id) : null,
     status: "pending",
@@ -234,6 +254,8 @@ sellerRouter.patch("/store", async (req, res) => {
   if (body.logo_url !== undefined)
     set.logo_path = body.logo_url ? assertOwnImageUrl(body.logo_url, "store-logo", u.id) : null;
   await col.stores().updateOne({ _id: store._id }, { $set: set });
+  // Listings are found by their store's name too.
+  if (body.name !== undefined) forgetMarketplaceSearch(store.university_slug);
   res.json({ ok: true });
 });
 
@@ -272,10 +294,25 @@ sellerRouter.get("/identity", async (req, res) => {
 
 // ---- Products ---------------------------------------------------------------
 
+/** A listed category's slug or display name (any case), stored as the slug. */
+const productCategory = z
+  .string()
+  .trim()
+  .min(1, "Pick a category.")
+  .max(60)
+  .transform((value, ctx) => {
+    const slug = toProductCategory(value);
+    if (slug) return slug;
+    ctx.addIssue({ code: "custom", message: "Pick one of the listed categories, or Others." });
+    return z.NEVER;
+  });
+
 const productSchema = z
   .object({
     name: z.string().trim().min(2).max(120),
-    category: z.string().trim().min(1).max(60),
+    category: productCategory,
+    /** Required when the category is "others": the seller's own category name. */
+    category_other: z.string().max(100).nullable().optional(),
     price: z.number().min(0).max(10_000_000),
     original_price: z.number().min(0).max(10_000_000).nullable().optional(),
     condition: z.enum(PRODUCT_CONDITIONS),
@@ -331,6 +368,12 @@ sellerRouter.post("/products", async (req, res) => {
     university_slug: store.university_slug,
     name: body.name,
     category: body.category,
+    category_other: customCategoryName(
+      body.category,
+      body.category_other,
+      OTHER_PRODUCT_CATEGORY,
+      LISTED_PRODUCT_CATEGORIES,
+    ),
     price: roundMoney(body.price),
     original_price: checkOriginalPrice(roundMoney(body.price), body.original_price),
     condition: body.condition,
@@ -347,6 +390,7 @@ sellerRouter.post("/products", async (req, res) => {
   // With variants, availability follows their stock (never the client's toggle).
   if (product.variants!.length > 0) product.in_stock = variantsInStock(product.variants!);
   await col.products().insertOne(product);
+  forgetMarketplaceSearch(product.university_slug);
   res.status(201).json(toApi(product));
 });
 
@@ -367,13 +411,26 @@ sellerRouter.patch("/products/:id", async (req, res) => {
   }
   if (body.price !== undefined) set.price = roundMoney(body.price);
   const touchesVariants = VARIANT_KEYS.some((k) => body[k] !== undefined);
+  // A category or its custom name alone is checked against the other one already saved.
+  const oneCategoryField = (body.category === undefined) !== (body.category_other === undefined);
   const current =
     body.price !== undefined ||
     body.original_price !== undefined ||
     touchesVariants ||
-    body.in_stock !== undefined
+    body.in_stock !== undefined ||
+    oneCategoryField
       ? await col.products().findOne({ _id: req.params["id"], user_id: u.id })
       : null;
+  if (body.category !== undefined || body.category_other !== undefined) {
+    if (oneCategoryField && !current) throw notFound("Product not found");
+    const category = body.category ?? current!.category;
+    set.category_other = customCategoryName(
+      category,
+      body.category_other !== undefined ? body.category_other : current?.category_other,
+      OTHER_PRODUCT_CATEGORY,
+      LISTED_PRODUCT_CATEGORIES,
+    );
+  }
   if (touchesVariants && current) {
     const v = normalizeVariants(
       {
@@ -401,14 +458,27 @@ sellerRouter.patch("/products/:id", async (req, res) => {
   }
   if (body.images !== undefined)
     set.images = body.images.map((url) => assertOwnImageUrl(url, "product", u.id));
-  const r = await col.products().updateOne({ _id: req.params["id"], user_id: u.id }, { $set: set });
-  if (r.matchedCount === 0) throw notFound("Product not found");
+  const updated = await col
+    .products()
+    .findOneAndUpdate(
+      { _id: req.params["id"], user_id: u.id },
+      { $set: set },
+      { projection: { university_slug: 1 } },
+    );
+  if (!updated) throw notFound("Product not found");
+  forgetMarketplaceSearch(updated.university_slug);
   res.json({ ok: true });
 });
 
 sellerRouter.delete("/products/:id", async (req, res) => {
-  const r = await col.products().deleteOne({ _id: req.params["id"], user_id: me(req).id });
-  if (r.deletedCount === 0) throw notFound("Product not found");
+  const removed = await col
+    .products()
+    .findOneAndDelete(
+      { _id: req.params["id"], user_id: me(req).id },
+      { projection: { university_slug: 1 } },
+    );
+  if (!removed) throw notFound("Product not found");
+  forgetMarketplaceSearch(removed.university_slug);
   res.json({ ok: true });
 });
 

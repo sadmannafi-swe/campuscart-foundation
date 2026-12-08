@@ -57,6 +57,8 @@ export interface Store {
   name: string;
   description: string;
   category: string;
+  /** The seller's own category name when `category` is "Others". */
+  category_other?: string | null;
   contact_number: string;
   logo_path: string | null;
   status: StoreStatus;
@@ -84,7 +86,10 @@ export interface SellerProduct {
   user_id: string;
   university_slug: string;
   name: string;
+  /** A category slug (shared/catalog.ts); "others" when the seller named their own. */
   category: string;
+  /** The seller's own category name when `category` is "others". */
+  category_other?: string | null;
   price: number;
   /** Optional "was" price (always greater than `price`) — marks the listing as an offer. */
   original_price?: number | null;
@@ -150,6 +155,8 @@ export interface PublicStore {
   id: string;
   name: string;
   category: string;
+  /** The seller's own category name when `category` is "Others". */
+  category_other: string | null;
   description: string;
   university_slug: string;
   logo_path: string | null;
@@ -375,6 +382,7 @@ export interface AdminProductRow {
   name: string;
   price: number;
   category: string;
+  category_other: string | null;
   image: string | null;
   store_id: string;
   store_name: string;
@@ -472,6 +480,8 @@ export interface PreOwnedListing {
   title: string;
   description: string;
   category: string;
+  /** The owner's own category name when `category` is "Other". */
+  category_other?: string | null;
   price: number;
   original_price: number | null;
   condition: PreOwnedCondition;
@@ -617,6 +627,8 @@ export const REPORT_REASONS = [
   "other",
 ] as const;
 export type ReportReason = (typeof REPORT_REASONS)[number];
+/** Shortest explanation accepted with the "other" (Something else) report reason. */
+export const OTHER_REASON_MIN = 5;
 export const REPORT_REASON_LABELS: Record<ReportReason, string> = {
   spam: "Spam",
   misleading: "Misleading or false information",
@@ -657,6 +669,13 @@ export const PREOWNED_CATEGORIES = [
   "Sports & Fitness",
   "Other",
 ] as const;
+
+/** The Pre-Owned category whose name the owner writes themselves (`category_other`). */
+export const OTHER_PREOWNED_CATEGORY = "Other";
+
+/** A listing's category as people read it: the owner's own name for "Other". */
+export const preownedCategoryLabel = (l: { category: string; category_other?: string | null }) =>
+  (l.category === OTHER_PREOWNED_CATEGORY && l.category_other) || l.category;
 
 /** One Pre-Owned / blood / donor / BashaLagbe record in the admin moderation lists. */
 export interface AdminModuleRow {

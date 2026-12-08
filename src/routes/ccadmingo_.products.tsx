@@ -22,6 +22,7 @@ import { liveProductSlug } from "@/lib/liveCatalog";
 import { storeStatusMeta } from "@/lib/seller";
 import { useImageFallback } from "@/lib/useImageFallback";
 import { cn } from "@/lib/utils";
+import { productCategoryLabel } from "@shared/catalog";
 
 export const Route = createFileRoute("/ccadmingo_/products")({
   // ?q= pre-fills the search (links from a complaint about a product).
@@ -338,7 +339,9 @@ function ProductDialog({
         <DialogHeader>
           <DialogTitle className="break-words pr-6">{p?.name ?? "Product"}</DialogTitle>
           <DialogDescription>
-            {p ? `${formatPrice(p.price)} · ${p.store_name} · ${p.category}` : ""}
+            {p
+              ? `${formatPrice(p.price)} · ${p.store_name} · ${productCategoryLabel(p.category, p.category_other)}`
+              : ""}
           </DialogDescription>
         </DialogHeader>
         {p && (

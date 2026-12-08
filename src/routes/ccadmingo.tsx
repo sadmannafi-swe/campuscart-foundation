@@ -20,6 +20,7 @@ import { RefundButton } from "@/components/admin/RefundButton";
 import { formatPrice } from "@/lib/format";
 import { orderStatusMeta, shortOrderId } from "@/lib/orders";
 import { useImageFallback } from "@/lib/useImageFallback";
+import { storeCategoryLabel } from "@shared/universities";
 
 interface FeaturableProduct {
   id: string;
@@ -245,7 +246,8 @@ function AdminConsole() {
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold">{store.name}</p>
                         <p className="text-xs text-muted-foreground">
-                          {universityName ?? uni?.name ?? store.university_slug} · {store.category}
+                          {universityName ?? uni?.name ?? store.university_slug} ·{" "}
+                          {storeCategoryLabel(store)}
                         </p>
                       </div>
                     </div>

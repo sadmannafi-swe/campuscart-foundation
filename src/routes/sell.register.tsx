@@ -38,6 +38,12 @@ import { uploadImage } from "@/lib/uploads";
 import { departments } from "@/data/departments";
 import { useAuth } from "@/lib/auth";
 import { storeCategories, useSellerAccount, useUniversities } from "@/lib/seller";
+import { OtherCategoryField } from "@/components/common/OtherCategoryField";
+import { checkCustomCategory } from "@shared/categories";
+import { OTHER_STORE_CATEGORY } from "@shared/universities";
+
+/** Store categories a custom ("Others") name must not repeat. */
+const LISTED_STORE_CATEGORIES = storeCategories.filter((c) => c !== OTHER_STORE_CATEGORY);
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/sell/register")({
@@ -462,6 +468,7 @@ function StoreStep({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("");
+  const [categoryOther, setCategoryOther] = useState("");
   const [contact, setContact] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [payments, setPayments] = useState<PaymentDraft>(() => paymentDraft(null));
@@ -477,6 +484,10 @@ function StoreStep({
     if (description.trim().length < STORE_DESC_MIN)
       return void toast.error(`Store description must be at least ${STORE_DESC_MIN} characters.`);
     if (!category) return void toast.error("Select a store category.");
+    if (category === OTHER_STORE_CATEGORY) {
+      const named = checkCustomCategory(categoryOther, LISTED_STORE_CATEGORIES);
+      if ("error" in named) return void toast.error(named.error);
+    }
     if (contact.trim().length < 6) return void toast.error("Enter a valid contact number.");
     if (whatsapp && !WHATSAPP_DIGITS.test(whatsapp))
       return void toast.error(
@@ -503,6 +514,7 @@ function StoreStep({
         name: name.trim(),
         description: description.trim(),
         category,
+        category_other: category === OTHER_STORE_CATEGORY ? categoryOther.trim() : null,
         contact_number: contact.trim(),
         logo_url: logoUrl,
         whatsapp: whatsapp || null,
@@ -596,6 +608,20 @@ function StoreStep({
             </SelectContent>
           </Select>
         </div>
+        {category === OTHER_STORE_CATEGORY && (
+          <OtherCategoryField
+            label="Name your store's category"
+            placeholder="e.g. Handmade crafts"
+            value={categoryOther}
+            onChange={setCategoryOther}
+            listed={LISTED_STORE_CATEGORIES}
+            hint="Shown on your store page."
+            onChoose={(listed) => {
+              setCategory(listed);
+              setCategoryOther("");
+            }}
+          />
+        )}
 
         <div className="space-y-1.5">
           <Label htmlFor="store-contact">Contact Number</Label>

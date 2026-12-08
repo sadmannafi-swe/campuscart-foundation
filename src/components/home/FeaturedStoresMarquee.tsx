@@ -3,11 +3,13 @@ import { Link } from "@tanstack/react-router";
 import { BadgeCheck, Store as StoreIcon } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { storeCategoryLabel } from "@shared/universities";
 
 interface FeaturedStore {
   id: string;
   name: string;
   category: string;
+  category_other?: string | null;
 }
 
 /** px per second: steady and easy to read, not a crawl. */
@@ -97,7 +99,9 @@ function StoreCard({ store, hidden }: { store: FeaturedStore; hidden: boolean })
           <span className="truncate">{store.name}</span>
           <BadgeCheck className="size-4 shrink-0 text-accent" aria-label="Featured store" />
         </span>
-        <span className="block truncate text-xs text-muted-foreground">{store.category}</span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {storeCategoryLabel(store)}
+        </span>
       </span>
     </Link>
   );

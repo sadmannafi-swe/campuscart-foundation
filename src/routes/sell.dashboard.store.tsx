@@ -14,6 +14,7 @@ import { useAuth } from "@/lib/auth";
 import { ImagePicker } from "@/components/common/ImagePicker";
 import { storeCategories, storeStatusMeta, useSellerAccount, useUniversities } from "@/lib/seller";
 import { cn } from "@/lib/utils";
+import { storeCategoryLabel } from "@shared/universities";
 
 export const Route = createFileRoute("/sell/dashboard/store")({
   component: SellerStore,
@@ -83,7 +84,7 @@ function SellerStore() {
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{store?.name}</p>
           <p className="text-xs text-muted-foreground">
-            {uni?.name} · {store?.category}
+            {uni?.name} · {store ? storeCategoryLabel(store) : ""}
           </p>
         </div>
         {meta && (
@@ -122,7 +123,7 @@ function SellerStore() {
         </div>
         <div className="space-y-1.5">
           <Label>Store Category</Label>
-          <Input value={store?.category ?? ""} readOnly disabled />
+          <Input value={store ? storeCategoryLabel(store) : ""} readOnly disabled />
           <p className="text-[11px] text-muted-foreground">
             Available categories: {storeCategories.join(", ")}
           </p>

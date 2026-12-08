@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { REPORT_REASONS, REPORT_TARGETS } from "../../shared/types";
+import { OTHER_REASON_MIN, REPORT_REASONS, REPORT_TARGETS } from "../../shared/types";
 import { col } from "../lib/db";
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
 import { getTarget } from "../lib/targets";
@@ -11,12 +11,18 @@ export const reportsRouter = Router();
 reportsRouter.post("/reports", requireUser, async (req, res) => {
   const u = me(req);
   const body = parse(
-    z.object({
-      target_type: z.enum(REPORT_TARGETS),
-      target_id: z.string().uuid(),
-      reason: z.enum(REPORT_REASONS),
-      details: z.string().trim().max(1000).default(""),
-    }),
+    z
+      .object({
+        target_type: z.enum(REPORT_TARGETS),
+        target_id: z.string().uuid(),
+        reason: z.enum(REPORT_REASONS),
+        details: z.string().trim().max(1000).default(""),
+      })
+      // "Something else" says nothing on its own: the reporter must say what is wrong.
+      .refine((b) => b.reason !== "other" || b.details.length >= OTHER_REASON_MIN, {
+        message: `Tell us what is wrong (at least ${OTHER_REASON_MIN} characters).`,
+        path: ["details"],
+      }),
     req.body,
   );
   const target = await getTarget(body.target_type, body.target_id);

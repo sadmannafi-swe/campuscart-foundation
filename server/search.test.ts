@@ -14,6 +14,7 @@ import type { PreOwnedDoc, ProductDoc, StoreDoc } from "./lib/db";
 import {
   buildSearchIndex,
   clearSearchIndexes,
+  forgetSearchIndex,
   rankListings,
   SEARCH_MAX_MATCHES,
   searchListings,
@@ -187,6 +188,44 @@ describe("the search index cache", () => {
       searchListings("k", "pen", () => Promise.reject(new Error("db down"))),
     ).rejects.toThrow("db down");
     expect(await searchListings("k", "pen", async () => listings("Pen"))).toHaveLength(1);
+  });
+
+  it("reads one marketplace again at once after a seller's change", async () => {
+    clearSearchIndexes();
+    const opts = { now: 1_000, ttlMs: 60_000 };
+    let name = "Blue Pen";
+    let loads = 0;
+    const load = async () => {
+      loads++;
+      return listings(name);
+    };
+    await searchListings("k", "pen", load, opts);
+    await searchListings("other", "pen", load, opts);
+    name = "Red Pen";
+    forgetSearchIndex("k");
+    expect(await searchListings("k", "red", load, opts)).toHaveLength(1);
+    expect(loads).toBe(3);
+    // the other marketplace keeps its index
+    await searchListings("other", "pen", load, opts);
+    expect(loads).toBe(3);
+  });
+
+  it("does not keep a read that was running when the change came", async () => {
+    clearSearchIndexes();
+    const opts = { now: 1_000, ttlMs: 60_000 };
+    let release!: () => void;
+    const slow = () =>
+      new Promise<SearchListing[]>((resolve) => {
+        release = () => resolve(listings("Blue Pen"));
+      });
+    const before = searchListings("k", "pen", slow, opts);
+    forgetSearchIndex("k"); // a listing was renamed while the old read was running
+    const after = searchListings("k", "red", async () => listings("Red Pen"), opts);
+    expect(await after).toHaveLength(1);
+    release();
+    expect(await before).toHaveLength(1); // the waiting search still gets an answer
+    // ...but the stale read isn't cached: the renamed listing is still found
+    expect(await searchListings("k", "red", async () => [], opts)).toHaveLength(1);
   });
 });
 

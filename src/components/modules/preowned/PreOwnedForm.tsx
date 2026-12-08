@@ -3,12 +3,15 @@ import { useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  OTHER_PREOWNED_CATEGORY,
   PREOWNED_CATEGORIES,
   PREOWNED_CONDITION_LABELS,
   PREOWNED_CONDITIONS,
   type PreOwnedCondition,
   type PreOwnedListing,
 } from "@shared/types";
+import { checkCustomCategory } from "@shared/categories";
+import { OtherCategoryField } from "@/components/common/OtherCategoryField";
 import { ImagesField, accent } from "@/components/modules/ModuleKit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +21,9 @@ import { apiPatch, apiPost } from "@/lib/api";
 import { marketplaceName, useMarketplace } from "@/lib/marketplace";
 import { useRefreshModules } from "@/lib/modules";
 import { cn } from "@/lib/utils";
+
+/** Categories a custom ("Other") name must not repeat. */
+const LISTED_PREOWNED = PREOWNED_CATEGORIES.filter((c) => c !== OTHER_PREOWNED_CATEGORY);
 
 const selectClass =
   "h-9 w-full rounded-[10px] border border-input bg-surface px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -30,6 +36,9 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
   const [title, setTitle] = useState(existing?.title ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
   const [category, setCategory] = useState(existing?.category ?? "");
+  const [categoryOther, setCategoryOther] = useState(existing?.category_other ?? "");
+  // Listings saved as "Other" before custom names existed may stay unnamed.
+  const unnamedBefore = existing?.category === OTHER_PREOWNED_CATEGORY && !existing.category_other;
   const [price, setPrice] = useState(existing ? String(existing.price) : "");
   const [original, setOriginal] = useState(
     existing?.original_price ? String(existing.original_price) : "",
@@ -42,12 +51,17 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!category || !condition) return void toast.error("Choose a category and condition");
+    if (category === OTHER_PREOWNED_CATEGORY && !(unnamedBefore && !categoryOther.trim())) {
+      const named = checkCustomCategory(categoryOther, LISTED_PREOWNED);
+      if ("error" in named) return void toast.error(named.error);
+    }
     if (images.length === 0) return void toast.error("Add at least one photo");
     const body = {
       university_slug: existing?.university_slug ?? marketplace,
       title: title.trim(),
       description: description.trim(),
       category,
+      category_other: category === OTHER_PREOWNED_CATEGORY ? categoryOther.trim() || null : null,
       price: Number(price),
       original_price: original ? Number(original) : null,
       condition,
@@ -102,6 +116,25 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
               <option key={c}>{c}</option>
             ))}
           </select>
+          {category === OTHER_PREOWNED_CATEGORY && (
+            <OtherCategoryField
+              className="pt-1.5"
+              placeholder="e.g. Board games"
+              value={categoryOther}
+              onChange={setCategoryOther}
+              listed={LISTED_PREOWNED}
+              optional={unnamedBefore}
+              hint={
+                unnamedBefore
+                  ? "Optional for this listing. Shown on your listing and found in search."
+                  : "Shown on your listing and found in search."
+              }
+              onChoose={(listed) => {
+                setCategory(listed);
+                setCategoryOther("");
+              }}
+            />
+          )}
         </div>
         <fieldset className="space-y-1.5">
           <legend className="mb-1.5 text-sm font-medium">Condition</legend>

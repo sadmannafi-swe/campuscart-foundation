@@ -1,6 +1,12 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
-import { PREOWNED_CATEGORIES, PREOWNED_CONDITIONS, type PreOwnedListing } from "../../shared/types";
+import {
+  OTHER_PREOWNED_CATEGORY,
+  PREOWNED_CATEGORIES,
+  PREOWNED_CONDITIONS,
+  type PreOwnedListing,
+} from "../../shared/types";
+import { customCategoryName } from "../lib/categories";
 import { col, toApi, type PreOwnedDoc } from "../lib/db";
 import { buildSearchIndex, DESCRIPTION_CHARS, rankListings } from "../lib/search";
 import { parseSearch } from "../../shared/search";
@@ -40,12 +46,31 @@ const listingSchema = z.object({
   title: z.string().trim().min(3).max(120),
   description: z.string().trim().min(10).max(2000),
   category: z.enum(PREOWNED_CATEGORIES),
+  /** The owner's own category name: required when the category is "Other". */
+  category_other: z.string().max(100).nullable().optional(),
   price: money,
   original_price: money.nullable().optional(),
   condition: z.enum(PREOWNED_CONDITIONS),
   images: z.array(z.string().url()).min(1, "Add at least one photo").max(8),
   location: z.string().trim().min(2).max(80),
 });
+
+const LISTED_PREOWNED = PREOWNED_CATEGORIES.filter((c) => c !== OTHER_PREOWNED_CATEGORY);
+
+/**
+ * The custom name saved with a listing's category. Choosing "Other" needs one; a listing
+ * saved as "Other" before names existed may keep none until its owner adds one.
+ */
+function preownedCategoryName(
+  category: string,
+  name: string | null | undefined,
+  before?: Pick<PreOwnedDoc, "category" | "category_other">,
+): string | null {
+  const unnamedBefore =
+    before?.category === OTHER_PREOWNED_CATEGORY && !before.category_other && !name?.trim();
+  if (category === OTHER_PREOWNED_CATEGORY && unnamedBefore) return null;
+  return customCategoryName(category, name, OTHER_PREOWNED_CATEGORY, LISTED_PREOWNED);
+}
 
 function checkPrices(price: number, original: number | null | undefined) {
   if (original != null && original <= price)
@@ -123,6 +148,7 @@ export async function findPreowned(
       projection: {
         title: 1,
         category: 1,
+        category_other: 1,
         description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
         created_at: 1,
       },
@@ -135,7 +161,7 @@ export async function findPreowned(
       candidates.map((d) => ({
         id: d._id,
         name: d.title ?? "",
-        category: d.category ?? "",
+        category: `${d.category ?? ""} ${d.category_other ?? ""}`,
         description: d.description ?? "",
         storeName: "",
         createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,
@@ -190,6 +216,7 @@ preownedRouter.post("/preowned", requireUser, async (req, res) => {
     title: body.title,
     description: body.description,
     category: body.category,
+    category_other: preownedCategoryName(body.category, body.category_other),
     price: body.price,
     original_price: body.original_price ?? null,
     condition: body.condition,
@@ -226,6 +253,12 @@ preownedRouter.patch("/preowned/:id", requireUser, async (req, res) => {
   ] as const) {
     if (body[key] !== undefined) (set as Record<string, unknown>)[key] = body[key];
   }
+  if (body.category !== undefined || body.category_other !== undefined)
+    set.category_other = preownedCategoryName(
+      body.category ?? doc!.category,
+      body.category_other !== undefined ? body.category_other : doc!.category_other,
+      doc!,
+    );
   if (body.original_price !== undefined) set.original_price = body.original_price;
   if (body.images !== undefined) set.images = ownImages("preowned", u.id, body.images);
   await col.preowned().updateOne({ _id: doc!._id, owner_id: u.id }, { $set: set });

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CalendarDays, MapPin, Pencil, ShieldCheck, ShoppingBag, Tag } from "lucide-react";
-import { PREOWNED_CONDITION_LABELS } from "@shared/types";
+import { PREOWNED_CONDITION_LABELS, preownedCategoryLabel } from "@shared/types";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { EmptyState } from "@/components/common/StateBlocks";
@@ -78,7 +78,7 @@ function PreOwnedDetail() {
                 <Fact label="Category">
                   <span className="inline-flex items-center gap-1">
                     <Tag className="size-3.5" aria-hidden="true" />
-                    {l.category}
+                    {preownedCategoryLabel(l)}
                   </span>
                 </Fact>
                 <Fact label="Location">

@@ -160,6 +160,8 @@ export interface StoreDoc {
   name: string;
   description: string;
   category: string;
+  /** The seller's own category name when `category` is "Others" (absent on older stores). */
+  category_other?: string | null;
   contact_number: string;
   logo_path: string | null;
   status: "pending" | "approved" | "rejected" | "suspended";
@@ -189,6 +191,8 @@ export interface ProductDoc {
   university_slug: string;
   name: string;
   category: string;
+  /** The seller's own category name when `category` is "others" (absent on older listings). */
+  category_other?: string | null;
   price: number;
   /** Optional "was" price; when set it is always greater than `price`. */
   original_price?: number | null;
@@ -366,6 +370,8 @@ export interface PreOwnedDoc {
   title: string;
   description: string;
   category: string;
+  /** The owner's own category name when `category` is "Other" (absent on older listings). */
+  category_other?: string | null;
   price: number;
   original_price: number | null;
   condition: PreOwnedCondition;

@@ -37,6 +37,7 @@ import { liveProductHead } from "@/lib/listingSeo";
 import { SITE_ORIGIN } from "@/lib/seo";
 import { cart } from "@/lib/cart";
 import { productWhatsAppMessage, whatsAppLink } from "@shared/sellerPayments";
+import { productCategoryLabel } from "@shared/catalog";
 import { openProductChat } from "@/lib/chat";
 import { useAuth } from "@/lib/auth";
 import { useNavigate } from "@tanstack/react-router";
@@ -71,7 +72,12 @@ export const Route = createFileRoute("/products/$productSlug")({
     return {
       live: true as const,
       slug: params.productSlug,
-      head: liveProductHead(listing, category?.name),
+      head: liveProductHead(
+        listing,
+        listing
+          ? productCategoryLabel(listing.categorySlug, listing.categoryOther)
+          : category?.name,
+      ),
     };
   },
   // While it loads: the page's own loading view at once, gone as soon as the listing is in.
@@ -196,7 +202,7 @@ function LiveProductDetails({ slug }: { slug: string }) {
             </div>
             <LiveProductInfo
               product={product}
-              categoryName={category?.name}
+              categoryName={productCategoryLabel(product.categorySlug, product.categoryOther)}
               image={img.showImage ? product.image : null}
               openingChat={openingChat}
               onChat={() => void chatWithSeller()}
@@ -451,7 +457,9 @@ function StaticProductDetails({
 
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">{category?.name}</Badge>
+              <Badge variant="secondary">
+                {productCategoryLabel(product.categorySlug, product.categoryOther)}
+              </Badge>
               <Badge variant="secondary" className="capitalize">
                 {product.condition.replace("-", " ")}
               </Badge>

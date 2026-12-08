@@ -34,6 +34,7 @@ export const publicStore = (s: StoreDoc): PublicStore => ({
   id: s._id,
   name: s.name,
   category: s.category,
+  category_other: s.category_other ?? null,
   description: s.description,
   university_slug: s.university_slug,
   logo_path: s.logo_path,

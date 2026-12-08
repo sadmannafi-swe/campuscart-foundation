@@ -35,6 +35,7 @@ function toRow(p: ProductDoc, stores: Map<string, StoreRef>): AdminProductRow {
     name: p.name,
     price: p.price,
     category: p.category,
+    category_other: p.category_other ?? null,
     image: p.images[0] ?? null,
     store_id: p.store_id,
     store_name: store?.name ?? "Unknown store",

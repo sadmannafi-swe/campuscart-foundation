@@ -13,4 +13,6 @@ export const categories: Category[] = [
   { id: "c6", slug: "hostel", name: "Hostel Essentials", icon: "Bed", productCount: 0 },
   { id: "c7", slug: "sports", name: "Sports & Fitness", icon: "Dumbbell", productCount: 0 },
   { id: "c8", slug: "services", name: "Student Services", icon: "Sparkles", productCount: 0 },
+  // Listings whose seller named their own category (shown under that name on the listing).
+  { id: "c9", slug: "others", name: "Others", icon: "Shapes", productCount: 0 },
 ];

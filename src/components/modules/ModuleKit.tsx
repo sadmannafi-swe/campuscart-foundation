@@ -3,6 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Camera, Flag, ImageOff, Loader2, MessageCircle, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
+  OTHER_REASON_MIN,
   REPORT_REASON_LABELS,
   REPORT_REASONS,
   type ReportReason,
@@ -393,14 +394,23 @@ export function ReportButton({ kind, id }: { kind: ReportTarget; id: string }) {
             ))}
           </fieldset>
           <div className="space-y-1.5">
-            <Label htmlFor="report-details">Details (optional)</Label>
+            <Label htmlFor="report-details">
+              {reason === "other" ? "What is wrong?" : "Details (optional)"}
+            </Label>
             <Textarea
               id="report-details"
               rows={3}
               maxLength={1000}
               value={details}
               onChange={(e) => setDetails(e.target.value)}
+              required={reason === "other"}
+              aria-describedby={reason === "other" ? "report-details-note" : undefined}
             />
+            {reason === "other" && (
+              <p id="report-details-note" className="text-xs text-muted-foreground">
+                Required for “{REPORT_REASON_LABELS.other}”.
+              </p>
+            )}
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpen(false)}>
@@ -410,6 +420,10 @@ export function ReportButton({ kind, id }: { kind: ReportTarget; id: string }) {
               variant="destructive"
               disabled={busy}
               onClick={async () => {
+                if (reason === "other" && details.trim().length < OTHER_REASON_MIN)
+                  return void toast.error(
+                    `Tell us what is wrong (at least ${OTHER_REASON_MIN} characters).`,
+                  );
                 setBusy(true);
                 try {
                   await reportContent(kind, id, reason, details.trim());

@@ -42,6 +42,14 @@ export const STORE_CATEGORIES = [
   "Hostel Essentials",
   "Sports & Fitness",
   "Student Services",
+  "Others",
 ] as const;
+
+/** The store category whose name the seller writes themselves (`category_other`). */
+export const OTHER_STORE_CATEGORY = "Others";
+
+/** A store's category as people read it: the seller's own name for "Others". */
+export const storeCategoryLabel = (s: { category: string; category_other?: string | null }) =>
+  (s.category === OTHER_STORE_CATEGORY && s.category_other) || s.category;
 
 export const PRODUCT_CONDITIONS = ["new", "like-new", "used"] as const;

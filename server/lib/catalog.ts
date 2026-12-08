@@ -13,7 +13,7 @@ import {
   CATALOG_PAGE_SIZE,
   CATALOG_SORTS,
   NEW_LISTING_DAYS,
-  PRODUCT_CATEGORY_NAMES,
+  productCategoryName,
   PRODUCT_LOOKUP_MAX,
   parseProductSlug,
   slugify,
@@ -23,7 +23,13 @@ import { activePromotions } from "./billing";
 import { col, toApi, type ProductDoc, type StoreDoc } from "./db";
 import { numParam, strParam } from "./modules";
 import { NOT_HIDDEN, withoutModeration } from "./productVisibility";
-import { DESCRIPTION_CHARS, SEARCH_INDEX_MAX, searchListings, type SearchHit } from "./search";
+import {
+  DESCRIPTION_CHARS,
+  forgetSearchIndex,
+  SEARCH_INDEX_MAX,
+  searchListings,
+  type SearchHit,
+} from "./search";
 import { parseSearch, textScore, TEXT_MATCH_MIN } from "../../shared/search";
 
 // ---- Query parsing (pure) -----------------------------------------------------------
@@ -386,8 +392,15 @@ async function relevancePage(
   return [docs.sort((a, b) => rank.get(a._id)! - rank.get(b._id)!), ids.length];
 }
 
-/** Category words a listing is found by: its slug and display name. */
-const categoryWords = (slug: string) => `${slug} ${PRODUCT_CATEGORY_NAMES[slug] ?? ""}`;
+/** Category words a listing is found by: its slug, display name and the seller's own name. */
+const categoryWords = (slug: string, custom: string | null | undefined) =>
+  `${slug} ${productCategoryName(slug) ?? ""} ${custom ?? ""}`;
+
+const searchKey = (university: string) => `products:${university}`;
+
+/** After a seller changes a listing: this instance's next search reads the listings again. */
+export const forgetMarketplaceSearch = (university: string) =>
+  forgetSearchIndex(searchKey(university));
 
 /**
  * Listing ids of one marketplace matching a search, best first (server/lib/search.ts),
@@ -399,13 +412,14 @@ export function searchMarketplace(
   raw: string,
   stores: Map<string, StoreInfo>,
 ): Promise<SearchHit[] | null> {
-  return searchListings(`products:${university}`, raw, async () => {
+  return searchListings(searchKey(university), raw, async () => {
     const docs = await col
       .products()
       .find(listingBase(university, [...stores.keys()]), {
         projection: {
           name: 1,
           category: 1,
+          category_other: 1,
           // Only the start of a description is searched: read no more of it.
           description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
           store_id: 1,
@@ -418,7 +432,7 @@ export function searchMarketplace(
     return docs.map((d) => ({
       id: d._id,
       name: d.name ?? "",
-      category: categoryWords(d.category ?? ""),
+      category: categoryWords(d.category ?? "", d.category_other),
       description: d.description ?? "",
       storeName: stores.get(d.store_id)?.name ?? "",
       createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,

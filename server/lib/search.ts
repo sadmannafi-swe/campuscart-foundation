@@ -205,6 +205,8 @@ interface CachedIndex {
 
 const cache = new Map<string, CachedIndex>();
 const building = new Map<string, Promise<CachedIndex>>();
+/** Bumped when an index is forgotten, so a build that was already running isn't kept. */
+const generation = new Map<string, number>();
 
 /**
  * Ranked listing ids for a search in one marketplace, or null when the text has nothing
@@ -223,13 +225,17 @@ export async function searchListings(
   if (!cached || now - cached.builtAt >= ttlMs) {
     let pending = building.get(key);
     if (!pending) {
-      pending = load()
+      const gen = generation.get(key) ?? 0;
+      const started: Promise<CachedIndex> = load()
         .then((listings) => {
           const built = { builtAt: now, index: buildSearchIndex(listings), results: new Map() };
-          cache.set(key, built);
+          if ((generation.get(key) ?? 0) === gen) cache.set(key, built);
           return built;
         })
-        .finally(() => building.delete(key));
+        .finally(() => {
+          if (building.get(key) === started) building.delete(key);
+        });
+      pending = started;
       building.set(key, pending);
     }
     cached = await pending;
@@ -249,4 +255,17 @@ export async function searchListings(
 export function clearSearchIndexes(): void {
   cache.clear();
   building.clear();
+  generation.clear();
+}
+
+/**
+ * Forgets one cached index on this instance, so its next search reads the listings again:
+ * after a seller adds, renames or removes a listing they can find it at once. Other
+ * instances pick the change up within a minute; visibility never waits (every hit is
+ * re-checked against the live listings).
+ */
+export function forgetSearchIndex(key: string): void {
+  cache.delete(key);
+  building.delete(key);
+  generation.set(key, (generation.get(key) ?? 0) + 1);
 }

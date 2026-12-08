@@ -49,6 +49,8 @@ export interface Product {
   slug: string;
   name: string;
   categorySlug: string;
+  /** Live listings in "Others": the seller's own category name. */
+  categoryOther?: string | undefined;
   storeId: string;
   /** live listings carry their own store name (seeded catalogue looks it up) */
   storeName?: string | undefined;

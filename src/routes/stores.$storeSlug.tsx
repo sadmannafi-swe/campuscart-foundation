@@ -20,6 +20,7 @@ import { liveStoreHead } from "@/lib/listingSeo";
 import { NOINDEX } from "@/lib/seo";
 import type { Product, Store } from "@/lib/types";
 import { getProductsByStore, getStoreBySlug } from "@/data/marketplace";
+import { storeCategoryLabel } from "@shared/universities";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -121,7 +122,7 @@ function LiveStorePage({ id }: { id: string }) {
     slug: row.id,
     name: row.name,
     categorySlug: row.category,
-    categoryName: row.category,
+    categoryName: storeCategoryLabel(row),
     description: row.description,
     rating: 0,
     reviewCount: 0,

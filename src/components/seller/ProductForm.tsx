@@ -27,6 +27,13 @@ import {
 } from "@/components/seller/VariantEditor";
 import { ACCOUNT_TYPE_LABEL, WALLETS, WALLET_LABEL } from "@shared/sellerPayments";
 import { productTypeById } from "@shared/variants";
+import {
+  LISTED_PRODUCT_CATEGORIES,
+  OTHER_PRODUCT_CATEGORY,
+  toProductCategory,
+} from "@shared/catalog";
+import { checkCustomCategory } from "@shared/categories";
+import { OtherCategoryField } from "@/components/common/OtherCategoryField";
 
 const STEPS = ["Basics", "Options", "Price & stock", "Publish"] as const;
 const MAX_IMAGES = 6;
@@ -40,7 +47,19 @@ const SHORT_CATEGORY: Record<string, string> = {
   hostel: "Hostel",
   sports: "Sports",
   services: "Services",
+  others: "Others",
 };
+
+/**
+ * The category a listing opens with. Older listings may hold a category name, or one
+ * that is no longer listed: that one becomes "Others" with its old name to keep or fix.
+ */
+function initialCategory(p?: SellerProduct): { category: string; other: string } {
+  if (!p) return { category: "", other: "" };
+  const slug = toProductCategory(p.category);
+  if (!slug) return { category: OTHER_PRODUCT_CATEGORY, other: p.category };
+  return { category: slug, other: slug === OTHER_PRODUCT_CATEGORY ? (p.category_other ?? "") : "" };
+}
 
 /**
  * Add / edit a product in four short steps: basics → options → price & stock → publish.
@@ -74,7 +93,9 @@ function Wizard({
   const [keptImages, setKeptImages] = useState<string[]>(product?.images ?? []);
   const [files, setFiles] = useState<File[]>([]);
   const [name, setName] = useState(product?.name ?? "");
-  const [category, setCategory] = useState(product?.category ?? "");
+  const [category, setCategory] = useState(() => initialCategory(product).category);
+  const [categoryOther, setCategoryOther] = useState(() => initialCategory(product).other);
+  const otherInput = useRef<HTMLInputElement>(null);
   const [price, setPrice] = useState(product ? String(product.price) : "");
   const [originalPrice, setOriginalPrice] = useState(
     product?.original_price != null ? String(product.original_price) : "",
@@ -103,6 +124,10 @@ function Wizard({
     if (at === 0) {
       if (name.trim().length < 2) return "Give your product a name.";
       if (!category) return "Pick a category.";
+      if (category === OTHER_PRODUCT_CATEGORY) {
+        const named = checkCustomCategory(categoryOther, LISTED_PRODUCT_CATEGORIES);
+        if ("error" in named) return named.error;
+      }
       if (price.trim() === "" || !(Number(price) >= 0)) return "Enter a price.";
       if (originalPrice.trim() && !(Number(originalPrice) > Number(price)))
         return "The “was” price must be higher than the price.";
@@ -188,6 +213,7 @@ function Wizard({
       const payload = {
         name: name.trim(),
         category,
+        category_other: category === OTHER_PRODUCT_CATEGORY ? categoryOther.trim() : null,
         price: Number(price),
         original_price: originalPrice.trim() ? Number(originalPrice) : null,
         condition,
@@ -364,7 +390,7 @@ function Wizard({
 
             <div>
               <Label className="mb-2 block">Category</Label>
-              <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="Category">
+              <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Category">
                 {categories.map((c) => (
                   <button
                     key={c.slug}
@@ -372,7 +398,11 @@ function Wizard({
                     role="radio"
                     aria-checked={category === c.slug}
                     aria-label={c.name}
-                    onClick={() => setCategory(c.slug)}
+                    onClick={() => {
+                      setCategory(c.slug);
+                      if (c.slug === OTHER_PRODUCT_CATEGORY)
+                        requestAnimationFrame(() => otherInput.current?.focus());
+                    }}
                     className={cn(
                       "flex flex-col items-center gap-1.5 rounded-2xl border-[1.5px] px-1 py-3 text-center text-[11px] font-semibold leading-tight transition-[border-color,background-color,transform] active:scale-95",
                       category === c.slug
@@ -385,6 +415,20 @@ function Wizard({
                   </button>
                 ))}
               </div>
+              {category === OTHER_PRODUCT_CATEGORY && (
+                <OtherCategoryField
+                  className="mt-3"
+                  inputRef={otherInput}
+                  value={categoryOther}
+                  onChange={setCategoryOther}
+                  listed={LISTED_PRODUCT_CATEGORIES}
+                  hint="Shown on your listing. Buyers find it under Others and in search."
+                  onChoose={(listed) => {
+                    setCategory(toProductCategory(listed) ?? "");
+                    setCategoryOther("");
+                  }}
+                />
+              )}
             </div>
 
             <div className="space-y-1.5">
