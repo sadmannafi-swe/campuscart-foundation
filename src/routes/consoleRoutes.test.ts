@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter } from "@tanstack/react-router";
 import { routeTree } from "@/routeTree.gen";
 
 // Which page each address opens, resolved by the app's real route tree. The catch-all
 // for unknown console addresses once also caught /ccadmingo itself and sent admins home.
-const router = createRouter({ routeTree, history: createMemoryHistory() });
+const router = createRouter({
+  routeTree,
+  history: createMemoryHistory(),
+  context: { queryClient: new QueryClient() },
+});
 const page = (path: string) => router.matchRoutes(path, {}).at(-1)?.routeId;
 
 describe("admin console addresses", () => {
