@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { NOINDEX } from "@/lib/seo";
 import { ShoppingBag } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { LoginPrompt, ModuleHeader } from "@/components/modules/ModuleKit";
@@ -6,7 +7,7 @@ import { PreOwnedForm } from "@/components/modules/preowned/PreOwnedForm";
 import { useAuth } from "@/lib/auth";
 
 export const Route = createFileRoute("/preowned/new")({
-  head: () => ({ meta: [{ title: "Sell an item — Pre-Owned — CampusCart" }] }),
+  head: () => ({ meta: [{ title: "Sell an item — Pre-Owned — CampusCart" }, NOINDEX] }),
   component: NewPreOwned,
 });
 

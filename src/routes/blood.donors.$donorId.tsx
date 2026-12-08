@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { NOINDEX } from "@/lib/seo";
 import { GraduationCap, MapPin, Pencil, Phone } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
@@ -16,7 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useDonor } from "@/lib/modules";
 
 export const Route = createFileRoute("/blood/donors/$donorId")({
-  head: () => ({ meta: [{ title: "Blood donor — CampusCart" }] }),
+  // A donor's name, blood group and department: not for search engines (owner to confirm).
+  head: () => ({ meta: [{ title: "Blood donor — CampusCart" }, NOINDEX] }),
   component: DonorDetail,
 });
 

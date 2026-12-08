@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { canonical } from "@/lib/seo";
 import { Search } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
@@ -25,6 +26,7 @@ export const Route = createFileRoute("/stores/")({
         content: "Discover verified student-run stores on the DIU campus.",
       },
     ],
+    links: [canonical("/stores")],
   }),
   component: StoresPage,
 });

@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { FIRST_PAINT_ATTR } from "./lib/firstPaintFlag";
+import { watchHeadDefaults } from "./lib/headDefaults";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -34,6 +35,9 @@ declare module "@tanstack/react-router" {
     router: typeof router;
   }
 }
+
+// Each page's own title and description replace index.html's defaults as it renders.
+watchHeadDefaults();
 
 const root = createRoot(document.getElementById("root")!);
 const render = () =>

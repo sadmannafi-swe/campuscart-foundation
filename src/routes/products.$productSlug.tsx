@@ -32,7 +32,9 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { discountPercent, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { useLiveProduct, useStoreCard } from "@/lib/liveCatalog";
+import { loadLiveProduct, useLiveProduct, useStoreCard } from "@/lib/liveCatalog";
+import { liveProductHead } from "@/lib/listingSeo";
+import { SITE_ORIGIN } from "@/lib/seo";
 import { cart } from "@/lib/cart";
 import { productWhatsAppMessage, whatsAppLink } from "@shared/sellerPayments";
 import { openProductChat } from "@/lib/chat";
@@ -50,40 +52,44 @@ import { useMarketplace } from "@/lib/marketplace";
 import { useImageFallback } from "@/lib/useImageFallback";
 
 export const Route = createFileRoute("/products/$productSlug")({
-  loader: ({ params }) => {
+  loader: async ({ params, context }) => {
     const product = getProductBySlug(params.productSlug);
-    // Seller listings live in the database; render them client-side.
-    if (!product) return { live: true as const, slug: params.productSlug };
-    const store = getStoreById(product.storeId);
-    if (!store) return { live: true as const, slug: params.productSlug };
+    const store = product && getStoreById(product.storeId);
+    if (product && store)
+      return {
+        live: false as const,
+        product,
+        store,
+        related: getRelatedProducts(product),
+        reviews: getReviewsForProduct(product),
+      };
+    // A seller's listing, from the API. Loading it before the page renders gives the page
+    // the listing's own title, description and canonical address. The page reads the
+    // same cached query, so it is fetched once.
+    const listing = await loadLiveProduct(context.queryClient, params.productSlug);
+    const category = categories.find((c) => c.slug === listing?.categorySlug);
     return {
-      live: false as const,
-      product,
-      store,
-      related: getRelatedProducts(product),
-      reviews: getReviewsForProduct(product),
+      live: true as const,
+      slug: params.productSlug,
+      head: liveProductHead(listing, category?.name),
     };
   },
+  // While it loads: the page's own loading view at once, gone as soon as the listing is in.
+  pendingComponent: ProductPending,
+  pendingMs: 0,
+  pendingMinMs: 0,
+  // Out of the app's first download: the loader (with the API client) and the loading
+  // view (with the site layout) come with the page's own code, as the page did.
+  codeSplitGroupings: [
+    ["loader"],
+    ["component", "pendingComponent"],
+    ["errorComponent"],
+    ["notFoundComponent"],
+  ],
+  // Seller listings: built by the loader (head() is part of the app's first download).
   head: ({ loaderData }) => {
-    if (!loaderData || loaderData.live) {
-      return {
-        meta: [
-          { title: "Product Details — CampusCart" },
-          {
-            name: "description",
-            content: "View campus seller products and verified purchase reviews on CampusCart.",
-          },
-          { property: "og:title", content: "Product Details — CampusCart" },
-          {
-            property: "og:description",
-            content: "View campus seller products and verified purchase reviews on CampusCart.",
-          },
-          { property: "og:type", content: "website" },
-          { name: "twitter:card", content: "summary" },
-          { name: "robots", content: "noindex" },
-        ],
-      };
-    }
+    if (!loaderData) return { meta: [{ title: "Product Details — CampusCart" }] };
+    if (loaderData.live) return loaderData.head;
     const { product } = loaderData;
     return {
       meta: [
@@ -103,6 +109,17 @@ function ProductDetailsPage() {
   const data = Route.useLoaderData();
   if (data.live) return <LiveProductDetails slug={data.slug} />;
   return <StaticProductDetails {...data} />;
+}
+
+function ProductPending() {
+  return (
+    <SiteLayout>
+      <div className="container-page py-8">
+        <BackButton className="mb-3" />
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      </div>
+    </SiteLayout>
+  );
 }
 
 function LiveProductDetails({ slug }: { slug: string }) {
@@ -226,10 +243,7 @@ function WhatsAppButton({ product }: { product: Product }) {
         </span>
       </span>
     );
-  const origin =
-    typeof window === "undefined"
-      ? "https://campuscart-foundation.vercel.app"
-      : window.location.origin;
+  const origin = typeof window === "undefined" ? SITE_ORIGIN : window.location.origin;
   const url = `${origin}/products/${product.slug}`;
   const buyerName = profile?.full_name || user?.name || null;
   const href = whatsAppLink(digits, productWhatsAppMessage(product.name, url, buyerName));

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { brandAssets, LOGO_ALT } from "./brand";
+import { brandAssets, HOME_HEADING, LOGO_ALT } from "./brand";
 import {
   HERO_ALT,
   HERO_AVIF_SRCSET,
@@ -11,8 +11,10 @@ import {
   HERO_WEBP_SRCSET,
   HERO_WIDTH,
 } from "./heroImage";
+import { HEAD_DEFAULT_ATTR } from "./headDefaults";
 import {
   FIRST_PAINT_ATTR,
+  HOME_HEAD_DEFAULTS,
   homeFirstPaintMarkup,
   PRERENDERED_ATTR,
   withHomeFirstPaint,
@@ -29,6 +31,7 @@ import {
   SITE_LAYOUT_CLASS,
   SITE_MAIN_CLASS,
 } from "./layoutClasses";
+import { homeHead } from "./seo";
 
 const markup = homeFirstPaintMarkup();
 const indexHtml = readFileSync("index.html", "utf8");
@@ -42,6 +45,28 @@ function tags(html: string) {
     ),
   }));
 }
+
+/** The head's default tags (src/lib/headDefaults.ts): name → title text or content. */
+function headDefaults(html: string) {
+  const head = html.slice(0, html.indexOf("</head>"));
+  return Object.fromEntries(
+    [...head.matchAll(/<title [^>]*>([^<]*)<\/title>|<meta\s([^>]*)>/g)]
+      .filter((m) => m[0].includes(HEAD_DEFAULT_ATTR))
+      .map((m) =>
+        m[1] !== undefined
+          ? ["title", m[1]]
+          : [/(?:name|property)="([^"]*)"/.exec(m[2]!)![1], /content="([^"]*)"/.exec(m[2]!)![1]],
+      ),
+  );
+}
+
+/** The document with its default tags' values left out. */
+const withoutDefaultValues = (html: string) =>
+  html
+    .replace(/(<title [^>]*>)[^<]*/, "$1")
+    .replace(/<meta\s[^>]*>/g, (tag) =>
+      tag.includes(HEAD_DEFAULT_ATTR) ? tag.replace(/(\scontent=")[^"]*/, "$1") : tag,
+    );
 
 const inlineScripts = (html: string) =>
   [...html.matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/g)]
@@ -100,6 +125,17 @@ describe("home page first paint", () => {
     });
   });
 
+  it("has the page's hidden heading before the banner, as the app renders it", () => {
+    // Search engines and screen readers get the same <h1> before and after React starts.
+    expect(markup).toContain(
+      `<div class="${HOME_PAGE_CLASS}"><h1 class="sr-only">${HOME_HEADING}</h1>` +
+        `<div class="${HOME_BANNER_CLASS}">`,
+    );
+    expect(readFileSync("src/routes/diu.tsx", "utf8")).toMatch(
+      /<div className=\{HOME_PAGE_CLASS\}>\s*\{\/\*[^*]*\*\/\}\s*<h1 className="sr-only">\{HOME_HEADING\}<\/h1>\s*<HomeBanner /,
+    );
+  });
+
   it("shows the logo in both themes, from files that exist", () => {
     const logos = tags(markup).filter((t) => t.name === "img" && t.attrs["alt"] === LOGO_ALT);
     expect(logos.map((t) => t.attrs["src"])).toEqual([brandAssets.logo, brandAssets.logoDark]);
@@ -112,14 +148,40 @@ describe("home page first paint", () => {
     expect(markup).not.toMatch(/>\s+</);
   });
 
-  it("diu.html is index.html plus the flag and the markup, with the same inline scripts", () => {
+  it("diu.html is index.html plus the flag, the markup and the home page's title", () => {
     const diu = withHomeFirstPaint(indexHtml);
     expect(diu).toContain(`<html lang="en" ${FIRST_PAINT_ATTR}>`);
     expect(diu).toContain(`<div id="root">${markup}</div>`);
     expect(inlineScripts(diu)).toEqual(inlineScripts(indexHtml));
     expect(inlineScripts(indexHtml).length).toBeGreaterThan(0);
+    // Link previews of / and /diu show the home page's own title and description.
+    expect(headDefaults(diu)).toEqual({
+      ...headDefaults(indexHtml),
+      ...Object.fromEntries(HOME_HEAD_DEFAULTS),
+    });
+    expect(headDefaults(indexHtml)["title"]).not.toBe(headDefaults(diu)["title"]);
     // Nothing else changes.
-    expect(diu.replace(` ${FIRST_PAINT_ATTR}`, "").replace(markup, "")).toBe(indexHtml);
+    expect(withoutDefaultValues(diu.replace(` ${FIRST_PAINT_ATTR}`, "").replace(markup, ""))).toBe(
+      withoutDefaultValues(indexHtml),
+    );
+  });
+
+  it("gives diu.html the title and description the app's home page renders", () => {
+    const live = new Map(
+      homeHead().meta.map((m) => [
+        m.title ? "title" : (m.name ?? m.property),
+        m.title ?? m.content,
+      ]),
+    );
+    expect(HOME_HEAD_DEFAULTS.length).toBe(4);
+    for (const [name, value] of HOME_HEAD_DEFAULTS) expect(live.get(name), name).toBe(value);
+  });
+
+  it("refuses an index.html without exactly one default title or description", () => {
+    const untagged = indexHtml.replace(`<title ${HEAD_DEFAULT_ATTR}>`, "<title>");
+    expect(() => withHomeFirstPaint(untagged)).toThrow(/default title/);
+    const twice = indexHtml.replace("</head>", '<meta name="description" content="x" /></head>');
+    expect(() => withHomeFirstPaint(twice)).toThrow(/default description/);
   });
 
   it("the app's entry reads the flag from a file that imports nothing", () => {

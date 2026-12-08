@@ -26,25 +26,11 @@ import {
 } from "@/lib/heroImage";
 import { FIRST_PAINT_ATTR } from "@/lib/homeFirstPaint";
 import { HOME_BANNER_CLASS, HOME_PAGE_CLASS } from "@/lib/layoutClasses";
+import { HOME_HEADING, homeHead } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/diu")({
-  head: () => ({
-    meta: [
-      { title: "DIU CampusCart — Your Campus. Your Marketplace." },
-      {
-        name: "description",
-        content:
-          "Buy and sell textbooks, electronics, hostel essentials and student services from verified DIU campus stores.",
-      },
-      { property: "og:title", content: "DIU CampusCart — Your Campus. Your Marketplace." },
-      {
-        property: "og:description",
-        content:
-          "The multi-vendor marketplace built for Daffodil International University students.",
-      },
-    ],
-  }),
+  head: homeHead,
   component: HomePage,
 });
 
@@ -70,6 +56,8 @@ function HomePage() {
   return (
     <SiteLayout>
       <div className={HOME_PAGE_CLASS}>
+        {/* Also in the prerendered first paint (src/lib/homeFirstPaint.ts). */}
+        <h1 className="sr-only">{HOME_HEADING}</h1>
         <HomeBanner event={event ?? null} />
 
         <ShortcutTiles />

@@ -4,6 +4,14 @@
  */
 export const LOGO_ALT = "DIU CampusCart — Your Campus. Your Marketplace.";
 
+/**
+ * The home page's heading, for screen readers and search engines: the page opens with a
+ * photo banner, so it is visually hidden. Here (no imports) so the prerendered first
+ * paint (homeFirstPaint.ts) shows the same text.
+ */
+export const HOME_HEADING =
+  "DIU CampusCart — the student marketplace of Daffodil International University";
+
 export const brandAssets = {
   logo: "/brand/campuscart-logo.png",
   /** Same logo with cream lettering, for dark mode. */

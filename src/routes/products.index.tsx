@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect } from "react";
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { canonical } from "@/lib/seo";
 import { SlidersHorizontal, X } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
@@ -96,6 +97,8 @@ export const Route = createFileRoute("/products/")({
         content: "Search, filter and sort student listings on DIU CampusCart.",
       },
     ],
+    // One address for every search and filter: the results are the same listings.
+    links: [canonical("/products")],
   }),
   component: ProductsPage,
 });

@@ -15,39 +15,46 @@ import { useStoreFollow } from "@/lib/follows";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
-import { useCatalog, useLiveStore } from "@/lib/liveCatalog";
+import { loadLiveStore, useCatalog, useLiveStore } from "@/lib/liveCatalog";
+import { liveStoreHead } from "@/lib/listingSeo";
+import { NOINDEX } from "@/lib/seo";
 import type { Product, Store } from "@/lib/types";
 import { getProductsByStore, getStoreBySlug } from "@/data/marketplace";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const Route = createFileRoute("/stores/$storeSlug")({
-  loader: ({ params }) => {
+  loader: async ({ params, context }) => {
     const store = getStoreBySlug(params.storeSlug);
-    if (store) return { store, products: getProductsByStore(store.id), liveId: null };
-    // seller-created stores are addressed by their id
+    if (store) return { store, products: getProductsByStore(store.id), liveId: null, head: null };
+    // Seller-created stores are addressed by their id. Loading the store before the page
+    // renders gives the page the store's own title, description and canonical address.
     if (UUID_RE.test(params.storeSlug))
-      return { store: null, products: [], liveId: params.storeSlug };
+      return {
+        store: null,
+        products: [],
+        liveId: params.storeSlug,
+        head: liveStoreHead(await loadLiveStore(context.queryClient, params.storeSlug)),
+      };
     throw notFound();
   },
+  // While it loads: the page's own loading view at once, gone as soon as the store is in.
+  pendingComponent: StorePending,
+  pendingMs: 0,
+  pendingMinMs: 0,
+  // Out of the app's first download: the loader (with the API client) and the loading
+  // view (with the site layout) come with the page's own code, as the page did.
+  codeSplitGroupings: [
+    ["loader"],
+    ["component", "pendingComponent"],
+    ["errorComponent"],
+    ["notFoundComponent"],
+  ],
+  // Seller stores: built by the loader (head() is part of the app's first download).
   head: ({ loaderData }) => {
-    if (!loaderData || !loaderData.store) {
-      if (loaderData?.liveId)
-        return {
-          meta: [
-            { title: "Campus store — CampusCart" },
-            { name: "description", content: "A verified student store on CampusCart." },
-            { property: "og:title", content: "Campus store — CampusCart" },
-            { property: "og:description", content: "A verified student store on CampusCart." },
-          ],
-        };
-      return {
-        meta: [
-          { title: "Store unavailable — DIU CampusCart" },
-          { name: "robots", content: "noindex" },
-        ],
-      };
-    }
+    if (loaderData?.head) return loaderData.head;
+    // An unknown address (the loader found nothing) is unavailable.
+    if (!loaderData?.store) return { meta: [{ title: "Store unavailable — CampusCart" }, NOINDEX] };
     const { store } = loaderData;
     return {
       meta: [
@@ -67,15 +74,31 @@ function StoreDetailsPage() {
   return <LiveStorePage id={liveId!} />;
 }
 
+function StorePending() {
+  return (
+    <SiteLayout>
+      <div className="grid place-items-center py-20">
+        <Loader2 className="size-6 animate-spin text-primary" />
+      </div>
+    </SiteLayout>
+  );
+}
+
 function LiveStorePage({ id }: { id: string }) {
-  // The store and its first page of listings load in parallel.
+  // The store and its first page of listings load in parallel (the loader starts both).
   const catalog = useCatalog({ stores: [id] });
-  const { data: row, isLoading } = useLiveStore(id);
-  if (isLoading || (row && catalog.isLoading)) {
+  const { data: row, isLoading, isError, refetch } = useLiveStore(id);
+  if (isLoading || (row && catalog.isLoading)) return <StorePending />;
+  if (isError && !row) {
     return (
       <SiteLayout>
-        <div className="grid place-items-center py-20">
-          <Loader2 className="size-6 animate-spin text-primary" />
+        <div className="container-page py-8">
+          <BackButton className="mb-3" />
+          <ErrorState
+            title="Couldn't load this store"
+            description="Check your connection and try again."
+            onRetry={() => void refetch()}
+          />
         </div>
       </SiteLayout>
     );

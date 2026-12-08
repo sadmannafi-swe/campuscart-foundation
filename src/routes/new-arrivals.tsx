@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { canonical } from "@/lib/seo";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/new-arrivals")({
       { property: "og:title", content: "New Arrivals — DIU CampusCart" },
       { property: "og:description", content: "Freshly listed products from DIU campus stores." },
     ],
+    links: [canonical("/new-arrivals")],
   }),
   component: NewArrivalsPage,
 });

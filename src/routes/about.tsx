@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { canonical } from "@/lib/seo";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { TeamSection } from "@/components/about/Team";
 import { TEAM } from "@/data/team";
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/about")({
         content: "Meet the team behind DIU CampusCart.",
       },
     ],
+    links: [canonical("/about")],
   }),
   component: AboutPage,
 });

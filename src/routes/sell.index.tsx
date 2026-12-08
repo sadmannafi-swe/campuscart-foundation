@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { canonical } from "@/lib/seo";
 import { ChevronRight, Store, UserPlus } from "lucide-react";
 import { brandAssets } from "@/lib/brand";
 import { BrandImage } from "@/components/brand/BrandImage";
@@ -20,6 +21,7 @@ export const Route = createFileRoute("/sell/")({
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
+    links: [canonical("/sell")],
   }),
   component: SellerEntry,
 });

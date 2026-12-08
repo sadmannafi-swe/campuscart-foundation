@@ -1,6 +1,7 @@
 // Relative imports only: vite.config.ts loads this file, without the app's "@/" alias.
-import { brandAssets, LOGO_ALT } from "./brand";
+import { brandAssets, HOME_HEADING, LOGO_ALT } from "./brand";
 import { FIRST_PAINT_ATTR } from "./firstPaintFlag";
+import { HEAD_DEFAULT_ATTR } from "./headDefaults";
 import {
   HERO_ALT,
   HERO_AVIF_SRCSET,
@@ -23,6 +24,7 @@ import {
   SITE_LAYOUT_CLASS,
   SITE_MAIN_CLASS,
 } from "./layoutClasses";
+import { HOME_DESCRIPTION, HOME_TITLE } from "./seo";
 
 /**
  * The home page's first paint, before any JavaScript has run.
@@ -89,7 +91,8 @@ function banner() {
 }
 
 /**
- * Static markup for #root, with no whitespace between tags: the header and the banner.
+ * Static markup for #root, with no whitespace between tags: the header, the page's
+ * visually hidden heading (as src/routes/diu.tsx renders it) and the banner.
  * The header shows the logo and, below lg, the search bar's row, whose height moves the
  * banner down. From lg the search bar shares the logo's row, which has a fixed height,
  * so it is left out: the app may give it little room there.
@@ -102,6 +105,7 @@ export function homeFirstPaintMarkup(): string {
     `<div class="${HEADER_SEARCH_ROW_CLASS}">${searchFrame()}</div>` +
     `</div></header>` +
     `<main class="${SITE_MAIN_CLASS}"><div class="${HOME_PAGE_CLASS}">` +
+    `<h1 class="sr-only">${attr(HOME_HEADING)}</h1>` +
     banner() +
     `</div></main></div>`
   );
@@ -109,13 +113,43 @@ export function homeFirstPaintMarkup(): string {
 
 const EMPTY_ROOT = '<div id="root"></div>';
 
-/** diu.html from the built index.html: the same document plus the first paint. */
+/** What link previews of / and /diu show: the home page's own title and description. */
+export const HOME_HEAD_DEFAULTS: ReadonlyArray<readonly [name: string, value: string]> = [
+  ["title", HOME_TITLE],
+  ["description", HOME_DESCRIPTION],
+  ["og:title", HOME_TITLE],
+  ["og:description", HOME_DESCRIPTION],
+];
+
+/** The page with index.html's default tag of this name (src/lib/headDefaults.ts) set to value. */
+function withHeadDefault(html: string, name: string, value: string): string {
+  const tag =
+    name === "title"
+      ? /<title\b[^>]*>[^<]*<\/title>/g
+      : new RegExp(`<meta\\s[^>]*\\b(?:name|property)="${name}"[^>]*>`, "g");
+  const found = html.match(tag) ?? [];
+  if (found.length !== 1 || !found[0]!.includes(HEAD_DEFAULT_ATTR))
+    throw new Error(`index.html must have exactly one default ${name}`);
+  return html.replace(tag, (t) =>
+    name === "title"
+      ? t.replace(/>[^<]*</, () => `>${attr(value)}<`)
+      : t.replace(/(\scontent=")[^"]*"/, (_m, start: string) => `${start}${attr(value)}"`),
+  );
+}
+
+/**
+ * diu.html from the built index.html: the same document with the home page's title and
+ * description, plus the first paint.
+ */
 export function withHomeFirstPaint(indexHtml: string): string {
   if (indexHtml.split(EMPTY_ROOT).length !== 2)
     throw new Error(`index.html must contain ${EMPTY_ROOT} exactly once`);
   const htmlTag = /<html(\s[^>]*)?>/;
   if (!htmlTag.test(indexHtml)) throw new Error("index.html has no <html> tag");
-  return indexHtml
+  return HOME_HEAD_DEFAULTS.reduce(
+    (html, [name, value]) => withHeadDefault(html, name, value),
+    indexHtml,
+  )
     .replace(htmlTag, (_tag, attrs?: string) => `<html${attrs ?? ""} ${FIRST_PAINT_ATTR}>`)
     .replace(EMPTY_ROOT, () => `<div id="root">${homeFirstPaintMarkup()}</div>`);
 }

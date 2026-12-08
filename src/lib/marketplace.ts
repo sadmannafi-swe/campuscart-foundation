@@ -25,6 +25,9 @@ function read(): string {
   return DEFAULT_MARKETPLACE;
 }
 
+/** The marketplace now, outside React (a route loader); components use useMarketplace(). */
+export const currentMarketplace = (): string => read();
+
 export function setMarketplace(slug: string) {
   if (!liveMarketplaces().includes(slug)) return;
   try {

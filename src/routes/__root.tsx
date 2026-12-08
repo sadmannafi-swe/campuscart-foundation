@@ -14,6 +14,9 @@ import { AuthProvider } from "@/lib/auth";
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      {/* React moves these into <head>: a missing page stays out of search results. */}
+      <title>Page not found — CampusCart</title>
+      <meta name="robots" content="noindex" />
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-semibold text-foreground">404</h1>
         <h2 className="mt-4 text-xl font-semibold text-foreground">Page not found</h2>

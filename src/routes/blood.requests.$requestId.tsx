@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { NOINDEX } from "@/lib/seo";
 import { CalendarDays, Hospital, MapPin, Pencil, Phone, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { SiteLayout } from "@/components/layout/SiteLayout";
@@ -20,7 +21,8 @@ import { apiDelete, apiPatch } from "@/lib/api";
 import { useBloodRequest, useRefreshModules } from "@/lib/modules";
 
 export const Route = createFileRoute("/blood/requests/$requestId")({
-  head: () => ({ meta: [{ title: "Blood request — CampusCart" }] }),
+  // A patient's blood need and hospital: not for search engines (owner to confirm).
+  head: () => ({ meta: [{ title: "Blood request — CampusCart" }, NOINDEX] }),
   component: RequestDetail,
 });
 

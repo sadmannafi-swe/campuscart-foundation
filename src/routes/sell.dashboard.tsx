@@ -2,9 +2,12 @@ import { useEffect } from "react";
 import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useSellerAccount } from "@/lib/seller";
+import { NOINDEX } from "@/lib/seo";
 
 export const Route = createFileRoute("/sell/dashboard")({
   ssr: false,
+  // A seller's private pages: every dashboard page below inherits this.
+  head: () => ({ meta: [NOINDEX] }),
   component: SellerDashboardLayout,
 });
 

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  infiniteQueryOptions,
   keepPreviousData,
+  queryOptions,
   useInfiniteQuery,
   useQuery,
   type QueryClient,
@@ -22,7 +24,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { filterProducts, type CatalogQuery } from "@/lib/catalog";
 import { thumbUrl } from "@/lib/uploads";
-import { useMarketplace } from "@/lib/marketplace";
+import { currentMarketplace, useMarketplace } from "@/lib/marketplace";
 import type { Product, Store } from "@/lib/types";
 import { categories, products as sampleProducts, stores as sampleStores } from "@/data/marketplace";
 
@@ -140,20 +142,10 @@ function sampleMatches(f: CatalogFilters): Product[] {
   );
 }
 
-/**
- * A catalogue view, one page at a time ("Load more" adds the next). Filtering, sorting
- * and counting happen on the server; while new filters load, the previous results stay.
- */
-export function useCatalog(
-  filters: CatalogFilters,
-  opts: { limit?: number; enabled?: boolean; university?: string } = {},
-) {
-  const selected = useMarketplace();
-  const university = opts.university ?? selected;
-  const limit = opts.limit ?? CATALOG_PAGE_SIZE;
-  const key = catalogParams(university, filters, 1, limit);
-  const query = useInfiniteQuery({
-    queryKey: ["catalog", key],
+/** A catalogue view's pages, for useCatalog and for a route loader that starts it early. */
+export const catalogQuery = (university: string, filters: CatalogFilters, limit: number) =>
+  infiniteQueryOptions({
+    queryKey: ["catalog", catalogParams(university, filters, 1, limit)],
     queryFn: async ({ pageParam }) => {
       const page = await api<CatalogPage>(
         `/catalog?${catalogParams(university, filters, pageParam, limit)}${fresh()}`,
@@ -169,6 +161,21 @@ export function useCatalog(
     initialPageParam: 1,
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
     staleTime: 30 * 1000,
+  });
+
+/**
+ * A catalogue view, one page at a time ("Load more" adds the next). Filtering, sorting
+ * and counting happen on the server; while new filters load, the previous results stay.
+ */
+export function useCatalog(
+  filters: CatalogFilters,
+  opts: { limit?: number; enabled?: boolean; university?: string } = {},
+) {
+  const selected = useMarketplace();
+  const university = opts.university ?? selected;
+  const limit = opts.limit ?? CATALOG_PAGE_SIZE;
+  const query = useInfiniteQuery({
+    ...catalogQuery(university, filters, limit),
     placeholderData: keepPreviousData,
     enabled: opts.enabled ?? true,
   });
@@ -192,6 +199,48 @@ export function useCatalog(
 
 export type CatalogView = ReturnType<typeof useCatalog>;
 
+/** null for a 404 (unavailable here); any other failure is an error. */
+async function orNullIfMissing<T>(request: Promise<T>): Promise<T | null> {
+  try {
+    return await request;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
+/** One listing by its link slug (null when unavailable), for the hook and the page loader. */
+export const liveProductQuery = (university: string, slug: string) =>
+  queryOptions({
+    queryKey: ["product", university, slug],
+    queryFn: async (): Promise<Product | null> => {
+      const row = await orNullIfMissing(
+        api<PublicProduct>(
+          `/products/by-slug/${enc(slug)}?university=${enc(university)}${fresh()}`,
+        ),
+      );
+      return row && liveProductFromApi(row);
+    },
+    staleTime: 30 * 1000,
+  });
+
+/**
+ * For the product page's loader, so the page's title and description are the listing's
+ * own: the listing, null when it is unavailable, undefined when it could not be loaded.
+ */
+export async function loadLiveProduct(
+  qc: QueryClient,
+  slug: string,
+): Promise<Product | null | undefined> {
+  const sample = sampleProducts.find((p) => p.slug === slug);
+  if (sample) return sample;
+  try {
+    return await qc.ensureQueryData(liveProductQuery(currentMarketplace(), slug));
+  } catch {
+    return undefined;
+  }
+}
+
 /** One listing, by its link slug: `product` is null when it is unavailable. */
 export function useLiveProduct(
   slug: string,
@@ -205,20 +254,7 @@ export function useLiveProduct(
   const university = useMarketplace();
   const sample = sampleProducts.find((p) => p.slug === slug);
   const query = useQuery({
-    queryKey: ["product", university, slug],
-    queryFn: async (): Promise<Product | null> => {
-      try {
-        return liveProductFromApi(
-          await api<PublicProduct>(
-            `/products/by-slug/${enc(slug)}?university=${enc(university)}${fresh()}`,
-          ),
-        );
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) return null;
-        throw err;
-      }
-    },
-    staleTime: 30 * 1000,
+    ...liveProductQuery(university, slug),
     enabled: (opts.enabled ?? true) && Boolean(slug) && !sample,
   });
   if (sample) return { product: sample, isLoading: false, isError: false, retry: () => {} };
@@ -366,14 +402,35 @@ export function useFeaturedLiveStores(universitySlug: string) {
 }
 
 /** One approved store with its listing count and rating; null when it isn't open here. */
-export function useLiveStore(id: string, opts: { enabled?: boolean } = {}) {
-  const university = useMarketplace();
-  return useQuery({
+export const liveStoreQuery = (university: string, id: string) =>
+  queryOptions({
     queryKey: ["live-store", id, university],
     queryFn: () =>
-      api<PublicStoreSummary>(`/stores/${id}?university=${enc(university)}`).catch(() => null),
-    enabled: opts.enabled ?? true,
+      orNullIfMissing(api<PublicStoreSummary>(`/stores/${enc(id)}?university=${enc(university)}`)),
+    // Like the other catalogue reads: the page doesn't ask again for what its loader just got.
+    staleTime: 30 * 1000,
   });
+
+/**
+ * For the store page's loader: the store, null when it isn't open here, undefined when
+ * it could not be loaded. Its first page of listings starts loading alongside it.
+ */
+export async function loadLiveStore(
+  qc: QueryClient,
+  id: string,
+): Promise<PublicStoreSummary | null | undefined> {
+  const university = currentMarketplace();
+  void qc.prefetchInfiniteQuery(catalogQuery(university, { stores: [id] }, CATALOG_PAGE_SIZE));
+  try {
+    return await qc.ensureQueryData(liveStoreQuery(university, id));
+  } catch {
+    return undefined;
+  }
+}
+
+export function useLiveStore(id: string, opts: { enabled?: boolean } = {}) {
+  const university = useMarketplace();
+  return useQuery({ ...liveStoreQuery(university, id), enabled: opts.enabled ?? true });
 }
 
 /**

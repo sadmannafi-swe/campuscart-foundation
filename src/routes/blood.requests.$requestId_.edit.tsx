@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { NOINDEX } from "@/lib/seo";
 import { Droplet } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { EmptyState } from "@/components/common/StateBlocks";
@@ -9,7 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { useBloodRequest } from "@/lib/modules";
 
 export const Route = createFileRoute("/blood/requests/$requestId_/edit")({
-  head: () => ({ meta: [{ title: "Edit blood request — CampusCart" }] }),
+  head: () => ({ meta: [{ title: "Edit blood request — CampusCart" }, NOINDEX] }),
   component: EditRequest,
 });
 

@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { NOINDEX } from "@/lib/seo";
 import { HeartHandshake } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { LoginPrompt, ModuleHeader } from "@/components/modules/ModuleKit";
@@ -8,7 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { useMyDonorProfile } from "@/lib/modules";
 
 export const Route = createFileRoute("/blood/donor")({
-  head: () => ({ meta: [{ title: "Become a donor — CampusCart" }] }),
+  head: () => ({ meta: [{ title: "Become a donor — CampusCart" }, NOINDEX] }),
   component: DonorPage,
 });
 
