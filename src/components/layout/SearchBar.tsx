@@ -4,7 +4,8 @@ import { Search, Store as StoreIcon, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { categories } from "@/data/marketplace";
 import { SEARCH_BAR_CLASS, SEARCH_FIELD_CLASS, SEARCH_INPUT_CLASS } from "@/lib/layoutClasses";
-import { useLiveStores, useProductSuggestions } from "@/lib/liveCatalog";
+import { useLiveStores, useProductSuggestions, type ProductSuggestions } from "@/lib/liveCatalog";
+import { rankTexts } from "@shared/search";
 import type { Store } from "@/lib/types";
 
 interface SearchBarProps {
@@ -92,22 +93,31 @@ interface Suggestion {
   kind: "product" | "store" | "category";
 }
 
-function buildSuggestions(query: string, productNames: string[], stores: Store[]): Suggestion[] {
+function buildSuggestions(
+  query: string,
+  products: ProductSuggestions,
+  stores: Store[],
+): Suggestion[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const out: Suggestion[] = [];
-  // Names arrive a moment after typing pauses: keep only those matching the text now.
-  for (const name of productNames) {
+  // Names arrive a moment after typing pauses, ranked by the server for that text (typos
+  // included). If typing has moved on, keep only those that also match the text now.
+  const names =
+    products.forQuery === q.slice(0, 80)
+      ? products.names
+      : rankTexts(q, products.names, (name) => name);
+  for (const name of names) {
     if (out.length >= 5) break;
-    if (name.toLowerCase().includes(q)) out.push({ label: name, kind: "product" });
+    out.push({ label: name, kind: "product" });
   }
-  for (const s of stores) {
+  for (const s of rankTexts(q, stores, (store) => store.name)) {
     if (out.length >= 7) break;
-    if (s.name.toLowerCase().includes(q)) out.push({ label: s.name, kind: "store" });
+    out.push({ label: s.name, kind: "store" });
   }
-  for (const c of categories) {
+  for (const c of rankTexts(q, categories, (category) => category.name)) {
     if (out.length >= 8) break;
-    if (c.name.toLowerCase().includes(q)) out.push({ label: c.name, kind: "category" });
+    out.push({ label: c.name, kind: "category" });
   }
   return out;
 }
@@ -145,9 +155,9 @@ export function SearchBar({
   }, [open]);
 
   // Asked for only once the dropdown opens, not on every page load.
-  const productNames = useProductSuggestions(value, open);
+  const productSuggestions = useProductSuggestions(value, open);
   const { stores } = useLiveStores({ enabled: open });
-  const suggestions = buildSuggestions(value, productNames, stores);
+  const suggestions = buildSuggestions(value, productSuggestions, stores);
   const hint = useTypedHint(!value && !focused);
 
   function runSearch(term: string) {

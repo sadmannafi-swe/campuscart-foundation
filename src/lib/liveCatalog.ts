@@ -24,6 +24,7 @@ import {
 import { api, ApiError } from "@/lib/api";
 import { filterProducts, type CatalogQuery } from "@/lib/catalog";
 import { thumbUrl } from "@/lib/uploads";
+import { rankTexts } from "@shared/search";
 import { currentMarketplace, useMarketplace } from "@/lib/marketplace";
 import type { Product, Store } from "@/lib/types";
 import { categories, products as sampleProducts, stores as sampleStores } from "@/data/marketplace";
@@ -364,8 +365,15 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-/** Listing names containing `term`, for the search bar (asked for once typing pauses). */
-export function useProductSuggestions(term: string, enabled: boolean): string[] {
+/** Listing names for the search bar, best match first, and the text they were found for. */
+export interface ProductSuggestions {
+  names: string[];
+  /** The (lowercase, trimmed) text the names match; typing may have moved on since. */
+  forQuery: string;
+}
+
+/** Listing names matching `term`, typos included (asked for once typing pauses). */
+export function useProductSuggestions(term: string, enabled: boolean): ProductSuggestions {
   const university = useMarketplace();
   const q = useSettled(term.trim().toLowerCase().slice(0, 80), 200);
   const { data } = useQuery({
@@ -377,10 +385,10 @@ export function useProductSuggestions(term: string, enabled: boolean): string[] 
     enabled: enabled && q.length > 0,
   });
   return useMemo(() => {
-    const samples = q
-      ? sampleProducts.filter((p) => p.name.toLowerCase().includes(q)).map((p) => p.name)
-      : [];
-    return [...new Set([...(data?.products ?? []), ...samples])];
+    const samples = q ? rankTexts(q, sampleProducts, (p) => p.name).map((p) => p.name) : [];
+    // keepPreviousData: until the answer for `q` arrives, these are the previous text's.
+    const forQuery = data && data.q !== undefined ? data.q : q;
+    return { names: [...new Set([...(data?.products ?? []), ...samples])], forQuery };
   }, [data, q]);
 }
 

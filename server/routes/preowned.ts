@@ -2,6 +2,8 @@ import { Router, type Request } from "express";
 import { z } from "zod";
 import { PREOWNED_CATEGORIES, PREOWNED_CONDITIONS, type PreOwnedListing } from "../../shared/types";
 import { col, toApi, type PreOwnedDoc } from "../lib/db";
+import { buildSearchIndex, DESCRIPTION_CHARS, rankListings } from "../lib/search";
+import { parseSearch } from "../../shared/search";
 import {
   badRequest,
   marketplaceParam,
@@ -65,14 +67,12 @@ export async function preownedToApi(
   });
 }
 
-/** Public browse filter, shared with the global search. */
+/** Public browse filter, shared with the global search. A search (`q`) is ranked apart. */
 export function preownedFilter(req: Request, university: string) {
   const filter: Record<string, unknown> = { university_slug: university, moderation: "visible" };
   const status = req.query["status"];
   if (status === "sold") filter["status"] = "sold";
   else if (status !== "all") filter["status"] = "available";
-  const q = strParam(req.query["q"]);
-  if (q) filter["$or"] = [{ title: textMatch(q) }, { description: textMatch(q) }];
   const category = strParam(req.query["category"]);
   if (category && (PREOWNED_CATEGORIES as readonly string[]).includes(category))
     filter["category"] = category;
@@ -96,16 +96,70 @@ const sorts = {
   price_asc: { price: 1, created_at: -1 },
   price_desc: { price: -1, created_at: -1 },
 } as const;
+type PreownedSort = keyof typeof sorts;
+
+/** Listings read when ranking a Pre-Owned search (the newest that pass the filters). */
+const PREOWNED_SEARCH_CANDIDATES = 2000;
+
+/**
+ * Listings for a browse or a search. With a search (`q`), listings that pass the other
+ * filters are ranked by title, category and description (partial words and small typos
+ * count, server/lib/search.ts); the price sorts still apply to the matches.
+ */
+export async function findPreowned(
+  req: Request,
+  university: string,
+  sort: PreownedSort,
+  limit: number,
+): Promise<PreOwnedDoc[]> {
+  const filter = preownedFilter(req, university);
+  const q = strParam(req.query["q"]);
+  if (!q) return col.preowned().find(filter).sort(sorts[sort]).limit(limit).toArray();
+  const query = parseSearch(q);
+  if (!query) return [];
+  const candidates = await col
+    .preowned()
+    .find(filter, {
+      projection: {
+        title: 1,
+        category: 1,
+        description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
+        created_at: 1,
+      },
+    })
+    .sort({ created_at: -1 })
+    .limit(PREOWNED_SEARCH_CANDIDATES)
+    .toArray();
+  const hits = rankListings(
+    buildSearchIndex(
+      candidates.map((d) => ({
+        id: d._id,
+        name: d.title ?? "",
+        category: d.category ?? "",
+        description: d.description ?? "",
+        storeName: "",
+        createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,
+      })),
+    ),
+    query,
+    limit,
+  );
+  if (!hits.length) return [];
+  const rank = new Map(hits.map((h, i) => [h.id, i]));
+  const docs = await col
+    .preowned()
+    .find({ ...filter, _id: { $in: hits.map((h) => h.id) } })
+    .toArray();
+  docs.sort((a, b) => rank.get(a._id)! - rank.get(b._id)!);
+  if (sort === "price_asc") docs.sort((a, b) => a.price - b.price);
+  if (sort === "price_desc") docs.sort((a, b) => b.price - a.price);
+  return docs;
+}
 
 preownedRouter.get("/preowned", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const sort = sortParam(req.query["sort"], Object.keys(sorts), "newest") as keyof typeof sorts;
-  const docs = await col
-    .preowned()
-    .find(preownedFilter(req, university))
-    .sort(sorts[sort])
-    .limit(300)
-    .toArray();
+  const sort = sortParam(req.query["sort"], Object.keys(sorts), "newest") as PreownedSort;
+  const docs = await findPreowned(req, university, sort, 300);
   res.json(await preownedToApi(docs, await optionalUser(req)));
 });
 

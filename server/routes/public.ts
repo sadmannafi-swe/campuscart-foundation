@@ -70,9 +70,8 @@ publicRouter.get("/catalog/categories", async (req, res) => {
 /** Listing names for the search bar's suggestions. */
 publicRouter.get("/catalog/suggest", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const out: CatalogSuggestions = {
-    products: await suggestProductNames(university, strParam(req.query["q"]) ?? ""),
-  };
+  const q = (strParam(req.query["q"]) ?? "").toLowerCase().slice(0, 80);
+  const out: CatalogSuggestions = { products: await suggestProductNames(university, q), q };
   res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
 });
 

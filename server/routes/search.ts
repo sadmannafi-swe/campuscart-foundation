@@ -1,15 +1,14 @@
 import { Router } from "express";
 import type { ScopedSearchResult } from "../../shared/types";
-import { col } from "../lib/db";
 import { marketplaceParam } from "../lib/http";
-import { optionalUser, sortParam, strParam, textMatch } from "../lib/modules";
-import { marketplaceProducts } from "../lib/catalog";
-import { preownedFilter, preownedToApi } from "./preowned";
+import { optionalUser, sortParam, strParam } from "../lib/modules";
+import { approvedStores, marketplaceProducts, searchMarketplace } from "../lib/catalog";
+import { findPreowned, preownedToApi } from "./preowned";
 
 /**
  * Global search with an explicit scope. "marketplace" (the default) reads only the
  * Marketplace products collection; "preowned" reads only Pre-Owned listings; "all"
- * returns both, kept in separate, labelled lists.
+ * returns both, kept in separate, labelled lists. Both are ranked by relevance.
  */
 export const searchRouter = Router();
 
@@ -20,19 +19,20 @@ searchRouter.get("/search", async (req, res) => {
   const q = strParam(req.query["q"]) ?? "";
   const out: ScopedSearchResult = { scope, marketplace: [], preowned: [] };
   if (scope !== "preowned") {
-    const re = textMatch(q);
-    out.marketplace = await marketplaceProducts(
-      university,
-      q ? { $or: [{ name: re }, { description: re }, { category: re }] } : {},
-    );
+    if (!q) out.marketplace = await marketplaceProducts(university);
+    else {
+      const hits = await searchMarketplace(university, q, await approvedStores(university));
+      if (hits?.length) {
+        const rank = new Map(hits.map((h, i) => [h.id, i]));
+        const found = await marketplaceProducts(university, {
+          _id: { $in: hits.map((h) => h.id) },
+        });
+        out.marketplace = found.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+      }
+    }
   }
   if (scope !== "marketplace") {
-    const docs = await col
-      .preowned()
-      .find(preownedFilter(req, university))
-      .sort({ created_at: -1 })
-      .limit(200)
-      .toArray();
+    const docs = await findPreowned(req, university, "newest", 200);
     out.preowned = await preownedToApi(docs, await optionalUser(req));
   }
   res.json(out);

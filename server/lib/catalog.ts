@@ -21,8 +21,10 @@ import {
 } from "../../shared/catalog";
 import { activePromotions } from "./billing";
 import { col, toApi, type ProductDoc, type StoreDoc } from "./db";
-import { numParam, strParam, textMatch } from "./modules";
+import { numParam, strParam } from "./modules";
 import { NOT_HIDDEN, withoutModeration } from "./productVisibility";
+import { DESCRIPTION_CHARS, SEARCH_INDEX_MAX, searchListings, type SearchHit } from "./search";
+import { parseSearch, textScore, TEXT_MATCH_MIN } from "../../shared/search";
 
 // ---- Query parsing (pure) -----------------------------------------------------------
 
@@ -111,8 +113,8 @@ export const listingBase = (university: string, storeIds: string[]) => ({
 export interface FilterContext {
   /** Approved stores of the marketplace. */
   storeIds: string[];
-  /** Approved stores whose name matches `q`. */
-  storeMatches: string[];
+  /** Listings matching the search `q` (server/lib/search.ts); absent without a search. */
+  matchIds?: string[] | undefined;
   /** Running paid promotions as [store id, product id]. */
   promoted: Array<[string, string]>;
   now: Date;
@@ -150,22 +152,9 @@ export function catalogFilter(
       ],
     });
   }
-  if (q.q) {
-    const re = textMatch(q.q);
-    const term = q.q.toLowerCase();
-    const namedCats = Object.entries(PRODUCT_CATEGORY_NAMES)
-      .filter(([, name]) => name.toLowerCase().includes(term))
-      .map(([slug]) => slug);
-    and.push({
-      $or: [
-        { name: re },
-        { description: re },
-        { category: re },
-        ...(namedCats.length ? [{ category: { $in: namedCats } }] : []),
-        ...(ctx.storeMatches.length ? [{ store_id: { $in: ctx.storeMatches } }] : []),
-      ],
-    });
-  }
+  // The search ranks listings by name, category, store and description, typos included;
+  // the live rules above still decide which of them can be shown.
+  if (ctx.matchIds) filter["_id"] = { $in: ctx.matchIds };
   if (and.length) filter["$and"] = and;
   return filter as Filter<ProductDoc>;
 }
@@ -289,19 +278,21 @@ export async function catalogPage(
     approvedStores(university),
     activePromotions(university, now),
   ]);
-  const nameRe = q.q ? textMatch(q.q) : null;
+  const hits = q.q ? await searchMarketplace(university, q.q, stores) : null;
+  if (q.q && !hits?.length)
+    return { items: [], total: 0, page: q.page, limit: q.limit, has_more: false };
   const filter = catalogFilter(university, q, {
     storeIds: [...stores.keys()],
-    storeMatches: nameRe
-      ? [...stores.values()].filter((s) => nameRe.test(s.name)).map((s) => s._id)
-      : [],
+    matchIds: hits?.map((h) => h.id),
     promoted: [...promo.productKeys].map((key) => key.split(":") as [string, string]),
     now,
   });
   const skip = (q.page - 1) * q.limit;
   let docs: ProductDoc[];
   let total: number;
-  if (q.sort === "rating" || q.rating !== undefined) {
+  if (hits && q.sort === "relevance") {
+    [docs, total] = await relevancePage(filter, hits, q, skip);
+  } else if (q.sort === "rating" || q.rating !== undefined) {
     // Ratings live in `reviews`: join them only when the rating filters or sorts.
     const pipeline: Document[] = [
       { $match: filter },
@@ -348,6 +339,91 @@ export async function catalogPage(
     // Pages past CATALOG_MAX_PAGE are clamped to it, so offering one would repeat this page.
     has_more: q.page < CATALOG_MAX_PAGE && skip + docs.length < total,
   };
+}
+
+/**
+ * One page of a search in relevance order: the listings the filter allows (live, in this
+ * marketplace, matching the other filters), ranked as the search ranked them.
+ */
+async function relevancePage(
+  filter: Filter<ProductDoc>,
+  hits: SearchHit[],
+  q: CatalogQuery,
+  skip: number,
+): Promise<[ProductDoc[], number]> {
+  const rank = new Map(hits.map((h, i) => [h.id, i]));
+  const allowed =
+    q.rating !== undefined
+      ? await col
+          .products()
+          .aggregate<{ _id: string }>([
+            { $match: filter },
+            {
+              $lookup: {
+                from: "reviews",
+                localField: "_id",
+                foreignField: "product_id",
+                as: "catalog_reviews",
+                pipeline: [{ $project: { _id: 0, rating: 1 } }],
+              },
+            },
+            { $addFields: { rating_shown: RATING_SHOWN } },
+            { $match: { rating_shown: { $gte: q.rating } } },
+            { $project: { _id: 1 } },
+          ])
+          .toArray()
+      : await col
+          .products()
+          .find(filter, { projection: { _id: 1 } })
+          .toArray();
+  const ids = allowed.map((d) => d._id).sort((a, b) => rank.get(a)! - rank.get(b)!);
+  const pageIds = ids.slice(skip, skip + q.limit);
+  if (!pageIds.length) return [[], ids.length];
+  const docs = await col
+    .products()
+    .find({ ...filter, _id: { $in: pageIds } } as Filter<ProductDoc>)
+    .toArray();
+  return [docs.sort((a, b) => rank.get(a._id)! - rank.get(b._id)!), ids.length];
+}
+
+/** Category words a listing is found by: its slug and display name. */
+const categoryWords = (slug: string) => `${slug} ${PRODUCT_CATEGORY_NAMES[slug] ?? ""}`;
+
+/**
+ * Listing ids of one marketplace matching a search, best first (server/lib/search.ts),
+ * or null when the text has nothing searchable. The word index covers the newest
+ * SEARCH_INDEX_MAX live listings and is refreshed every minute.
+ */
+export function searchMarketplace(
+  university: string,
+  raw: string,
+  stores: Map<string, StoreInfo>,
+): Promise<SearchHit[] | null> {
+  return searchListings(`products:${university}`, raw, async () => {
+    const docs = await col
+      .products()
+      .find(listingBase(university, [...stores.keys()]), {
+        projection: {
+          name: 1,
+          category: 1,
+          // Only the start of a description is searched: read no more of it.
+          description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
+          store_id: 1,
+          created_at: 1,
+        },
+      })
+      .sort({ created_at: -1 })
+      .limit(SEARCH_INDEX_MAX)
+      .toArray();
+    return docs.map((d) => ({
+      id: d._id,
+      name: d.name ?? "",
+      category: categoryWords(d.category ?? ""),
+      description: d.description ?? "",
+      storeName: stores.get(d.store_id)?.name ?? "",
+      createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,
+    }));
+  });
 }
 
 /**
@@ -410,18 +486,28 @@ export async function categoryCounts(university: string): Promise<CategoryCount[
     .toArray();
 }
 
-/** Up to five distinct listing names containing `q`, newest first (search suggestions). */
+/**
+ * Up to five distinct names of the listings best matching `q` whose name itself matches
+ * (search suggestions: a listing found by its category or store is no name to suggest).
+ */
 export async function suggestProductNames(university: string, q: string): Promise<string[]> {
-  if (!q.trim()) return [];
+  const query = parseSearch(q);
+  if (!query) return [];
   const stores = await approvedStores(university);
+  const top = ((await searchMarketplace(university, q, stores)) ?? [])
+    .slice(0, 20)
+    .map((h) => h.id);
+  if (!top.length) return [];
   const docs = await col
     .products()
     .find(
-      { ...listingBase(university, [...stores.keys()]), name: textMatch(q) },
+      { ...listingBase(university, [...stores.keys()]), _id: { $in: top } },
       { projection: { name: 1 } },
     )
-    .sort({ created_at: -1 })
-    .limit(20)
     .toArray();
-  return [...new Set(docs.map((d) => d.name))].slice(0, 5);
+  const nameOf = new Map(docs.map((d) => [d._id, d.name]));
+  const names = top
+    .map((id) => nameOf.get(id))
+    .filter((n): n is string => !!n && textScore(query, n) >= TEXT_MATCH_MIN);
+  return [...new Set(names)].slice(0, 5);
 }

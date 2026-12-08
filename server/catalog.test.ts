@@ -129,7 +129,6 @@ describe("catalogue query parsing", () => {
 describe("catalogue filters", () => {
   const ctx = {
     storeIds: ["s1", "s2"],
-    storeMatches: ["s2"],
     promoted: [["s1", "p9"]] as Array<[string, string]>,
     now: new Date("2026-06-01T00:00:00Z"),
   };
@@ -156,16 +155,17 @@ describe("catalogue filters", () => {
     ]);
   });
 
-  it("text search covers names, descriptions, category slugs and names, and store names", () => {
-    const f = catalogFilter("diu", { ...base, q: "notes" }, ctx);
-    const or = (f["$and"] as Array<{ $or: unknown[] }>)[0]!.$or;
-    expect(or).toEqual([
-      { name: /notes/i },
-      { description: /notes/i },
-      { category: /notes/i },
-      { category: { $in: ["textbooks"] } },
-      { store_id: { $in: ["s2"] } },
-    ]);
+  it("a search narrows to the listings it matched, under the same visibility rules", () => {
+    const f = catalogFilter("diu", { ...base, q: "notes" }, { ...ctx, matchIds: ["p1", "p2"] });
+    expect(f).toEqual({
+      moderation: { $ne: "hidden" },
+      is_active: true,
+      university_slug: "diu",
+      store_id: { $in: ["s1", "s2"] },
+      _id: { $in: ["p1", "p2"] },
+    });
+    // The search text itself never reaches the database query.
+    expect(JSON.stringify(f)).not.toContain("notes");
   });
 
   it("new = the last 30 days; offers compare the was-price with the price", () => {
@@ -523,13 +523,13 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
   it("every filter and sort returns exactly what the old in-browser filter did", async () => {
     const now = Date.now();
     const browserList = (await legacy()).map((row) => liveProductFromApi(row, now));
+    // A search sorted by relevance is ranked differently now (next test); sorted any
+    // other way it lists what the old search found, in the same order.
     const queries: BrowserQuery[] = [
       {},
-      { q: "notes" },
-      { q: "Textbooks" },
-      { q: "gadget" },
-      { q: "charging" },
-      { q: "(notes" },
+      { q: "Textbooks", sort: "price-asc" },
+      { q: "gadget", sort: "newest" },
+      { q: "charging", sort: "price-desc" },
       { cats: ["textbooks", "electronics"] },
       { stores: [S.gadget] },
       { min: 300, max: 1200 },
@@ -546,8 +546,7 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
       const browser = filterProducts(browserList, q);
       expect(ids(server.items), JSON.stringify(q)).toEqual(ids(browser));
       expect(server.total, JSON.stringify(q)).toBe(browser.length);
-      // Only the regex-character search is meant to find nothing.
-      if (q.q !== "(notes") expect(browser.length, JSON.stringify(q)).toBeGreaterThan(0);
+      expect(browser.length, JSON.stringify(q)).toBeGreaterThan(0);
     }
     // Offers, new arrivals and featured were filtered by their pages, not filterProducts.
     const offers = await catalog({ offers: "1", limit: "60" });
@@ -561,6 +560,52 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
     const featured = await catalog({ featured: "1", limit: "60" });
     expect(ids(featured.items)).toEqual(ids(browserList.filter((p) => p.featuredIn === "diu")));
     expect(new Set(ids(featured.items))).toEqual(new Set([P.charger._id, P.mouse._id]));
+  });
+
+  it("a search finds what the old text search found, listings named so first", async () => {
+    const now = Date.now();
+    const browserList = (await legacy()).map((row) => liveProductFromApi(row, now));
+    // Names, descriptions, category slugs and names, and store names are all searched.
+    for (const q of ["notes", "Textbooks", "gadget", "charging", "NOTES"]) {
+      const server = await catalog({ q, limit: "60" });
+      const old = filterProducts(browserList, { q });
+      expect(new Set(ids(server.items)), q).toEqual(new Set(ids(old)));
+      expect(server.total, q).toBe(old.length);
+    }
+    // Listings named after the search come first (the name starting with it first of
+    // all), then those found by their category ("Textbooks & Notes"); ties: newest first.
+    const notes = ids((await catalog({ q: "notes", limit: "60" })).items);
+    expect(notes).toEqual(
+      [fillers[0]!, fillers[1]!, P.notes, P.notes2, fillers[7]!, fillers[14]!, fillers[21]!].map(
+        (p) => p._id,
+      ),
+    );
+    // Pages split the ranked list without repeats or gaps.
+    const paged: string[] = [];
+    for (let page = 1; page <= 3; page++) {
+      const p = await catalog({ q: "notes", limit: "3", page: String(page) });
+      expect(p.total).toBe(notes.length);
+      expect(p.has_more).toBe(page < 3);
+      paged.push(...ids(p.items));
+    }
+    expect(paged).toEqual(notes);
+    // Punctuation is ignored, never read as a pattern; text with nothing to search finds
+    // nothing.
+    expect(ids((await catalog({ q: "(notes", limit: "60" })).items)).toEqual(notes);
+    for (const q of ["((((", ".*", "\\", "$", "--"]) {
+      expect(await catalog({ q, limit: "60" }), q).toMatchObject({ items: [], total: 0 });
+    }
+    // A search with a rating filter ranks only the listings rated that high.
+    const rated = await catalog({ q: "notes", rating: "4", limit: "60" });
+    expect(ids(rated.items)).toEqual([P.notes._id]);
+    // Hidden, inactive, unapproved-store and other-marketplace listings never show, even
+    // searched by their exact name (the visible "Filler item"s match the word "item").
+    for (const p of Object.values(hidden)) {
+      const found = ids((await catalog({ q: p.name, limit: "60" })).items);
+      expect(found, p.name).not.toContain(p._id);
+      expect(found.length, p.name).toBeLessThanOrEqual(20);
+    }
+    expect(await catalog({ q: "hidden", limit: "60" })).toMatchObject({ total: 0 });
   });
 
   it("opens the listing behind a product link, also after a rename, and nothing else", async () => {
@@ -621,18 +666,29 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
     expect(server).toEqual(counts);
   });
 
-  it("suggests distinct listing names, newest first", async () => {
-    const suggest = async (q: string) =>
-      (await request(app).get(`/api/catalog/suggest?university=diu&q=${encodeURIComponent(q)}`))
-        .body.products as string[];
-    expect(await suggest("notes")).toEqual([
+  it("suggests distinct names of matching listings, best match first", async () => {
+    const suggest = async (q: string) => {
+      const r = await request(app).get(
+        `/api/catalog/suggest?university=diu&q=${encodeURIComponent(q)}`,
+      );
+      expect(r.status).toBe(200);
+      return r.body as { products: string[]; q: string };
+    };
+    // Names only: listings found by their category ("Textbooks & Notes") are no name to
+    // suggest.
+    expect(await suggest("notes")).toEqual({
+      products: ["Notes Pack", "Calculus Notes", "Physics Notes Bundle"],
+      q: "notes",
+    });
+    // Small typos and partial words still suggest the name.
+    expect((await suggest("calculas")).products).toEqual([
       "Calculus Notes",
-      "Physics Notes Bundle",
-      "Notes Pack",
+      "Scientific Calculator",
     ]);
-    expect(await suggest("filler")).toHaveLength(5);
-    expect(await suggest("")).toEqual([]);
-    expect(await suggest("hidden")).toEqual([]);
+    expect((await suggest("Head")).products).toEqual(["Wireless Headphones"]);
+    expect((await suggest("filler")).products).toHaveLength(5);
+    expect(await suggest("")).toEqual({ products: [], q: "" });
+    expect((await suggest("hidden")).products).toEqual([]);
   });
 
   it("never exposes owner ids, moderation notes or SKUs", async () => {

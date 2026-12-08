@@ -140,7 +140,10 @@ export interface CategoryCount {
 
 /** Product names for the search bar's suggestions (GET /api/catalog/suggest). */
 export interface CatalogSuggestions {
+  /** Listing names, best match first. */
   products: string[];
+  /** The search text they match (trimmed, lowercase). */
+  q?: string;
 }
 
 export interface PublicStore {
