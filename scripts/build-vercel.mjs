@@ -1,9 +1,9 @@
 // Packages the Vite SPA + Express API in Vercel's Build Output API v3 format:
 //   .vercel/output/static/            ← dist/ (SPA)
 //   .vercel/output/functions/api.func ← bundled Express app (Node.js)
-// All /api/* requests go to the function; / and /diu get diu.html (index.html with the
-// home page's first paint, src/lib/homeFirstPaint.ts); everything else falls back to
-// index.html.
+// All /api/* requests and /sitemap.xml go to the function; / and /diu get diu.html
+// (index.html with the home page's first paint, src/lib/homeFirstPaint.ts); everything
+// else falls back to index.html.
 import { build } from "esbuild";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -107,6 +107,8 @@ await writeFile(
           continue: true,
         },
         { src: "^/api(/.*)?$", dest: "/api" },
+        // Built from the database by the API (server/routes/sitemap.ts).
+        { src: "^/sitemap\\.xml$", dest: "/api" },
         // The home page, with its header and banner already in the HTML.
         { src: "^/(diu/?)?$", dest: "/diu.html" },
         { handle: "filesystem" },

@@ -34,17 +34,21 @@ describe("CDN cache policy (static checks)", () => {
     expect(STATIC_CDN_CACHE).toContain("s-maxage=3600");
   });
 
-  it("only the public router and the static universities route opt into CDN caching", () => {
+  it("only the public router, the sitemap and the static universities route opt into CDN caching", () => {
     const files = readdirSync(path.join(root, "server/routes")).filter((f) => f.endsWith(".ts"));
     const users = files.filter((f) =>
       /PUBLIC_CDN_CACHE|STATIC_CDN_CACHE|s-maxage|"public,/.test(
         readFileSync(path.join(root, "server/routes", f), "utf8"),
       ),
     );
-    expect(users).toEqual(["public.ts"]);
-    const publicSrc = readFileSync(path.join(root, "server/routes/public.ts"), "utf8");
-    // The public router must never look at who is asking.
-    expect(publicSrc).not.toMatch(/\bme\(|optionalUser|getSession|headers\.cookie|authorization/i);
+    expect(users).toEqual(["public.ts", "sitemap.ts"]);
+    for (const file of users) {
+      const src = readFileSync(path.join(root, "server/routes", file), "utf8");
+      // A cached response must never depend on who is asking.
+      expect(src, file).not.toMatch(
+        /\bme\(|optionalUser|getSession|headers\.cookie|authorization/i,
+      );
+    }
   });
 });
 

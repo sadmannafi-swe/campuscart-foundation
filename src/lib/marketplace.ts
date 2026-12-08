@@ -1,13 +1,15 @@
 import { useSyncExternalStore } from "react";
+import { DEFAULT_MARKETPLACE } from "@shared/site";
 import { campuses } from "@/data/campuses";
 
 /**
  * The university marketplace the buyer is shopping in. Every catalogue,
  * chat and checkout request sends it, and the API enforces it server-side.
  * Today only DIU is live; marking another campus "live" in src/data/campuses.ts
- * makes it selectable without other code changes.
+ * makes it selectable without other code changes. The default, which search engines
+ * see, is in shared/site.ts: the sitemap lists its listings.
  */
-export const DEFAULT_MARKETPLACE = "diu";
+export { DEFAULT_MARKETPLACE };
 const STORAGE_KEY = "campuscart.marketplace";
 
 export const liveMarketplaces = (): string[] =>

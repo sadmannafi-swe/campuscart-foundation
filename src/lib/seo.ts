@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 // Relative imports only: src/lib/homeFirstPaint.ts uses this file at build time.
+import { SITE_ORIGIN } from "../../shared/site";
 import { brandAssets, HOME_HEADING } from "./brand";
 
 // Route head() functions are part of the app's first download, so this module stays
@@ -16,11 +17,11 @@ export interface PageHead {
 }
 
 /**
- * The public site. Canonical links and structured data name this address whichever one
- * served the page (a preview, localhost), so search engines credit a single site. With a
- * custom domain, change it here, in index.html (og:image) and in the SITE_URL setting.
+ * The public site (shared/site.ts). Canonical links and structured data name this address
+ * whichever one served the page (a preview, localhost), so search engines credit a single
+ * site.
  */
-export const SITE_ORIGIN = "https://campuscart-foundation.vercel.app";
+export { SITE_ORIGIN };
 
 /** The public address of a path on this site. */
 export const absoluteUrl = (path: string) => `${SITE_ORIGIN}${path}`;

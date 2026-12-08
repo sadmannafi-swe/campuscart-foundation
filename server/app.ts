@@ -28,6 +28,7 @@ import { reportsRouter } from "./routes/reports";
 import { searchRouter } from "./routes/search";
 import { adminPaymentsRouter, sellerPaymentsRouter } from "./routes/payments";
 import { followsRouter } from "./routes/follows";
+import { sitemap } from "./routes/sitemap";
 import { runBillingSweep } from "./lib/billing";
 import { logError } from "./lib/log";
 
@@ -88,7 +89,7 @@ export function createApp() {
     res.set("cache-control", STATIC_CDN_CACHE).json(UNIVERSITIES);
   });
 
-  app.use("/api", async (_req: Request, res: Response, next: NextFunction) => {
+  const requireDatabase = async (_req: Request, res: Response, next: NextFunction) => {
     if (!process.env["MONGODB_URI"]) {
       return res.status(503).json({ error: "Service is not configured yet (database missing)." });
     }
@@ -103,7 +104,11 @@ export function createApp() {
       logError("db", err, "ensureIndexes failed; serving the request anyway:");
     }
     return next();
-  });
+  };
+  app.use("/api", requireDatabase);
+
+  // For search engines: the public pages, from the database (server/routes/sitemap.ts).
+  app.get("/sitemap.xml", requireDatabase, sitemap);
 
   // Better Auth must see the raw body, so it is mounted before express.json().
   // Without e-mail there is no way to deliver a reset link. Say so plainly (for any
