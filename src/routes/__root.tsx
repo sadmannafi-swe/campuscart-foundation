@@ -9,6 +9,8 @@ import {
 } from "@tanstack/react-router";
 
 import { Toaster } from "@/components/ui/sonner";
+import { ConnectionNotice } from "@/components/common/ConnectionNotice";
+import { isConnectionError, isNetworkError } from "@/lib/api";
 import { AuthProvider } from "@/lib/auth";
 
 function NotFoundComponent() {
@@ -39,19 +41,25 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: ErrorComponentProps) {
   console.error(error);
   const router = useRouter();
+  const connection = isConnectionError(error);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          This page didn't load
+          {connection ? "Can't reach CampusCart" : "This page didn't load"}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Something went wrong on our end. You can try refreshing or head back home.
+          {connection
+            ? "Your connection dropped or is blocking the page. Check it, then try again."
+            : "Something went wrong on our end. You can try refreshing or head back home."}
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
+              // A browser remembers a code chunk that failed to download, so only a full
+              // reload fetches it again.
+              if (connection && !isNetworkError(error)) return window.location.reload();
               router.invalidate();
               reset();
             }}
@@ -96,6 +104,7 @@ function RootComponent() {
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <Outlet />
         <Toaster position="top-center" richColors />
+        <ConnectionNotice />
       </AuthProvider>
     </QueryClientProvider>
   );

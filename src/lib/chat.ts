@@ -3,7 +3,7 @@ import type {
   ChatConversation as ChatConversationT,
   ChatMessage as ChatMessageT,
 } from "@shared/types";
-import { api, ApiError, apiPost } from "@/lib/api";
+import { api, ApiError, apiPost, isNetworkError } from "@/lib/api";
 
 export type ChatConversation = ChatConversationT;
 export type ChatMessage = ChatMessageT;
@@ -69,7 +69,8 @@ export function useConversation(conversationId: string | undefined, userId?: str
   return useQuery({
     queryKey: ["chat-conversation", conversationId, userId],
     enabled: !!conversationId,
-    retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 2,
+    retry: (count, err) =>
+      (isNetworkError(err) || !(err instanceof ApiError && err.status < 500)) && count < 2,
     queryFn: async () => {
       try {
         return await api<ChatConversation>(`/chat/conversations/${conversationId}`);

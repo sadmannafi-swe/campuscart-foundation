@@ -217,7 +217,8 @@ function ProductsPage() {
                   ? activeCategory.name
                   : "All products"}
             </h1>
-            {scope === "marketplace" && (
+            {/* No count when the listings failed to load: "0 found" would be wrong. */}
+            {scope === "marketplace" && !(catalog.isError && catalog.products.length === 0) && (
               <p className="mt-0.5 text-sm text-muted-foreground" aria-live="polite">
                 {catalog.isLoading
                   ? "Searching…"

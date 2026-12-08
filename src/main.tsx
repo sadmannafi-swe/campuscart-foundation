@@ -3,12 +3,13 @@ import { createRoot } from "react-dom/client";
 import { QueryClient } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
+import { retryQuery } from "./lib/api";
 import { FIRST_PAINT_ATTR } from "./lib/firstPaintFlag";
 import { watchHeadDefaults } from "./lib/headDefaults";
 import "./styles.css";
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true } },
+  defaultOptions: { queries: { retry: retryQuery, refetchOnWindowFocus: true } },
 });
 
 const router = createRouter({
