@@ -274,16 +274,16 @@ Notes from Phase 3:
 
 ## 5. SEO
 
-| ID   | Finding                                                                                                                                              | Status                                        |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| E-01 | Live product pages render `noindex` and a generic title (the page only knows the sample catalogue at head time)                                      | UNVERIFIED (Phase 4)                          |
-| E-02 | Store pages have a generic title                                                                                                                     | UNVERIFIED (Phase 4)                          |
-| E-03 | No canonical tags, no JSON-LD                                                                                                                        | UNVERIFIED (Phase 4)                          |
-| E-04 | `/sitemap.xml` returns the app shell; `robots.txt` has no `Sitemap:` line                                                                            | UNVERIFIED (Phase 4)                          |
-| E-05 | Unknown URLs return HTTP 200 (soft 404). This includes `/index.html` and `/diu.html`, the files behind `/` and `/diu`, which show the app's 404 page | UNVERIFIED (Phase 4)                          |
-| E-06 | `/diu` has no `<h1>`                                                                                                                                 | UNVERIFIED (Phase 4)                          |
-| E-07 | `/` redirects to `/diu` in the browser only                                                                                                          | UNVERIFIED (Phase 4)                          |
-| E-08 | Search Console / Bing Webmaster setup **(owner)**                                                                                                    | NEEDS MANUAL ACTION (instructions in Phase 4) |
+| ID   | Finding                                                                                                                                              | Status                                            |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| E-01 | Live product pages render `noindex` and a generic title (the page only knows the sample catalogue at head time)                                      | DONE (server-rendered product heads, docs/SEO.md) |
+| E-02 | Store pages have a generic title                                                                                                                     | DONE (server-rendered store heads)                |
+| E-03 | No canonical tags, no JSON-LD                                                                                                                        | DONE (canonical + JSON-LD)                        |
+| E-04 | `/sitemap.xml` returns the app shell; `robots.txt` has no `Sitemap:` line                                                                            | DONE (API sitemap, split index)                   |
+| E-05 | Unknown URLs return HTTP 200 (soft 404). This includes `/index.html` and `/diu.html`, the files behind `/` and `/diu`, which show the app's 404 page | DONE (edge 404 + API 404s)                        |
+| E-06 | `/diu` has no `<h1>`                                                                                                                                 | DONE (h1 on /diu)                                 |
+| E-07 | `/` redirects to `/diu` in the browser only                                                                                                          | DONE (edge 308)                                   |
+| E-08 | Search Console / Bing Webmaster setup **(owner)**                                                                                                    | NEEDS MANUAL ACTION (docs/SEO.md §12)             |
 
 ---
 
