@@ -297,7 +297,7 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
       `<url><loc>${SITE_ORIGIN}/stores/${S.beta}</loc><lastmod>${day(6).toISOString()}</lastmod></url>`,
     );
     // Only addresses: no seller, owner or contact details.
-    expect(r.text).not.toMatch(/seller-|user-|owner-|01700000000|Private street/);
+    expect(r.text).not.toMatch(/seller-(?!rules<)|user-|owner-|01700000000|Private street/);
     for (const gone of [U.sold, U.hiddenUsed, U.nsuUsed, R.rented, R.hiddenRoom])
       expect(r.text).not.toContain(gone._id);
   });

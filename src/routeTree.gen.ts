@@ -20,12 +20,16 @@ import { Route as ChatRouteImport } from './routes/chat'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as ComplaintsRouteImport } from './routes/complaints'
 import { Route as DiuRouteImport } from './routes/diu'
+import { Route as HelpRouteImport } from './routes/help'
 import { Route as NewArrivalsRouteImport } from './routes/new-arrivals'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OffersRouteImport } from './routes/offers'
 import { Route as OrderConfirmationRouteImport } from './routes/order-confirmation'
 import { Route as OrdersRouteImport } from './routes/orders'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as SellerRulesRouteImport } from './routes/seller-rules'
+import { Route as TermsRouteImport } from './routes/terms'
 import { Route as AccountBashaRouteImport } from './routes/account_.basha'
 import { Route as AccountBloodRouteImport } from './routes/account_.blood'
 import { Route as AccountPreownedRouteImport } from './routes/account_.preowned'
@@ -137,6 +141,11 @@ const DiuRoute = DiuRouteImport.update({
   path: '/diu',
   getParentRoute: () => rootRouteImport,
 } as any)
+const HelpRoute = HelpRouteImport.update({
+  id: '/help',
+  path: '/help',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const NewArrivalsRoute = NewArrivalsRouteImport.update({
   id: '/new-arrivals',
   path: '/new-arrivals',
@@ -162,9 +171,24 @@ const OrdersRoute = OrdersRouteImport.update({
   path: '/orders',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SellerRulesRoute = SellerRulesRouteImport.update({
+  id: '/seller-rules',
+  path: '/seller-rules',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AccountBashaRoute = AccountBashaRouteImport.update({
@@ -463,12 +487,16 @@ export interface FileRoutesByFullPath {
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
+  '/help': typeof HelpRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
   '/offers': typeof OffersRoute
   '/order-confirmation': typeof OrderConfirmationRoute
   '/orders': typeof OrdersRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/seller-rules': typeof SellerRulesRoute
+  '/terms': typeof TermsRoute
   '/account/basha': typeof AccountBashaRoute
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
@@ -537,12 +565,16 @@ export interface FileRoutesByTo {
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
+  '/help': typeof HelpRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
   '/offers': typeof OffersRoute
   '/order-confirmation': typeof OrderConfirmationRoute
   '/orders': typeof OrdersRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/seller-rules': typeof SellerRulesRoute
+  '/terms': typeof TermsRoute
   '/account/basha': typeof AccountBashaRoute
   '/account/blood': typeof AccountBloodRoute
   '/account/preowned': typeof AccountPreownedRoute
@@ -611,12 +643,16 @@ export interface FileRoutesById {
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
+  '/help': typeof HelpRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
   '/offers': typeof OffersRoute
   '/order-confirmation': typeof OrderConfirmationRoute
   '/orders': typeof OrdersRoute
+  '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/seller-rules': typeof SellerRulesRoute
+  '/terms': typeof TermsRoute
   '/account_/basha': typeof AccountBashaRoute
   '/account_/blood': typeof AccountBloodRoute
   '/account_/preowned': typeof AccountPreownedRoute
@@ -687,12 +723,16 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/complaints'
     | '/diu'
+    | '/help'
     | '/new-arrivals'
     | '/notifications'
     | '/offers'
     | '/order-confirmation'
     | '/orders'
+    | '/privacy'
     | '/reset-password'
+    | '/seller-rules'
+    | '/terms'
     | '/account/basha'
     | '/account/blood'
     | '/account/preowned'
@@ -761,12 +801,16 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/complaints'
     | '/diu'
+    | '/help'
     | '/new-arrivals'
     | '/notifications'
     | '/offers'
     | '/order-confirmation'
     | '/orders'
+    | '/privacy'
     | '/reset-password'
+    | '/seller-rules'
+    | '/terms'
     | '/account/basha'
     | '/account/blood'
     | '/account/preowned'
@@ -834,12 +878,16 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/complaints'
     | '/diu'
+    | '/help'
     | '/new-arrivals'
     | '/notifications'
     | '/offers'
     | '/order-confirmation'
     | '/orders'
+    | '/privacy'
     | '/reset-password'
+    | '/seller-rules'
+    | '/terms'
     | '/account_/basha'
     | '/account_/blood'
     | '/account_/preowned'
@@ -909,12 +957,16 @@ export interface RootRouteChildren {
   CheckoutRoute: typeof CheckoutRoute
   ComplaintsRoute: typeof ComplaintsRoute
   DiuRoute: typeof DiuRoute
+  HelpRoute: typeof HelpRoute
   NewArrivalsRoute: typeof NewArrivalsRoute
   NotificationsRoute: typeof NotificationsRoute
   OffersRoute: typeof OffersRoute
   OrderConfirmationRoute: typeof OrderConfirmationRoute
   OrdersRoute: typeof OrdersRoute
+  PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  SellerRulesRoute: typeof SellerRulesRoute
+  TermsRoute: typeof TermsRoute
   AccountBashaRoute: typeof AccountBashaRoute
   AccountBloodRoute: typeof AccountBloodRoute
   AccountPreownedRoute: typeof AccountPreownedRoute
@@ -1034,6 +1086,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DiuRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/help': {
+      id: '/help'
+      path: '/help'
+      fullPath: '/help'
+      preLoaderRoute: typeof HelpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/new-arrivals': {
       id: '/new-arrivals'
       path: '/new-arrivals'
@@ -1069,11 +1128,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrdersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/reset-password': {
       id: '/reset-password'
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/seller-rules': {
+      id: '/seller-rules'
+      path: '/seller-rules'
+      fullPath: '/seller-rules'
+      preLoaderRoute: typeof SellerRulesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/account_/basha': {
@@ -1529,12 +1609,16 @@ const rootRouteChildren: RootRouteChildren = {
   CheckoutRoute: CheckoutRoute,
   ComplaintsRoute: ComplaintsRoute,
   DiuRoute: DiuRoute,
+  HelpRoute: HelpRoute,
   NewArrivalsRoute: NewArrivalsRoute,
   NotificationsRoute: NotificationsRoute,
   OffersRoute: OffersRoute,
   OrderConfirmationRoute: OrderConfirmationRoute,
   OrdersRoute: OrdersRoute,
+  PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  SellerRulesRoute: SellerRulesRoute,
+  TermsRoute: TermsRoute,
   AccountBashaRoute: AccountBashaRoute,
   AccountBloodRoute: AccountBloodRoute,
   AccountPreownedRoute: AccountPreownedRoute,

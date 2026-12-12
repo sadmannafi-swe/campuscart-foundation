@@ -216,6 +216,30 @@ export const STATIC_SEO: Readonly<Record<string, PageSeo>> = {
       "CampusCart is open at Daffodil International University (DIU). Marketplaces for NSU, BRAC University, University of Dhaka and East West University are planned.",
     path: "/universities",
   },
+  "/help": {
+    title: "Help and Contact | DIU CampusCart",
+    description:
+      "How to order, pay sellers by cash, bKash or Nagad, report a problem, open a student store and contact CampusCart support.",
+    path: "/help",
+  },
+  "/seller-rules": {
+    title: "Seller Rules — Selling on DIU CampusCart",
+    description:
+      "Who can open a store on CampusCart, listing rules, items you can't sell, orders and delivery, the monthly platform fee and how reports are handled.",
+    path: "/seller-rules",
+  },
+  "/privacy": {
+    title: "Privacy Policy | DIU CampusCart",
+    description:
+      "What CampusCart collects, why, who can see it, the services we use, cookies, and how to delete your account.",
+    path: "/privacy",
+  },
+  "/terms": {
+    title: "Terms of Use | DIU CampusCart",
+    description:
+      "The rules for using CampusCart, the DIU student marketplace: accounts, buying, selling, community listings and what is not allowed.",
+    path: "/terms",
+  },
 };
 
 // ---- Universities ----------------------------------------------------------------

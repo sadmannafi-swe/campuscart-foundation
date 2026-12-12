@@ -23,12 +23,21 @@ const columns = [
       { label: "Cart", to: "/cart" as const },
     ],
   },
+  {
+    title: "Help & policies",
+    links: [
+      { label: "Help & contact", to: "/help" as const },
+      { label: "Seller rules", to: "/seller-rules" as const },
+      { label: "Privacy policy", to: "/privacy" as const },
+      { label: "Terms of use", to: "/terms" as const },
+    ],
+  },
 ];
 
 export function Footer() {
   return (
     <footer className="relative mt-16 overflow-hidden bg-ink text-ink-foreground">
-      <div className="container-page grid gap-8 py-10 sm:grid-cols-[minmax(0,1.4fr)_1fr_1fr]">
+      <div className="container-page grid gap-8 py-10 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_1fr_1fr_1fr]">
         <div className="space-y-4">
           <Wordmark campus="DIU" className="[&_span]:!text-ink-foreground" />
           <p className="max-w-xs text-sm text-ink-foreground/65">
