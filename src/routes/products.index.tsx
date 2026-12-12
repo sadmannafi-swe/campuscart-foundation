@@ -5,7 +5,6 @@ import { SlidersHorizontal, X } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
-import { SearchBar } from "@/components/layout/SearchBar";
 import { CatalogResults } from "@/components/commerce/CatalogResults";
 import { EmptyState } from "@/components/common/StateBlocks";
 import { CategoryIcon } from "@/components/common/CategoryIcon";
@@ -201,11 +200,6 @@ function ProductsPage() {
             { label: "Search", to: "/products" },
             ...(activeCategory ? [{ label: activeCategory.name }] : []),
           ]}
-        />
-
-        <SearchBar
-          defaultValue={search.q ?? ""}
-          placeholder="Search products, stores or categories"
         />
 
         <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">

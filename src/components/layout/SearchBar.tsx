@@ -141,6 +141,11 @@ export function SearchBar({
     setRecents(readRecents());
   }, []);
 
+  // Another search in the address (Back, Forward, a link) shows in the box too.
+  useEffect(() => {
+    setValue(defaultValue);
+  }, [defaultValue]);
+
   useEffect(() => {
     if (!open) return;
     function onPointerDown(event: MouseEvent | TouchEvent) {

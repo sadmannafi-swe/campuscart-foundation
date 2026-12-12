@@ -1,6 +1,6 @@
 import { useCart } from "@/lib/cart";
 import { useId, useState, type CSSProperties, type ReactNode } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Bell,
   ChevronDown,
@@ -71,6 +71,9 @@ export function Header() {
   const { data: buyerNotes = [] } = useNotifications(user?.id, "buyer");
   const unreadNotes = buyerNotes.filter((n) => !n.read_at).length;
   const navigate = useNavigate();
+  // On the results page the header bar is the page's search box: it shows the query.
+  const currentQuery =
+    useSearch({ from: "/products/", shouldThrow: false, select: (s) => s.q }) ?? "";
 
   return (
     <header style={{ viewTransitionName: "site-header" }} className={HEADER_CLASS}>
@@ -79,7 +82,7 @@ export function Header() {
           <Logo size="sm" className="lg:h-10" />
 
           <div className="hidden min-w-0 lg:block">
-            <SearchBar />
+            <SearchBar defaultValue={currentQuery} />
           </div>
 
           <div className="flex items-center justify-end gap-1">
@@ -314,6 +317,7 @@ export function Header() {
         <div className={HEADER_SEARCH_ROW_CLASS}>
           <SearchBar
             placeholder="Search products, stores..."
+            defaultValue={currentQuery}
             autoFocus={mobileSearchOpen}
             onSubmitted={() => setMobileSearchOpen(false)}
           />

@@ -278,8 +278,8 @@ function Wizard({
   const imageCount = keptImages.length + files.length;
   const categoryIcon = categories.find((c) => c.slug === category)?.icon ?? "Tag";
 
-  return (
-    <div ref={top} className="scroll-mt-20 pb-28 lg:pb-6">
+  const form = (
+    <div ref={top} className="scroll-mt-20 pb-28 lg:pb-0">
       {/* progress */}
       <nav aria-label="Steps" className="mb-5">
         <ol className="grid grid-cols-4 gap-1.5">
@@ -621,9 +621,17 @@ function Wizard({
           </div>
         )}
       </div>
+    </div>
+  );
 
-      {/* actions: pinned above the seller bottom bar on phones */}
-      <div className="fixed inset-x-0 bottom-[calc(3.5rem+1px)] z-30 border-t border-border bg-background/95 px-4 py-3 backdrop-blur lg:static lg:mt-6 lg:border-0 lg:bg-transparent lg:p-0">
+  return (
+    <>
+      {form}
+
+      {/* actions: pinned above the seller bottom bar on phones. Kept beside the form, not
+          in it: the seller page's rise-in animation leaves a transform on the form, and a
+          transformed ancestor, not the screen, would then be what the bar is fixed to. */}
+      <div className="fixed inset-x-0 bottom-[calc(3.5rem+1px)] z-30 border-t border-border bg-background/95 px-4 py-3 backdrop-blur lg:static lg:my-6 lg:border-0 lg:bg-transparent lg:p-0">
         <div className="mx-auto flex max-w-xl gap-2 lg:max-w-none">
           {step > 0 && (
             <Button
@@ -656,7 +664,7 @@ function Wizard({
           )}
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
