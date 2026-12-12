@@ -1,5 +1,6 @@
 import type { UploadKind, UploadSignature } from "@shared/types";
 import { apiPost } from "@/lib/api";
+import { cloudThumb } from "@shared/images";
 
 const MAX_BYTES = 8 * 1024 * 1024;
 
@@ -38,8 +39,5 @@ export async function uploadImage(file: File, kind: UploadKind): Promise<string>
 
 /** Smaller delivery URL for thumbnails (Cloudinary on-the-fly transform). */
 export function thumbUrl(url: string | null | undefined, width = 400): string | null {
-  if (!url) return null;
-  return url.includes("/image/upload/")
-    ? url.replace("/image/upload/", `/image/upload/c_limit,w_${width},q_auto,f_auto/`)
-    : url;
+  return url ? cloudThumb(url, width) : null;
 }

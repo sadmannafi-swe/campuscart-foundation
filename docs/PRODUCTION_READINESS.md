@@ -1,7 +1,9 @@
 # CampusCart — Production readiness tracker
 
-This is the single place that records what is ready, what was fixed and what still
-needs a person. It is updated with every batch of work.
+This records the history of what was found, fixed and decided. For the current state
+before launch (what is done, what only the owner can do), read
+[`LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md) first: several rows below were written
+before later deploys and are kept as a record.
 
 |                 |                                                                               |
 | --------------- | ----------------------------------------------------------------------------- |

@@ -37,6 +37,7 @@ import { useMarketplace } from "@/lib/marketplace";
 import { useTilt } from "@/lib/motion";
 import { useRefreshModules } from "@/lib/modules";
 import { cn } from "@/lib/utils";
+import { cloudSrcSet, cloudThumb, CARD_WIDTHS, WIDE_CARD_SIZES } from "@shared/images";
 
 export const FACILITY_META: Record<BashaFacilityKey, { label: string; icon: LucideIcon }> = {
   attached_bathroom: { label: "Attached bathroom", icon: Bath },
@@ -52,7 +53,16 @@ export const FACILITY_META: Record<BashaFacilityKey, { label: string; icon: Luci
 export const universityShort = (slug: string) =>
   UNIVERSITIES.find((u) => u.slug === slug)?.short_name ?? slug.toUpperCase();
 
-export function BashaCard({ l, className }: { l: BashaListing; className?: string }) {
+export function BashaCard({
+  l,
+  className,
+  priority,
+}: {
+  l: BashaListing;
+  className?: string;
+  /** As on ProductCard: "eager" for the first screenful, "high" for the likely LCP. */
+  priority?: "eager" | "high" | undefined;
+}) {
   const tilt = useTilt<HTMLElement>(4);
   const on = (Object.keys(FACILITY_META) as BashaFacilityKey[]).filter((k) => l.facilities[k]);
   return (
@@ -66,9 +76,12 @@ export function BashaCard({ l, className }: { l: BashaListing; className?: strin
       <div className="relative aspect-[16/10] overflow-hidden bg-basha-soft">
         {l.images[0] ? (
           <img
-            src={l.images[0]}
+            src={cloudThumb(l.images[0], 800)}
+            srcSet={cloudSrcSet(l.images[0], CARD_WIDTHS)}
+            sizes={WIDE_CARD_SIZES}
             alt={l.title}
-            loading="lazy"
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority === "high" ? "high" : undefined}
             className="size-full object-cover transition-transform duration-700 ease-[var(--ease-bloom)] group-hover:scale-[1.04]"
           />
         ) : (

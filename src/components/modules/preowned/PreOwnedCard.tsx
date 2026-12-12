@@ -4,14 +4,18 @@ import { PREOWNED_CONDITION_LABELS, type PreOwnedListing } from "@shared/types";
 import { formatPrice } from "@/lib/format";
 import { useTilt } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { CARD_SIZES, CARD_WIDTHS, cloudSrcSet, cloudThumb } from "@shared/images";
 
 /** Pre-Owned listing card: photo, price, condition, location, seller, availability. */
 export function PreOwnedCard({
   listing,
   className,
+  priority,
 }: {
   listing: PreOwnedListing;
   className?: string;
+  /** As on ProductCard: "eager" for the first screenful, "high" for the likely LCP. */
+  priority?: "eager" | "high" | undefined;
 }) {
   const tilt = useTilt<HTMLElement>(4);
   const sold = listing.status === "sold";
@@ -26,9 +30,12 @@ export function PreOwnedCard({
       <div className="relative aspect-4/3 overflow-hidden bg-preowned-soft">
         {listing.images[0] ? (
           <img
-            src={listing.images[0]}
+            src={cloudThumb(listing.images[0], 640)}
+            srcSet={cloudSrcSet(listing.images[0], CARD_WIDTHS)}
+            sizes={CARD_SIZES}
             alt={listing.title}
-            loading="lazy"
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority === "high" ? "high" : undefined}
             className={cn(
               "size-full object-cover transition-transform duration-700 ease-[var(--ease-bloom)] group-hover:scale-[1.04]",
               sold && "grayscale",

@@ -29,7 +29,7 @@ export function CatalogResults({ catalog, empty }: { catalog: CatalogView; empty
         className={cn("transition-opacity", catalog.isRefreshing && "opacity-60")}
         aria-busy={catalog.isRefreshing}
       >
-        <ProductGrid products={catalog.products} />
+        <ProductGrid products={catalog.products} priorityCount={4} />
       </div>
       <LoadMoreButton
         shown={catalog.products.length}

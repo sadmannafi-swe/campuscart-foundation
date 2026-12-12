@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { useImageFallback } from "@/lib/useImageFallback";
 import { cart } from "@/lib/cart";
 import { flyToCart, useTilt } from "@/lib/motion";
+import { CARD_SIZES, CARD_WIDTHS, cloudSrcSet } from "@shared/images";
 
 /** Each category gets one quiet tint, so a photo-less listing still reads at a glance. */
 const categoryTint: Record<string, string> = {
@@ -24,7 +25,19 @@ const categoryTint: Record<string, string> = {
   hostel: "bg-secondary text-muted-foreground",
 };
 
-export function ProductCard({ product, className }: { product: Product; className?: string }) {
+/**
+ * `priority`: "eager" loads the photo right away (cards in the first screenful), "high"
+ * also moves it ahead of other downloads (the first one or two, the likely LCP).
+ */
+export function ProductCard({
+  product,
+  className,
+  priority,
+}: {
+  product: Product;
+  className?: string;
+  priority?: "eager" | "high" | undefined;
+}) {
   const store = getStoreById(product.storeId);
   const category = categories.find((c) => c.slug === product.categorySlug);
   const discount = discountPercent(product.price, product.originalPrice);
@@ -64,8 +77,11 @@ export function ProductCard({ product, className }: { product: Product; classNam
         {img.showImage ? (
           <img
             src={product.image}
+            srcSet={cloudSrcSet(product.imagePath, CARD_WIDTHS)}
+            sizes={CARD_SIZES}
             alt={product.name}
-            loading="lazy"
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority === "high" ? "high" : undefined}
             onError={img.onError}
             className="size-full object-cover transition-transform duration-700 ease-[var(--ease-bloom)] group-hover:scale-[1.04]"
           />

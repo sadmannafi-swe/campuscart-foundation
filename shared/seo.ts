@@ -14,6 +14,13 @@ import {
   productCategoryLabel,
   productCategoryName,
 } from "./catalog";
+import {
+  cloudSrcSet,
+  cloudThumb,
+  PRODUCT_PHOTO_FALLBACK,
+  PRODUCT_PHOTO_SIZES,
+  PRODUCT_PHOTO_WIDTHS,
+} from "./images";
 import { DEFAULT_MARKETPLACE, SITE_ORIGIN } from "./site";
 import { UNIVERSITIES, universityBySlug, type University } from "./universities";
 
@@ -35,6 +42,11 @@ export interface PageSeo {
   noindex?: boolean;
   ogType?: "website" | "product";
   jsonLd?: Record<string, unknown>[];
+  /**
+   * The page's main photo, fetched with the HTML instead of after the app starts. Must
+   * name the same files as the page's <img> (src, srcset, sizes) or it's downloaded twice.
+   */
+  preloadImage?: { src: string; srcSet?: string; sizes?: string } | undefined;
 }
 
 /** The public address of a path on this site. */
@@ -440,6 +452,7 @@ export function productSeo(p: ProductSeoInput): PageSeo {
     description,
     path,
     image: publicImage(p.images?.[0] ?? p.image),
+    preloadImage: productPhotoPreload(p.images?.[0] ?? p.image),
     ogType: "product",
     jsonLd: [
       productJsonLd(p),
@@ -449,6 +462,17 @@ export function productSeo(p: ProductSeoInput): PageSeo {
         { name: p.name, path },
       ]),
     ],
+  };
+}
+
+/** The preload for a product page's main photo: Cloudinary uploads only. */
+function productPhotoPreload(src: string | null | undefined): PageSeo["preloadImage"] {
+  const srcSet = cloudSrcSet(src, PRODUCT_PHOTO_WIDTHS);
+  if (!src || !srcSet) return undefined;
+  return {
+    src: cloudThumb(src, PRODUCT_PHOTO_FALLBACK),
+    srcSet,
+    sizes: PRODUCT_PHOTO_SIZES,
   };
 }
 
@@ -667,7 +691,20 @@ export function seoHeadTags(seo: PageSeo, mark = "data-head-default"): string {
     ...(seo.jsonLd ?? []).map(
       (data) => `<script type="application/ld+json" ${mark}>${scriptJson(data)}</script>`,
     ),
+    ...(seo.preloadImage ? [preloadTag(seo.preloadImage, mark)] : []),
   ].join("");
+}
+
+function preloadTag(img: NonNullable<PageSeo["preloadImage"]>, mark: string): string {
+  const attrs = [
+    `rel="preload"`,
+    `as="image"`,
+    `href="${esc(img.src)}"`,
+    ...(img.srcSet ? [`imagesrcset="${esc(img.srcSet)}"`] : []),
+    ...(img.sizes ? [`imagesizes="${esc(img.sizes)}"`] : []),
+    `fetchpriority="high"`,
+  ];
+  return `<link ${attrs.join(" ")} ${mark}>`;
 }
 
 /** Tags index.html marks as defaults (title, description, social tags). */

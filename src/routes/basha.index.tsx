@@ -276,7 +276,11 @@ function BashaBrowse() {
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {listings.map((l, i) => (
                   <Reveal key={l.id} delay={(i % 3) * 70} className="h-full">
-                    <BashaCard l={l} className="h-full" />
+                    <BashaCard
+                      l={l}
+                      className="h-full"
+                      priority={i < 1 ? "high" : i < 3 ? "eager" : undefined}
+                    />
                   </Reveal>
                 ))}
               </div>

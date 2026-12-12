@@ -10,6 +10,13 @@ import { MongoClient } from "mongodb";
 import { productSlug } from "../shared/catalog";
 import { SITE_ORIGIN } from "../shared/site";
 import { scriptJson, withPageSeo } from "../shared/seo";
+import {
+  cloudSrcSet,
+  cloudThumb,
+  PRODUCT_PHOTO_FALLBACK,
+  PRODUCT_PHOTO_SIZES,
+  PRODUCT_PHOTO_WIDTHS,
+} from "../shared/images";
 import type { BashaDoc, PreOwnedDoc, ProductDoc, StoreDoc } from "./lib/db";
 import { setSpaShell } from "./lib/spaShell";
 import { SEO_MISSING_CACHE, SEO_PAGE_CACHE } from "./routes/seoPages";
@@ -210,6 +217,18 @@ describe.skipIf(!MONGO)("listing and store pages", () => {
     expect(ld).not.toHaveProperty("aggregateRating");
     expect(crumbs).toMatchObject({ "@type": "BreadcrumbList" });
     expect(r.text).not.toMatch(PRIVATE);
+  });
+
+  it("starts the listing's main photo with the HTML, the same copies the page shows", async () => {
+    const r = await request(app).get(`/products/${productSlug(laptop.name, laptop._id)}`);
+    const links = [...r.text.matchAll(/<link rel="preload" as="image"[^>]*>/g)].map((m) => m[0]);
+    expect(links).toHaveLength(1);
+    const attr = (name: string) => links[0]!.match(new RegExp(`${name}="([^"]*)"`))?.[1];
+    const photo = laptop.images[0]!;
+    expect(attr("href")).toBe(cloudThumb(photo, PRODUCT_PHOTO_FALLBACK));
+    expect(attr("imagesrcset")).toBe(cloudSrcSet(photo, PRODUCT_PHOTO_WIDTHS));
+    expect(attr("imagesizes")).toBe(PRODUCT_PHOTO_SIZES);
+    expect(attr("fetchpriority")).toBe("high");
   });
 
   it("moves a renamed listing's old address to its current one", async () => {

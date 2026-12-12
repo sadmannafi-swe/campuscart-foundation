@@ -51,6 +51,7 @@ import {
 } from "@/data/marketplace";
 import { useMarketplace } from "@/lib/marketplace";
 import { useImageFallback } from "@/lib/useImageFallback";
+import { cloudSrcSet, PRODUCT_PHOTO_SIZES, PRODUCT_PHOTO_WIDTHS } from "@shared/images";
 
 export const Route = createFileRoute("/products/$productSlug")({
   loader: async ({ params, context }) => {
@@ -186,7 +187,10 @@ function LiveProductDetails({ slug }: { slug: string }) {
               {img.showImage ? (
                 <img
                   src={product.image}
+                  srcSet={cloudSrcSet(product.imagePath, PRODUCT_PHOTO_WIDTHS)}
+                  sizes={PRODUCT_PHOTO_SIZES}
                   alt={product.name}
+                  fetchPriority="high"
                   className="size-full object-cover"
                   onError={img.onError}
                 />

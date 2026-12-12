@@ -267,7 +267,11 @@ function PreOwnedBrowse() {
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
                 {listings.map((l, i) => (
                   <Reveal key={l.id} delay={(i % 5) * 60} className="h-full">
-                    <PreOwnedCard listing={l} className="h-full" />
+                    <PreOwnedCard
+                      listing={l}
+                      className="h-full"
+                      priority={i < 2 ? "high" : i < 4 ? "eager" : undefined}
+                    />
                   </Reveal>
                 ))}
               </div>
