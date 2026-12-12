@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { canonical } from "@/lib/seo";
+import { staticHead } from "@/lib/seo";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
@@ -8,18 +8,7 @@ import { CatalogResults } from "@/components/commerce/CatalogResults";
 import { useCatalog } from "@/lib/liveCatalog";
 
 export const Route = createFileRoute("/offers")({
-  head: () => ({
-    meta: [
-      { title: "Student Offers — DIU CampusCart" },
-      {
-        name: "description",
-        content: "Discounted textbooks, gadgets and hostel kits from verified DIU campus stores.",
-      },
-      { property: "og:title", content: "Student Offers — DIU CampusCart" },
-      { property: "og:description", content: "Live discounts from verified DIU campus stores." },
-    ],
-    links: [canonical("/offers")],
-  }),
+  head: () => staticHead("/offers"),
   component: OffersPage,
 });
 

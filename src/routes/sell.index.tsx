@@ -1,28 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { canonical } from "@/lib/seo";
+import { staticHead } from "@/lib/seo";
 import { ChevronRight, Store, UserPlus } from "lucide-react";
 import { brandAssets } from "@/lib/brand";
 import { BrandImage } from "@/components/brand/BrandImage";
 
 export const Route = createFileRoute("/sell/")({
-  head: () => ({
-    meta: [
-      { title: "Sell on CampusCart — Seller Account" },
-      {
-        name: "description",
-        content:
-          "Create your CampusCart seller account, open a store in your university marketplace and start selling to students.",
-      },
-      { property: "og:title", content: "Sell on CampusCart — Seller Account" },
-      {
-        property: "og:description",
-        content: "Open a verified student store inside your university marketplace on CampusCart.",
-      },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-    ],
-    links: [canonical("/sell")],
-  }),
+  head: () => staticHead("/sell"),
   component: SellerEntry,
 });
 

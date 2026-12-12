@@ -10,7 +10,7 @@ import {
 
 export interface Crumb {
   label: string;
-  to?: "/" | "/products" | "/stores" | "/categories";
+  to?: "/" | "/products" | "/stores" | "/categories" | "/universities";
 }
 
 export function PageBreadcrumb({ items }: { items: Crumb[] }) {

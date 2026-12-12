@@ -13,7 +13,9 @@ import { productSlug } from "../shared/catalog";
 import { vercelRoutes } from "../scripts/routes.mjs";
 import { SITE_ORIGIN } from "../shared/site";
 import type { ProductDoc, StoreDoc } from "./lib/db";
-import { SITEMAP_CACHE, SITEMAP_PAGES, sitemapXml } from "./routes/sitemap";
+import { SITEMAP_CACHE, SITEMAP_PAGES, sitemapIndexXml, sitemapXml } from "./routes/sitemap";
+import { STATIC_SEO, universitySeo } from "../shared/seo";
+import type { BashaDoc, PreOwnedDoc } from "./lib/db";
 
 const MONGO = process.env["TEST_MONGODB_URI"];
 
@@ -47,23 +49,39 @@ describe("sitemap document", () => {
     expect(xml).toContain("<loc>https://example.test/a?b=1&amp;c=&lt;d&gt;&quot;&apos;</loc>");
   });
 
-  it("lists public pages that name themselves as canonical and are not noindex", () => {
-    const sources = [
-      ...readdirSync("src/routes").map((f) => `src/routes/${f}`),
-      "src/lib/seo.ts",
-    ].map((file) => ({
-      file,
-      // seo.ts defines NOINDEX for the pages that use it (and holds the home page's head).
-      text: readFileSync(file, "utf8").replace(/^export const NOINDEX\b.*$/m, ""),
-    }));
+  it("lists fixed pages that are indexable and that the app renders with the same head", () => {
+    const routes = readdirSync("src/routes").map((f) => readFileSync(`src/routes/${f}`, "utf8"));
     for (const path of SITEMAP_PAGES) {
-      const page = sources.filter((s) => s.text.includes(`canonical("${path}")`));
+      if (path === "/diu") continue;
+      if (path.startsWith("/universities/")) {
+        const seo = universitySeo(path.split("/")[2]!)!;
+        expect(seo.noindex, path).toBeFalsy();
+        expect(seo.path, path).toBe(path);
+        continue;
+      }
+      const seo = STATIC_SEO[path]!;
+      expect(seo, path).toBeDefined();
+      expect(seo.noindex, path).toBeFalsy();
+      expect(seo.path, path).toBe(path);
       expect(
-        page.map((p) => p.file),
+        routes.filter((r) => r.includes(`staticHead("${path}")`)),
         path,
       ).toHaveLength(1);
-      expect(page[0]!.text, path).not.toMatch(/NOINDEX|noindex/);
     }
+    // Universities that aren't open stay out.
+    expect(SITEMAP_PAGES).not.toContain("/universities/nsu");
+  });
+});
+
+describe("sitemap index", () => {
+  it("lists each file of a sitemap too large for one", () => {
+    expect(sitemapIndexXml(2, "https://example.test")).toBe(
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+        "<sitemap><loc>https://example.test/sitemap-1.xml</loc></sitemap>\n" +
+        "<sitemap><loc>https://example.test/sitemap-2.xml</loc></sitemap>\n" +
+        "</sitemapindex>\n",
+    );
   });
 });
 
@@ -89,12 +107,15 @@ describe("robots.txt and the site's address", () => {
 
   it("is routed to the API, before static files", () => {
     const routes = vercelRoutes("");
-    const at = routes.findIndex((r) => r.src === "^/sitemap\\.xml$");
-    expect(routes[at]).toEqual({ src: "^/sitemap\\.xml$", dest: "/api" });
+    const src = "^/sitemap(?:-[a-z0-9-]+)?\\.xml$";
+    const at = routes.findIndex((r) => r.src === src);
+    expect(routes[at]).toEqual({ src, dest: "/api" });
     expect(at).toBeGreaterThan(routes.findIndex((r) => r.src === "^/api(/.*)?$"));
     expect(at).toBeLessThan(routes.findIndex((r) => r.handle === "filesystem"));
-    expect(new RegExp("^/sitemap\\.xml$").test("/sitemap.xml")).toBe(true);
-    expect(new RegExp("^/sitemap\\.xml$").test("/sitemap-xml")).toBe(false);
+    for (const p of ["/sitemap.xml", "/sitemap-1.xml", "/sitemap-12.xml"])
+      expect(new RegExp(src).test(p), p).toBe(true);
+    for (const p of ["/sitemap-xml", "/sitemap.xml.gz", "/sitemap-/x.xml"])
+      expect(new RegExp(src).test(p), p).toBe(false);
   });
 });
 
@@ -163,6 +184,60 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
     otherCampus: product({ name: "North Item", store_id: S.north, university_slug: "nsu" }),
   };
 
+  const used = (over: Partial<PreOwnedDoc>): PreOwnedDoc => ({
+    _id: randomUUID(),
+    owner_id: "owner-used",
+    university_slug: "diu",
+    title: "Casio fx-991EX",
+    description: "Works well",
+    category: "Electronics",
+    price: 1200,
+    original_price: null,
+    condition: "good",
+    images: [],
+    location: "DIU hall",
+    status: "available",
+    moderation: "visible",
+    sold_at: null,
+    created_at: day(3),
+    updated_at: day(7),
+    ...over,
+  });
+  const room = (over: Partial<BashaDoc>): BashaDoc => ({
+    _id: randomUUID(),
+    owner_id: "owner-room",
+    university_slug: "diu",
+    title: "Single room near DIU",
+    type: "single_room",
+    rent: 4500,
+    advance: null,
+    available_from: day(1),
+    area: "Ashulia",
+    address: "Private street 1",
+    address_public: false,
+    map_url: null,
+    images: [],
+    description: "Quiet room",
+    facilities: {} as BashaDoc["facilities"],
+    roommate: null,
+    status: "available",
+    moderation: "visible",
+    created_at: day(3),
+    updated_at: day(8),
+    ...over,
+  });
+  const U = {
+    open: used({}),
+    sold: used({ status: "sold" }),
+    hiddenUsed: used({ moderation: "hidden" }),
+    nsuUsed: used({ university_slug: "nsu" }),
+  };
+  const R = {
+    open: room({}),
+    rented: room({ status: "rented" }),
+    hiddenRoom: room({ moderation: "hidden" }),
+  };
+
   beforeAll(async () => {
     process.env["MONGODB_URI"] ??= MONGO;
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
@@ -183,6 +258,8 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
         store(S.north, { university_slug: "nsu" }),
       ]);
     await db.col.products().insertMany([...Object.values(P), ...Object.values(hidden)]);
+    await db.col.preowned().insertMany(Object.values(U));
+    await db.col.basha().insertMany(Object.values(R));
   });
 
   afterAll(async () => {
@@ -200,12 +277,17 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
     expect(r.text.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<urlset')).toBe(true);
     expect(locs(r.text)).toEqual([
       ...SITEMAP_PAGES.map((p) => SITE_ORIGIN + p),
+      // Categories with live listings only.
+      `${SITE_ORIGIN}/products?category=textbooks`,
       // Stores newest-approved first, listings newest first.
       `${SITE_ORIGIN}/stores/${S.beta}`,
       `${SITE_ORIGIN}/stores/${S.alpha}`,
       ...[P.notes, P.soldOut, P.cafe]
         .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
         .map(pageUrl),
+      // Used items and rooms still available.
+      `${SITE_ORIGIN}/preowned/${U.open._id}`,
+      `${SITE_ORIGIN}/basha/${R.open._id}`,
     ]);
     expect(r.text).toContain(
       `<url><loc>${pageUrl(P.cafe).replace(/&/g, "&amp;")}</loc>` +
@@ -215,7 +297,9 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
       `<url><loc>${SITE_ORIGIN}/stores/${S.beta}</loc><lastmod>${day(6).toISOString()}</lastmod></url>`,
     );
     // Only addresses: no seller, owner or contact details.
-    expect(r.text).not.toMatch(/seller-|user-|owner-|01700000000/);
+    expect(r.text).not.toMatch(/seller-|user-|owner-|01700000000|Private street/);
+    for (const gone of [U.sold, U.hiddenUsed, U.nsuUsed, R.rented, R.hiddenRoom])
+      expect(r.text).not.toContain(gone._id);
   });
 
   it("lists addresses the pages themselves resolve, and leaves out those they don't", async () => {
@@ -247,8 +331,13 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
     expect((await entries("diu", 3)).map((e) => e.path)).toEqual(SITEMAP_PAGES.slice(0, 3));
     expect(await entries("diu", n)).toHaveLength(n);
     const one = await entries("diu", n + 1);
-    expect(one.map((e) => e.path).slice(n)).toEqual([`/stores/${S.beta}`]);
-    expect(await entries("diu", n + 3)).toHaveLength(n + 3);
+    expect(one.map((e) => e.path).slice(n)).toEqual(["/products?category=textbooks"]);
+    const two = await entries("diu", n + 2);
+    expect(two.map((e) => e.path).slice(n)).toEqual([
+      "/products?category=textbooks",
+      `/stores/${S.beta}`,
+    ]);
+    expect(await entries("diu", n + 4)).toHaveLength(n + 4);
   });
 
   it("answers 503 without a database, like the API", async () => {

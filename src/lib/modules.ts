@@ -42,12 +42,14 @@ export function usePreOwnedListings(filters: PreOwnedFilters) {
   });
 }
 
+export const preownedListingQuery = (id: string) => ({
+  queryKey: ["preowned-item", id],
+  queryFn: () => api<PreOwnedListing>(`/preowned/${id}`),
+  retry: false as const,
+});
+
 export function usePreOwnedListing(id: string) {
-  return useQuery({
-    queryKey: ["preowned-item", id],
-    queryFn: () => api<PreOwnedListing>(`/preowned/${id}`),
-    retry: false,
-  });
+  return useQuery(preownedListingQuery(id));
 }
 
 export function useMyPreOwned(enabled: boolean) {
@@ -119,12 +121,14 @@ export function useBashaListings(filters: Record<string, string | undefined>) {
   });
 }
 
+export const bashaListingQuery = (id: string) => ({
+  queryKey: ["basha-item", id],
+  queryFn: () => api<BashaListing>(`/basha/${id}`),
+  retry: false as const,
+});
+
 export function useBashaListing(id: string) {
-  return useQuery({
-    queryKey: ["basha-item", id],
-    queryFn: () => api<BashaListing>(`/basha/${id}`),
-    retry: false,
-  });
+  return useQuery(bashaListingQuery(id));
 }
 
 export function useMyBasha(enabled: boolean) {

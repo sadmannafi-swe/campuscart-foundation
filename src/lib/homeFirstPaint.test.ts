@@ -204,10 +204,15 @@ describe("home page first paint", () => {
     ).toThrow();
   });
 
-  it("is served for / and /diu only, like the banner preload in index.html", () => {
+  it("is served for /diu, where / and /diu/ redirect, like the banner preload in index.html", () => {
     const routes = vercelRoutes("");
     const at = routes.findIndex((r) => r.dest === "/diu.html");
-    expect(routes[at]).toEqual({ src: "^/(diu/?)?$", dest: "/diu.html" });
+    expect(routes[at]).toEqual({ src: "^/diu$", dest: "/diu.html" });
+    const toHome = routes.findIndex((r) => r.headers?.["Location"] === "/diu" && r.status === 308);
+    expect(toHome).toBeGreaterThan(-1);
+    expect(toHome).toBeLessThan(at);
+    for (const p of ["/", "/diu/", "/index.html", "/diu.html"])
+      expect(new RegExp(routes[toHome]!.src!).test(p), p).toBe(true);
     // Before the filesystem and the index.html fallback, after the API.
     expect(at).toBeGreaterThan(routes.findIndex((r) => r.src === "^/api(/.*)?$"));
     expect(at).toBeLessThan(routes.findIndex((r) => r.handle === "filesystem"));

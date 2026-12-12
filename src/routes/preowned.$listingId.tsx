@@ -18,7 +18,13 @@ import { discountPercent, formatPrice } from "@/lib/format";
 import { usePreOwnedListing } from "@/lib/modules";
 
 export const Route = createFileRoute("/preowned/$listingId")({
-  head: () => ({ meta: [{ title: "Pre-Owned item — CampusCart" }] }),
+  // The listing's own title, description and structured data (src/lib/moduleSeo.ts).
+  loader: async ({ context, params }) => {
+    const { preownedHead } = await import("@/lib/moduleSeo");
+    return { head: await preownedHead(context.queryClient, params.listingId) };
+  },
+  head: ({ loaderData }) =>
+    loaderData?.head ?? { meta: [{ title: "Pre-Owned item — CampusCart" }] },
   component: PreOwnedDetail,
 });
 

@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { canonical } from "@/lib/seo";
+import { staticHead } from "@/lib/seo";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
@@ -8,18 +8,7 @@ import { categories } from "@/data/marketplace";
 import { useCategoryCounts } from "@/lib/liveCatalog";
 
 export const Route = createFileRoute("/categories")({
-  head: () => ({
-    meta: [
-      { title: "Categories — DIU CampusCart" },
-      {
-        name: "description",
-        content: "Explore every product category on the DIU CampusCart marketplace.",
-      },
-      { property: "og:title", content: "Categories — DIU CampusCart" },
-      { property: "og:description", content: "Explore every product category on DIU CampusCart." },
-    ],
-    links: [canonical("/categories")],
-  }),
+  head: () => staticHead("/categories"),
   component: CategoriesPage,
 });
 

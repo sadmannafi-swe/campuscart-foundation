@@ -30,7 +30,13 @@ import { formatPrice } from "@/lib/format";
 import { useBashaListing } from "@/lib/modules";
 
 export const Route = createFileRoute("/basha/$listingId")({
-  head: () => ({ meta: [{ title: "BashaLagbe listing — CampusCart" }] }),
+  // The listing's own title, description and structured data (src/lib/moduleSeo.ts).
+  loader: async ({ context, params }) => {
+    const { bashaHead } = await import("@/lib/moduleSeo");
+    return { head: await bashaHead(context.queryClient, params.listingId) };
+  },
+  head: ({ loaderData }) =>
+    loaderData?.head ?? { meta: [{ title: "BashaLagbe listing — CampusCart" }] },
   component: BashaDetail,
 });
 

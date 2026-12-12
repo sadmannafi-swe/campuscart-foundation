@@ -103,10 +103,10 @@ describe("home page head", () => {
     const [website, org] = t.jsonLd!["@graph"];
     expect(website).toMatchObject({
       "@type": "WebSite",
-      name: "DIU CampusCart",
+      name: "CampusCart",
       url: `${SITE_ORIGIN}/`,
     });
-    expect(website.alternateName).toEqual(["CampusCart", "CampusCart DIU"]);
+    expect(website.alternateName).toContain("DIU CampusCart");
     expect(org["@type"]).toBe("Organization");
     expect(existsSync("public" + new URL(org.logo).pathname)).toBe(true);
   });
@@ -115,18 +115,25 @@ describe("home page head", () => {
 describe("seller listing head", () => {
   it("uses the listing's own name, description and address", () => {
     const product = liveProductFromApi(row());
-    const t = tags(liveProductHead(product, "Books"));
-    expect(t.title).toBe("Pro Calculus Notes — DIU CampusCart");
-    expect(t.description).toBe("Handwritten notes for MAT101. All chapters, clean copies.");
+    const t = tags(liveProductHead(product));
+    expect(t.title).toBe("Pro Calculus Notes Price in Bangladesh | DIU CampusCart");
+    expect(t.description).toBe(
+      "Pro Calculus Notes: ৳450, used, sold by Nafi's Notes on DIU CampusCart, the DIU student marketplace. Handwritten notes for MAT101. All chapters, clean copies.",
+    );
+    expect(t.description!.length).toBeLessThanOrEqual(160);
     expect(t.canonical).toBe(`${SITE_ORIGIN}/products/${product.slug}`);
     expect(t.ogUrl).toBe(t.canonical);
-    expect(t.ogImage).toBe(product.image);
+    expect(t.ogImage).toBe(
+      "https://res.cloudinary.com/demo/image/upload/c_limit,w_1200,q_auto/v1/cc/u1/notes.jpg",
+    );
     expect(t.robots).toBeUndefined();
   });
 
   it("describes a listing without a description by its store", () => {
     const t = tags(liveProductHead(liveProductFromApi(row({ description: "  " }))));
-    expect(t.description).toBe("Pro Calculus Notes, sold by Nafi's Notes on DIU CampusCart.");
+    expect(t.description).toBe(
+      "Pro Calculus Notes: ৳450, used, sold by Nafi's Notes on DIU CampusCart, the DIU student marketplace.",
+    );
   });
 
   it("keeps an unavailable listing out of search results, not one that failed to load", () => {
@@ -142,13 +149,15 @@ describe("seller listing head", () => {
 
   it("describes the offer in taka, with stock, condition and seller", () => {
     const product = liveProductFromApi(row());
-    const ld = tags(liveProductHead(product, "Books")).jsonLd!;
+    const ld = tags(liveProductHead(product)).jsonLd!;
     expect(ld).toMatchObject({
       "@context": "https://schema.org",
       "@type": "Product",
       name: "Pro Calculus Notes",
-      category: "Books",
-      image: [product.image],
+      category: "books",
+      image: [
+        "https://res.cloudinary.com/demo/image/upload/c_limit,w_1200,q_auto/v1/cc/u1/notes.jpg",
+      ],
       offers: {
         "@type": "Offer",
         price: 450,
@@ -160,7 +169,7 @@ describe("seller listing head", () => {
       },
     });
     expect(ld).not.toHaveProperty("aggregateRating");
-    const sold = productJsonLd(liveProductFromApi(row({ in_stock: false, condition: "new" })), "u");
+    const sold = productJsonLd(liveProductFromApi(row({ in_stock: false, condition: "new" })));
     expect(sold["offers"]).toMatchObject({
       availability: "https://schema.org/OutOfStock",
       itemCondition: "https://schema.org/NewCondition",
@@ -168,7 +177,7 @@ describe("seller listing head", () => {
   });
 
   it("rates a listing only once it has reviews", () => {
-    const ld = productJsonLd(liveProductFromApi(row({ rating: 4.666, review_count: 3 })), "u");
+    const ld = productJsonLd(liveProductFromApi(row({ rating: 4.666, review_count: 3 })));
     expect(ld["aggregateRating"]).toEqual({
       "@type": "AggregateRating",
       ratingValue: 4.7,
@@ -186,7 +195,7 @@ describe("seller listing head", () => {
     const product = liveProductFromApi(
       row({ variant_options: [{ name: "Size", values: ["S", "L"] }], variants } as never),
     );
-    expect(productJsonLd(product, "u")["offers"]).toMatchObject({
+    expect(productJsonLd(product)["offers"]).toMatchObject({
       "@type": "AggregateOffer",
       lowPrice: 450,
       highPrice: 600,
@@ -200,15 +209,15 @@ describe("seller listing head", () => {
         variants: variants.map((v) => ({ ...v, price: null })),
       } as never),
     );
-    expect(productJsonLd(same, "u")["offers"]).toMatchObject({ "@type": "Offer", price: 450 });
+    expect(productJsonLd(same)["offers"]).toMatchObject({ "@type": "Offer", price: 450 });
   });
 
   it("gives search engines only images they can fetch", () => {
-    const local = { ...liveProductFromApi(row()), image: "/uploads/x.jpg" };
-    expect(productJsonLd(local, "u")["image"]).toEqual([`${SITE_ORIGIN}/uploads/x.jpg`]);
+    const local = { ...liveProductFromApi(row()), image: "/uploads/x.jpg", imagePath: undefined };
+    expect(productJsonLd(local)["image"]).toEqual([`${SITE_ORIGIN}/uploads/x.jpg`]);
     for (const image of [undefined, "data:image/png;base64,AAAA", "//cdn.example/x.jpg"]) {
-      const p = { ...liveProductFromApi(row()), image };
-      expect(productJsonLd(p, "u")).not.toHaveProperty("image");
+      const p = { ...liveProductFromApi(row()), image, imagePath: undefined };
+      expect(productJsonLd(p)).not.toHaveProperty("image");
       expect(tags(liveProductHead(p)).ogImage).toBeUndefined();
     }
   });
@@ -217,12 +226,14 @@ describe("seller listing head", () => {
 describe("seller store head", () => {
   it("uses the store's own name, description and address", () => {
     const t = tags(liveStoreHead(store()));
-    expect(t.title).toBe("Nafi's Notes — DIU CampusCart");
-    expect(t.description).toBe("Lecture notes and used textbooks for first-year courses.");
+    expect(t.title).toBe("Nafi's Notes — Books Store | DIU CampusCart");
+    expect(t.description).toBe(
+      "Nafi's Notes — Books store at DIU. Lecture notes and used textbooks for first-year courses.",
+    );
     expect(t.canonical).toBe(`${SITE_ORIGIN}/stores/${store().id}`);
     expect(t.robots).toBeUndefined();
     expect(tags(liveStoreHead(store({ description: "" }))).description).toBe(
-      "Nafi's Notes, a verified student store on DIU CampusCart.",
+      "Nafi's Notes — a verified Books student store at Daffodil International University on CampusCart.",
     );
   });
 

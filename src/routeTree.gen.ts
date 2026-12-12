@@ -57,6 +57,8 @@ import { Route as SellRegisterRouteImport } from './routes/sell.register'
 import { Route as SellStatusRouteImport } from './routes/sell.status'
 import { Route as StoresIndexRouteImport } from './routes/stores.index'
 import { Route as StoresStoreSlugRouteImport } from './routes/stores.$storeSlug'
+import { Route as UniversitiesIndexRouteImport } from './routes/universities.index'
+import { Route as UniversitiesUniversitySlugRouteImport } from './routes/universities.$universitySlug'
 import { Route as BashaListingIdEditRouteImport } from './routes/basha.$listingId_.edit'
 import { Route as BloodDonorsDonorIdRouteImport } from './routes/blood.donors.$donorId'
 import { Route as BloodRequestsRequestIdRouteImport } from './routes/blood.requests.$requestId'
@@ -320,6 +322,17 @@ const StoresStoreSlugRoute = StoresStoreSlugRouteImport.update({
   path: '/stores/$storeSlug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UniversitiesIndexRoute = UniversitiesIndexRouteImport.update({
+  id: '/universities/',
+  path: '/universities/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UniversitiesUniversitySlugRoute =
+  UniversitiesUniversitySlugRouteImport.update({
+    id: '/universities/$universitySlug',
+    path: '/universities/$universitySlug',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const BashaListingIdEditRoute = BashaListingIdEditRouteImport.update({
   id: '/basha/$listingId_/edit',
   path: '/basha/$listingId/edit',
@@ -480,6 +493,7 @@ export interface FileRoutesByFullPath {
   '/sell/register': typeof SellRegisterRoute
   '/sell/status': typeof SellStatusRoute
   '/stores/$storeSlug': typeof StoresStoreSlugRoute
+  '/universities/$universitySlug': typeof UniversitiesUniversitySlugRoute
   '/basha/': typeof BashaIndexRoute
   '/blood/': typeof BloodIndexRoute
   '/ccadmingo/': typeof CcadmingoIndexRoute
@@ -487,6 +501,7 @@ export interface FileRoutesByFullPath {
   '/products/': typeof ProductsIndexRoute
   '/sell/': typeof SellIndexRoute
   '/stores/': typeof StoresIndexRoute
+  '/universities/': typeof UniversitiesIndexRoute
   '/basha/$listingId/edit': typeof BashaListingIdEditRoute
   '/blood/donors/$donorId': typeof BloodDonorsDonorIdRoute
   '/blood/requests/$requestId': typeof BloodRequestsRequestIdRoute
@@ -551,6 +566,7 @@ export interface FileRoutesByTo {
   '/sell/register': typeof SellRegisterRoute
   '/sell/status': typeof SellStatusRoute
   '/stores/$storeSlug': typeof StoresStoreSlugRoute
+  '/universities/$universitySlug': typeof UniversitiesUniversitySlugRoute
   '/basha': typeof BashaIndexRoute
   '/blood': typeof BloodIndexRoute
   '/ccadmingo': typeof CcadmingoIndexRoute
@@ -558,6 +574,7 @@ export interface FileRoutesByTo {
   '/products': typeof ProductsIndexRoute
   '/sell': typeof SellIndexRoute
   '/stores': typeof StoresIndexRoute
+  '/universities': typeof UniversitiesIndexRoute
   '/basha/$listingId/edit': typeof BashaListingIdEditRoute
   '/blood/donors/$donorId': typeof BloodDonorsDonorIdRoute
   '/blood/requests/$requestId': typeof BloodRequestsRequestIdRoute
@@ -624,6 +641,7 @@ export interface FileRoutesById {
   '/sell/register': typeof SellRegisterRoute
   '/sell/status': typeof SellStatusRoute
   '/stores/$storeSlug': typeof StoresStoreSlugRoute
+  '/universities/$universitySlug': typeof UniversitiesUniversitySlugRoute
   '/basha/': typeof BashaIndexRoute
   '/blood/': typeof BloodIndexRoute
   '/ccadmingo/': typeof CcadmingoIndexRoute
@@ -631,6 +649,7 @@ export interface FileRoutesById {
   '/products/': typeof ProductsIndexRoute
   '/sell/': typeof SellIndexRoute
   '/stores/': typeof StoresIndexRoute
+  '/universities/': typeof UniversitiesIndexRoute
   '/basha/$listingId_/edit': typeof BashaListingIdEditRoute
   '/blood/donors/$donorId': typeof BloodDonorsDonorIdRoute
   '/blood/requests/$requestId': typeof BloodRequestsRequestIdRoute
@@ -698,6 +717,7 @@ export interface FileRouteTypes {
     | '/sell/register'
     | '/sell/status'
     | '/stores/$storeSlug'
+    | '/universities/$universitySlug'
     | '/basha/'
     | '/blood/'
     | '/ccadmingo/'
@@ -705,6 +725,7 @@ export interface FileRouteTypes {
     | '/products/'
     | '/sell/'
     | '/stores/'
+    | '/universities/'
     | '/basha/$listingId/edit'
     | '/blood/donors/$donorId'
     | '/blood/requests/$requestId'
@@ -769,6 +790,7 @@ export interface FileRouteTypes {
     | '/sell/register'
     | '/sell/status'
     | '/stores/$storeSlug'
+    | '/universities/$universitySlug'
     | '/basha'
     | '/blood'
     | '/ccadmingo'
@@ -776,6 +798,7 @@ export interface FileRouteTypes {
     | '/products'
     | '/sell'
     | '/stores'
+    | '/universities'
     | '/basha/$listingId/edit'
     | '/blood/donors/$donorId'
     | '/blood/requests/$requestId'
@@ -841,6 +864,7 @@ export interface FileRouteTypes {
     | '/sell/register'
     | '/sell/status'
     | '/stores/$storeSlug'
+    | '/universities/$universitySlug'
     | '/basha/'
     | '/blood/'
     | '/ccadmingo/'
@@ -848,6 +872,7 @@ export interface FileRouteTypes {
     | '/products/'
     | '/sell/'
     | '/stores/'
+    | '/universities/'
     | '/basha/$listingId_/edit'
     | '/blood/donors/$donorId'
     | '/blood/requests/$requestId'
@@ -913,6 +938,7 @@ export interface RootRouteChildren {
   SellRegisterRoute: typeof SellRegisterRoute
   SellStatusRoute: typeof SellStatusRoute
   StoresStoreSlugRoute: typeof StoresStoreSlugRoute
+  UniversitiesUniversitySlugRoute: typeof UniversitiesUniversitySlugRoute
   BashaIndexRoute: typeof BashaIndexRoute
   BloodIndexRoute: typeof BloodIndexRoute
   CcadmingoIndexRoute: typeof CcadmingoIndexRoute
@@ -920,6 +946,7 @@ export interface RootRouteChildren {
   ProductsIndexRoute: typeof ProductsIndexRoute
   SellIndexRoute: typeof SellIndexRoute
   StoresIndexRoute: typeof StoresIndexRoute
+  UniversitiesIndexRoute: typeof UniversitiesIndexRoute
   BashaListingIdEditRoute: typeof BashaListingIdEditRoute
   BloodDonorsDonorIdRoute: typeof BloodDonorsDonorIdRoute
   BloodRequestsRequestIdRoute: typeof BloodRequestsRequestIdRoute
@@ -1266,6 +1293,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StoresStoreSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/universities/': {
+      id: '/universities/'
+      path: '/universities'
+      fullPath: '/universities/'
+      preLoaderRoute: typeof UniversitiesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/universities/$universitySlug': {
+      id: '/universities/$universitySlug'
+      path: '/universities/$universitySlug'
+      fullPath: '/universities/$universitySlug'
+      preLoaderRoute: typeof UniversitiesUniversitySlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/basha/$listingId_/edit': {
       id: '/basha/$listingId_/edit'
       path: '/basha/$listingId/edit'
@@ -1517,6 +1558,7 @@ const rootRouteChildren: RootRouteChildren = {
   SellRegisterRoute: SellRegisterRoute,
   SellStatusRoute: SellStatusRoute,
   StoresStoreSlugRoute: StoresStoreSlugRoute,
+  UniversitiesUniversitySlugRoute: UniversitiesUniversitySlugRoute,
   BashaIndexRoute: BashaIndexRoute,
   BloodIndexRoute: BloodIndexRoute,
   CcadmingoIndexRoute: CcadmingoIndexRoute,
@@ -1524,6 +1566,7 @@ const rootRouteChildren: RootRouteChildren = {
   ProductsIndexRoute: ProductsIndexRoute,
   SellIndexRoute: SellIndexRoute,
   StoresIndexRoute: StoresIndexRoute,
+  UniversitiesIndexRoute: UniversitiesIndexRoute,
   BashaListingIdEditRoute: BashaListingIdEditRoute,
   BloodDonorsDonorIdRoute: BloodDonorsDonorIdRoute,
   BloodRequestsRequestIdRoute: BloodRequestsRequestIdRoute,

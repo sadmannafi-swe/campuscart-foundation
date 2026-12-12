@@ -12,7 +12,7 @@ class FakeHead {
     return this;
   }
   querySelectorAll(selector: string) {
-    expect(selector).toBe("title, meta");
+    expect(selector).toContain("title, meta");
     return this.children.filter((t) => t.localName === "title" || t.localName === "meta");
   }
   /** What is left, as "name" for the page's own tags and "name*" for defaults. */
@@ -160,7 +160,9 @@ describe("index.html's head defaults", () => {
 
   it("are watched before the app's first render, by a file that imports nothing", () => {
     const main = readFileSync("src/main.tsx", "utf8");
-    expect(main).toMatch(/import \{ watchHeadDefaults \} from "\.\/lib\/headDefaults";/);
+    expect(main).toMatch(
+      /import \{[^}]*\bwatchHeadDefaults\b[^}]*\} from "\.\/lib\/headDefaults";/,
+    );
     expect(main.indexOf("watchHeadDefaults();")).toBeGreaterThan(0);
     expect(main.indexOf("watchHeadDefaults();")).toBeLessThan(main.indexOf("createRoot("));
     expect(readFileSync("src/lib/headDefaults.ts", "utf8")).not.toMatch(/\bimport\b|\bfrom\s+["']/);

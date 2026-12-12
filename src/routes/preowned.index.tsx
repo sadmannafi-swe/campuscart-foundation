@@ -1,3 +1,4 @@
+import { staticHead } from "@/lib/seo";
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Search, ShoppingBag, SlidersHorizontal, X } from "lucide-react";
@@ -26,15 +27,7 @@ export const Route = createFileRoute("/preowned/")({
     status: str(s["status"]),
     sort: str(s["sort"]),
   }),
-  head: () => ({
-    meta: [
-      { title: "Pre-Owned — CampusCart" },
-      {
-        name: "description",
-        content: "Buy and sell used and unused items with students on your campus.",
-      },
-    ],
-  }),
+  head: () => staticHead("/preowned"),
   component: PreOwnedBrowse,
 });
 

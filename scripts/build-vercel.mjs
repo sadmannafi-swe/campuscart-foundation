@@ -18,10 +18,21 @@ const fn = path.join(out, "functions/api.func");
 await rm(out, { recursive: true, force: true });
 await mkdir(fn, { recursive: true });
 await cp("dist", path.join(out, "static"), { recursive: true });
-const csp = buildCsp(await readFile("dist/index.html", "utf8"));
-// One CSP header serves both pages, so diu.html must carry the same inline scripts.
-if (buildCsp(await readFile("dist/diu.html", "utf8")) !== csp)
-  throw new Error("dist/diu.html and dist/index.html must have the same inline scripts");
+const indexHtml = await readFile("dist/index.html", "utf8");
+const csp = buildCsp(indexHtml);
+// Fixed public pages written with their own head tags (vite.config.ts).
+const seoPages = JSON.parse(await readFile("dist/seo/pages.json", "utf8"));
+// One CSP header serves every page, so each must carry the same inline scripts.
+for (const file of ["/diu.html", ...seoPages.map((p) => p.file)])
+  if (buildCsp(await readFile(path.join("dist", file), "utf8")) !== csp)
+    throw new Error(`dist${file} and dist/index.html must have the same inline scripts`);
+// Every page the app has: any other address answers 404.
+const routeTree = await readFile("src/routeTree.gen.ts", "utf8");
+const appPaths = [
+  ...(/fullPaths:([\s\S]*?)fileRoutesByTo/.exec(routeTree)?.[1] ?? "").matchAll(/'([^']+)'/g),
+].map((m) => m[1]);
+if (!appPaths.includes("/products/$productSlug"))
+  throw new Error("could not read the app's pages from src/routeTree.gen.ts");
 
 await build({
   entryPoints: ["server/vercel.ts"],
@@ -33,6 +44,8 @@ await build({
   minify: true,
   sourcemap: false,
   legalComments: "none",
+  // The app's HTML, for listing and store pages the API serves (server/lib/spaShell.ts).
+  define: { __SPA_INDEX_HTML__: JSON.stringify(indexHtml) },
   // Optional native/cloud add-ons of the MongoDB driver that we don't use.
   external: [
     "kerberos",
@@ -82,7 +95,7 @@ await writeFile(
   JSON.stringify(
     {
       version: 3,
-      routes: vercelRoutes(csp),
+      routes: vercelRoutes(csp, { appPaths, seoPages }),
       crons: [
         { path: "/api/cron/order-emails", schedule: "17 3 * * *" },
         // 18:05 UTC = 00:05 in Dhaka: invoices on the 1st, overdue on the 11th.

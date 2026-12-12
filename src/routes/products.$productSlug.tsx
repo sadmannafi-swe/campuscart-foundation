@@ -68,16 +68,10 @@ export const Route = createFileRoute("/products/$productSlug")({
     // the listing's own title, description and canonical address. The page reads the
     // same cached query, so it is fetched once.
     const listing = await loadLiveProduct(context.queryClient, params.productSlug);
-    const category = categories.find((c) => c.slug === listing?.categorySlug);
     return {
       live: true as const,
       slug: params.productSlug,
-      head: liveProductHead(
-        listing,
-        listing
-          ? productCategoryLabel(listing.categorySlug, listing.categoryOther)
-          : category?.name,
-      ),
+      head: liveProductHead(listing),
     };
   },
   // While it loads: the page's own loading view at once, gone as soon as the listing is in.

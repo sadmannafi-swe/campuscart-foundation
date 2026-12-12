@@ -1,3 +1,4 @@
+import { staticHead } from "@/lib/seo";
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Home, Plus, Search, SlidersHorizontal, X } from "lucide-react";
@@ -38,15 +39,7 @@ export const Route = createFileRoute("/basha/")({
     facilities: str(s["facilities"]),
     sort: str(s["sort"]),
   }),
-  head: () => ({
-    meta: [
-      { title: "BashaLagbe — rooms and roommates near campus — CampusCart" },
-      {
-        name: "description",
-        content: "Find single rooms, shared rooms, roommates and apartments near your university.",
-      },
-    ],
-  }),
+  head: () => staticHead("/basha"),
   component: BashaBrowse,
 });
 

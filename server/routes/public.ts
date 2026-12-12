@@ -97,7 +97,7 @@ publicRouter.get("/products/lookup", async (req, res) => {
  * visible listings). The directory asks for all of a marketplace's stores; a store card
  * asks for one, so a product page never needs the whole directory.
  */
-async function storeSummaries(
+export async function storeSummaries(
   stores: StoreDoc[],
   university: string,
 ): Promise<PublicStoreSummary[]> {

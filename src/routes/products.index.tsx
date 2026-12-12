@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect } from "react";
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { canonical } from "@/lib/seo";
+import { pageHead, staticHead } from "@/lib/seo";
+import { CATEGORY_INTROS, categorySeo, STATIC_SEO } from "@shared/seo";
 import { SlidersHorizontal, X } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
@@ -82,23 +83,19 @@ export const Route = createFileRoute("/products/")({
     scope:
       search["scope"] === "preowned" || search["scope"] === "all" ? search["scope"] : undefined,
   }),
-  head: () => ({
-    meta: [
-      { title: "Search Products — DIU CampusCart" },
-      {
-        name: "description",
-        content:
-          "Search student listings and filter by category, price, rating, store and availability on DIU CampusCart.",
-      },
-      { property: "og:title", content: "Search Products — DIU CampusCart" },
-      {
-        property: "og:description",
-        content: "Search, filter and sort student listings on DIU CampusCart.",
-      },
-    ],
-    // One address for every search and filter: the results are the same listings.
-    links: [canonical("/products")],
-  }),
+  // A category has its own page: /products?category=<slug>. Other filters and sorting
+  // point to it (or to /products); searches stay out of search results.
+  head: ({ match }) => {
+    const { q, category } = match.search;
+    if (q)
+      return pageHead({
+        ...STATIC_SEO["/products"]!,
+        title: `Search results for “${q.slice(0, 60)}” — DIU CampusCart`,
+        noindex: true,
+      });
+    const seo = category ? categorySeo(category) : null;
+    return seo ? pageHead(seo) : staticHead("/products");
+  },
   component: ProductsPage,
 });
 
@@ -211,6 +208,11 @@ function ProductsPage() {
                   ? activeCategory.name
                   : "All products"}
             </h1>
+            {!search.q && activeCategory && CATEGORY_INTROS[activeCategory.slug] && (
+              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+                {CATEGORY_INTROS[activeCategory.slug]}
+              </p>
+            )}
             {/* No count when the listings failed to load: "0 found" would be wrong. */}
             {scope === "marketplace" && !(catalog.isError && catalog.products.length === 0) && (
               <p className="mt-0.5 text-sm text-muted-foreground" aria-live="polite">

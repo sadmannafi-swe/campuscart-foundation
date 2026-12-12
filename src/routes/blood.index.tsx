@@ -1,3 +1,4 @@
+import { staticHead } from "@/lib/seo";
 import { useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Droplet, HeartHandshake, Plus, Search } from "lucide-react";
@@ -33,15 +34,7 @@ export const Route = createFileRoute("/blood/")({
     status: str(s["status"]),
     sort: str(s["sort"]),
   }),
-  head: () => ({
-    meta: [
-      { title: "Blood Donation — CampusCart" },
-      {
-        name: "description",
-        content: "Find blood donors and post blood requests within your campus community.",
-      },
-    ],
-  }),
+  head: () => staticHead("/blood"),
   component: BloodHome,
 });
 

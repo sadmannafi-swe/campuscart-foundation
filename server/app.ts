@@ -28,7 +28,8 @@ import { reportsRouter } from "./routes/reports";
 import { searchRouter } from "./routes/search";
 import { adminPaymentsRouter, sellerPaymentsRouter } from "./routes/payments";
 import { followsRouter } from "./routes/follows";
-import { sitemap } from "./routes/sitemap";
+import { sitemap, sitemapPart } from "./routes/sitemap";
+import { seoPagesRouter } from "./routes/seoPages";
 import { runBillingSweep } from "./lib/billing";
 import { logError } from "./lib/log";
 
@@ -109,6 +110,10 @@ export function createApp() {
 
   // For search engines: the public pages, from the database (server/routes/sitemap.ts).
   app.get("/sitemap.xml", requireDatabase, sitemap);
+  app.get("/sitemap-:n.xml", requireDatabase, sitemapPart);
+  // Listing and store pages with their own head tags and status (server/routes/seoPages.ts).
+  // Without a usable database they are served as the plain app, never as an error.
+  app.use(seoPagesRouter);
 
   // Better Auth must see the raw body, so it is mounted before express.json().
   // Without e-mail there is no way to deliver a reset link. Say so plainly (for any

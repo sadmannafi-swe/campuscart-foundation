@@ -10,17 +10,24 @@
  */
 export const HEAD_DEFAULT_ATTR = "data-head-default";
 
-/** "title", or a <meta>'s name or property. */
+/** The tags a page and index.html can both have. */
+const HEAD_TAGS = 'title, meta, link[rel="canonical"], script[type="application/ld+json"]';
+
+/** "title", "canonical", "ld+json", or a <meta>'s name or property. */
 const nameOf = (el: Element) =>
   el.localName === "title"
     ? "title"
-    : (el.getAttribute("name") ?? el.getAttribute("property") ?? "");
+    : el.localName === "link"
+      ? "canonical"
+      : el.localName === "script"
+        ? "ld+json"
+        : (el.getAttribute("name") ?? el.getAttribute("property") ?? "");
 
 /** Removes each default that the page's own tags replace. Returns how many are left. */
 export function dropReplacedDefaults(head: ParentNode): number {
   const own = new Set<string>();
   const defaults: Element[] = [];
-  for (const el of head.querySelectorAll("title, meta")) {
+  for (const el of head.querySelectorAll(HEAD_TAGS)) {
     if (el.hasAttribute(HEAD_DEFAULT_ATTR)) defaults.push(el);
     else own.add(nameOf(el));
   }
@@ -30,6 +37,24 @@ export function dropReplacedDefaults(head: ParentNode): number {
     else left++;
   }
   return left;
+}
+
+/**
+ * Removes every default still left. The HTML's tags describe the page it was served
+ * for; once the visitor moves to another page they no longer apply.
+ */
+export function dropAllDefaults(head: ParentNode): void {
+  for (const el of head.querySelectorAll(`[${HEAD_DEFAULT_ATTR}]`)) el.remove();
+}
+
+/**
+ * The page's structured data renders in <body> (React moves titles, meta and links into
+ * <head>, but not scripts). Once the page has its own, the HTML's copy goes.
+ */
+export function dropDefaultJsonLd(doc: ParentNode): void {
+  const all = [...doc.querySelectorAll('script[type="application/ld+json"]')];
+  if (!all.some((el) => !el.hasAttribute(HEAD_DEFAULT_ATTR))) return;
+  for (const el of all) if (el.hasAttribute(HEAD_DEFAULT_ATTR)) el.remove();
 }
 
 /** From startup on, keeps <head> to one tag of each name as pages render theirs. */

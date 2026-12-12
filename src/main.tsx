@@ -5,7 +5,7 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { retryQuery } from "./lib/api";
 import { FIRST_PAINT_ATTR } from "./lib/firstPaintFlag";
-import { watchHeadDefaults } from "./lib/headDefaults";
+import { dropAllDefaults, dropDefaultJsonLd, watchHeadDefaults } from "./lib/headDefaults";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -39,6 +39,14 @@ declare module "@tanstack/react-router" {
 
 // Each page's own title and description replace index.html's defaults as it renders.
 watchHeadDefaults();
+// The HTML's head tags describe the page it was served for: once the visitor moves to
+// another page, whatever of them is left goes.
+const firstPath = window.location.pathname;
+const stopWatchingPath = router.subscribe("onRendered", ({ toLocation }) => {
+  if (toLocation.pathname === firstPath) return dropDefaultJsonLd(document);
+  dropAllDefaults(document.head);
+  stopWatchingPath();
+});
 
 const root = createRoot(document.getElementById("root")!);
 const render = () =>

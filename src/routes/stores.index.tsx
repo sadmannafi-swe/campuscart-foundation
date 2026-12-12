@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import { canonical } from "@/lib/seo";
+import { staticHead } from "@/lib/seo";
 import { Search } from "lucide-react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
@@ -12,22 +12,7 @@ import { categories } from "@/data/marketplace";
 import { useLiveStores } from "@/lib/liveCatalog";
 
 export const Route = createFileRoute("/stores/")({
-  head: () => ({
-    meta: [
-      { title: "Campus Stores — DIU CampusCart" },
-      {
-        name: "description",
-        content:
-          "Browse verified student-run stores at DIU: books, electronics, food, fashion and services.",
-      },
-      { property: "og:title", content: "Campus Stores — DIU CampusCart" },
-      {
-        property: "og:description",
-        content: "Discover verified student-run stores on the DIU campus.",
-      },
-    ],
-    links: [canonical("/stores")],
-  }),
+  head: () => staticHead("/stores"),
   component: StoresPage,
 });
 

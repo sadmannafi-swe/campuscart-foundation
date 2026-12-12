@@ -1,11 +1,24 @@
 import type { JSX } from "react";
 // Relative imports only: src/lib/homeFirstPaint.ts uses this file at build time.
+import {
+  absoluteUrl,
+  DEFAULT_OG_IMAGE,
+  HOME_DESCRIPTION,
+  HOME_TITLE,
+  homeJsonLd,
+  homeSeo,
+  metaDescription,
+  plainText,
+  STATIC_SEO,
+  type PageSeo,
+} from "../../shared/seo";
 import { SITE_ORIGIN } from "../../shared/site";
 import { brandAssets, HOME_HEADING } from "./brand";
 
 // Route head() functions are part of the app's first download, so this module stays
 // small: the heads of seller listings and stores (src/lib/listingSeo.ts) are built in
-// their pages' loaders, which load with the page.
+// their pages' loaders, which load with the page. What each page says lives in
+// shared/seo.ts, which the API and the build use too.
 
 type MetaTag = JSX.IntrinsicElements["meta"];
 type LinkTag = JSX.IntrinsicElements["link"];
@@ -22,9 +35,8 @@ export interface PageHead {
  * site.
  */
 export { SITE_ORIGIN };
-
-/** The public address of a path on this site. */
-export const absoluteUrl = (path: string) => `${SITE_ORIGIN}${path}`;
+export { absoluteUrl, metaDescription, plainText, HOME_TITLE, HOME_DESCRIPTION, HOME_HEADING };
+export type { PageSeo };
 
 /** head() link naming the page's one address, whatever query string it was opened with. */
 export const canonical = (path: string): LinkTag => ({ rel: "canonical", href: absoluteUrl(path) });
@@ -40,67 +52,37 @@ export const NOINDEX: MetaTag = { name: "robots", content: "noindex" };
 export const jsonLd = (data: Record<string, unknown>): MetaTag =>
   ({ "script:ld+json": data }) as unknown as MetaTag;
 
-/** Whitespace collapsed to single spaces, trimmed. */
-export const plainText = (text: string) => text.replace(/\s+/g, " ").trim();
-
-/**
- * Text for a meta description: whitespace collapsed, at most `max` characters. Longer
- * text is cut between words and ends with "…".
- */
-export function metaDescription(text: string, max = 160): string {
-  const flat = plainText(text);
-  if (flat.length <= max) return flat;
-  const room = flat.slice(0, max - 1);
-  const space = room.lastIndexOf(" ");
-  const words = space >= max / 2 ? room.slice(0, space) : room;
-  return `${words.replace(/[\s.,;:!?—–-]+$/, "")}…`;
+/** A page's search and sharing details (shared/seo.ts) as head() tags. */
+export function pageHead(seo: PageSeo): PageHead {
+  const url = seo.path ? absoluteUrl(seo.path) : null;
+  const image = seo.image ?? DEFAULT_OG_IMAGE;
+  return {
+    meta: [
+      { title: seo.title },
+      { name: "description", content: seo.description },
+      ...(seo.noindex ? [NOINDEX] : []),
+      { property: "og:type", content: seo.ogType ?? "website" },
+      { property: "og:title", content: seo.title },
+      { property: "og:description", content: seo.description },
+      ...(url ? [{ property: "og:url", content: url }] : []),
+      ...(seo.image ? [{ property: "og:image", content: image }] : []),
+      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: seo.title },
+      { name: "twitter:description", content: seo.description },
+      ...(seo.image ? [{ name: "twitter:image", content: image }] : []),
+      ...(seo.jsonLd ?? []).map(jsonLd),
+    ],
+    links: url ? [{ rel: "canonical", href: url }] : [],
+  };
 }
+
+/** head() of a fixed public page (shared/seo.ts STATIC_SEO). */
+export const staticHead = (path: keyof typeof STATIC_SEO & string): PageHead =>
+  pageHead(STATIC_SEO[path]!);
 
 // ---- Home ------------------------------------------------------------------------
 
-export const HOME_TITLE = "DIU CampusCart — The DIU Student Marketplace";
-export const HOME_DESCRIPTION =
-  "DIU CampusCart is the student marketplace of Daffodil International University, Bangladesh. Buy and sell textbooks, electronics and hostel essentials on campus.";
-export { HOME_HEADING };
+/** The site's name and owner, on the home page. */
+export const homeSchema = () => homeJsonLd(brandAssets.mainLogo);
 
-/**
- * The site's name and owner, on the home page: Google takes a site's name from the
- * home page it reaches from the domain's root (/ leads to /diu).
- */
-export function homeJsonLd(): Record<string, unknown> {
-  const site = `${SITE_ORIGIN}/`;
-  return {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebSite",
-        "@id": `${site}#website`,
-        name: "DIU CampusCart",
-        alternateName: ["CampusCart", "CampusCart DIU"],
-        url: site,
-        publisher: { "@id": `${site}#organization` },
-      },
-      {
-        "@type": "Organization",
-        "@id": `${site}#organization`,
-        name: "CampusCart",
-        url: site,
-        logo: absoluteUrl(brandAssets.mainLogo),
-      },
-    ],
-  };
-}
-
-export function homeHead(): PageHead {
-  return {
-    meta: [
-      { title: HOME_TITLE },
-      { name: "description", content: HOME_DESCRIPTION },
-      { property: "og:title", content: HOME_TITLE },
-      { property: "og:description", content: HOME_DESCRIPTION },
-      { property: "og:url", content: absoluteUrl("/diu") },
-      jsonLd(homeJsonLd()),
-    ],
-    links: [canonical("/diu")],
-  };
-}
+export const homeHead = (): PageHead => pageHead(homeSeo(brandAssets.mainLogo));

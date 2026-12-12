@@ -1,25 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { canonical } from "@/lib/seo";
+import { staticHead } from "@/lib/seo";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { TeamSection } from "@/components/about/Team";
 import { TEAM } from "@/data/team";
 
 export const Route = createFileRoute("/about")({
-  head: () => ({
-    meta: [
-      { title: "About Us — DIU CampusCart" },
-      {
-        name: "description",
-        content: "Meet the team behind DIU CampusCart.",
-      },
-      { property: "og:title", content: "About Us — DIU CampusCart" },
-      {
-        property: "og:description",
-        content: "Meet the team behind DIU CampusCart.",
-      },
-    ],
-    links: [canonical("/about")],
-  }),
+  head: () => staticHead("/about"),
   component: AboutPage,
 });
 
