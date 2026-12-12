@@ -18,7 +18,7 @@ export interface SeoPageFile {
   query?: [string, string];
   file: string;
 }
-export const HOME_PATH: "/diu";
+export const HOME_PATH: "/";
 export const SITE_HOST: string;
 export const PRIVATE_PAGES: string[];
 export function routePattern(fullPath: string): string;

@@ -4,7 +4,7 @@
 // answers (a redirect, or the file/function in `dest`).
 
 /** The home page: where every /admin address goes (the console itself is /ccadmingo). */
-export const HOME_PATH = "/diu";
+export const HOME_PATH = "/";
 
 /** The public site's host (shared/site.ts SITE_ORIGIN; a test checks they match). */
 export const SITE_HOST = "www.campuscart.com.bd";
@@ -99,12 +99,13 @@ export function vercelRoutes(csp, { appPaths = [], seoPages = [] } = {}) {
     { src: "^/api(/.*)?$", dest: "/api" },
     // Built from the database by the API (server/routes/sitemap.ts).
     { src: "^/sitemap(?:-[a-z0-9-]+)?\\.xml$", dest: "/api" },
-    // The site's root is the DIU home page; the files behind pages have no address.
-    { src: "^/(?:index\\.html|diu\\.html|diu/)?$", status: 308, headers: { Location: HOME_PATH } },
+    // The site's root is the home page (the DIU marketplace). Its old address /diu and
+    // the files behind pages have no address of their own.
+    { src: "^/(?:index\\.html|diu\\.html|diu/?)$", status: 308, headers: { Location: HOME_PATH } },
     // One address per page: no trailing slash.
     { src: "^/(.+)/$", status: 308, headers: { Location: "/$1" } },
     // The home page, with its header and banner already in the HTML.
-    { src: "^/diu$", dest: "/diu.html" },
+    { src: "^/$", dest: "/diu.html" },
     // Listings and stores: their HTML comes from the API with their own head tags and a
     // 404 when they aren't public (server/routes/seoPages.ts).
     { src: "^/(?:products|stores)/[^/]+$", dest: "/api" },

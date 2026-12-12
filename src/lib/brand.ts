@@ -10,7 +10,7 @@ export const LOGO_ALT = "DIU CampusCart — Your Campus. Your Marketplace.";
  * paint (homeFirstPaint.ts) shows the same text.
  */
 export const HOME_HEADING =
-  "DIU CampusCart — the student marketplace of Daffodil International University";
+  "CampusCart — the DIU marketplace to buy, sell and shop at Daffodil International University";
 
 export const brandAssets = {
   logo: "/brand/campuscart-logo.png",

@@ -7,7 +7,7 @@ import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 /** Where anyone who is not a signed-in admin is sent from a console page. */
-export const ADMIN_DENIED_REDIRECT = "/diu";
+export const ADMIN_DENIED_REDIRECT = "/";
 
 /**
  * Renders its children only for a CampusCart admin (checked by the server on every

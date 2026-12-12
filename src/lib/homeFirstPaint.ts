@@ -59,7 +59,7 @@ function logo() {
   const img = (src: string, cls: string) =>
     `<img src="${attr(src)}" width="512" height="512" alt="${attr(LOGO_ALT)}" class="${cls}">`;
   return (
-    `<a href="/diu" class="inline-flex shrink-0 items-center" aria-label="DIU CampusCart home">` +
+    `<a href="/" class="inline-flex shrink-0 items-center" aria-label="DIU CampusCart home">` +
     `<span class="cc-logo relative inline-flex">` +
     img(brandAssets.logo, "cc-logo-base w-auto object-contain dark:hidden h-9 lg:h-10") +
     img(brandAssets.logoDark, "cc-logo-base hidden w-auto object-contain dark:block h-9 lg:h-10") +

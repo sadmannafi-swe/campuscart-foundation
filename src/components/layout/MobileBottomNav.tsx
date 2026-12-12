@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 
 /** Exactly six items. Pre-Owned took the place of Categories (still in the header menu). */
 const items = [
-  { label: "Home", to: "/diu" as const, icon: Home },
+  { label: "Home", to: "/" as const, icon: Home },
   { label: "Orders", to: "/orders" as const, icon: Package },
   { label: "Messages", to: "/chat" as const, icon: MessageCircle },
   { label: "Pre-Owned", to: "/preowned" as const, icon: ShoppingBag },
@@ -34,7 +34,7 @@ export function MobileBottomNav() {
           <li key={to}>
             <Link
               to={to}
-              activeOptions={{ exact: to === "/diu" }}
+              activeOptions={{ exact: to === "/" }}
               activeProps={{ className: "text-foreground [&_.nav-dot]:scale-100" }}
               inactiveProps={{ className: "text-muted-foreground" }}
               className="relative flex min-h-14 flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition-colors"

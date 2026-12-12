@@ -52,7 +52,7 @@ describe("sitemap document", () => {
   it("lists fixed pages that are indexable and that the app renders with the same head", () => {
     const routes = readdirSync("src/routes").map((f) => readFileSync(`src/routes/${f}`, "utf8"));
     for (const path of SITEMAP_PAGES) {
-      if (path === "/diu") continue;
+      if (path === "/") continue;
       if (path.startsWith("/universities/")) {
         const seo = universitySeo(path.split("/")[2]!)!;
         expect(seo.noindex, path).toBeFalsy();

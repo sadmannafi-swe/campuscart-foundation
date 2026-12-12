@@ -182,7 +182,7 @@ export function Header() {
                     <DropdownMenuItem
                       onSelect={async () => {
                         await signOut();
-                        void navigate({ to: "/diu", replace: true });
+                        void navigate({ to: "/", replace: true });
                       }}
                     >
                       Sign out

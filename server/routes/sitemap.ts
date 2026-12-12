@@ -11,7 +11,7 @@ import { col } from "../lib/db";
  * a form, or marked noindex. Universities whose marketplace isn't open are left out.
  */
 export const SITEMAP_PAGES: readonly string[] = [
-  "/diu",
+  "/",
   ...Object.entries(STATIC_SEO)
     .filter(([, seo]) => !seo.noindex)
     .map(([path]) => path),
