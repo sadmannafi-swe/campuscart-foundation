@@ -69,12 +69,41 @@ uncompressed, so absolute times are slower than the real site; compare the colum
 On /products and product pages the photo waits for the app's JavaScript; the photo
 itself is already small. A product page's early photo download is added by the
 server, which this test didn't include; it is measured on the live site after deploy
-(section 5). The next speed step would be splitting the app's JavaScript so a page
+(section 4). The next speed step would be splitting the app's JavaScript so a page
 loads only what it uses.
 
 ---
 
-## 4. Known, not blocking launch
+## 4. Live checks after the 12 December deploy (`d8682ce`)
+
+- Status codes: `/` and all public pages 200 (incl. the four policy pages); `/diu` →
+  308 `/`; unknown pages and removed listings 404.
+- Sitemap lists `/help`, `/seller-rules`, `/privacy`, `/terms`.
+- A product page's HTML carries the photo preload, matching the page's own image.
+- axe-core on 19 pages × 5 widths (95 combinations): 0 violations.
+- Anonymous visitors to `/ccadmingo` and old `/admin` addresses are sent home.
+- Lighthouse, mobile, live site (before → after, after = median of 2 runs):
+
+| Page         | Performance | Accessibility | Largest paint |
+| ------------ | ----------- | ------------- | ------------- |
+| Home         | 71 → 76     | 100 → 100     | 3.3 s → 3.4 s |
+| All products | 58 → 63     | 98 → 100      | 6.1 s → 5.7 s |
+| A product    | 59 → 62     | 96 → 100      | 6.7 s → 5.9 s |
+| Stores       | 79 → 79     | 94 → 100      | 3.3 s → 3.3 s |
+| Pre-Owned    | 58 → 64     | 90 → 100      | 8.4 s → 5.3 s |
+| About        | 59 → 61     | 95 → 100      | 6.1 s → 6.2 s |
+
+Best practices and SEO stay at 100. Lighthouse scores move a few points between runs.
+
+`campuscart-foundation.vercel.app` now answers "deployment not found": that address
+is no longer attached to the project in Vercel (only `campuscart.com.bd` and
+`www.campuscart.com.bd` are). This was a dashboard setting, not this deploy, and it
+doesn't affect the live site. If old links to it matter, add it back in Vercel →
+Settings → Domains as a redirect to `www.campuscart.com.bd`.
+
+---
+
+## 5. Known, not blocking launch
 
 - `zod` 3 has a published memory-exhaustion advisory (GHSA-mrhx-c7xc-m3w5) for very
   large arrays. The API caps request bodies at 200 KB, which keeps any array small, so
