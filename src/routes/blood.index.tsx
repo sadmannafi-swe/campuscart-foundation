@@ -210,13 +210,16 @@ function BloodHome() {
             (requests.data ?? []).length === 0 ? (
               <EmptyState title="No blood requests" description="Nothing matches right now." />
             ) : (
-              <div className="grid gap-3 md:grid-cols-2">
-                {requests.data!.map((r, i) => (
-                  <Reveal key={r.id} delay={(i % 4) * 60}>
-                    <RequestCard r={r} />
-                  </Reveal>
-                ))}
-              </div>
+              <>
+                <h2 className="sr-only">Blood requests</h2>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {requests.data!.map((r, i) => (
+                    <Reveal key={r.id} delay={(i % 4) * 60}>
+                      <RequestCard r={r} />
+                    </Reveal>
+                  ))}
+                </div>
+              </>
             )
           ) : (donors.data ?? []).length === 0 ? (
             <EmptyState
@@ -229,13 +232,16 @@ function BloodHome() {
               }
             />
           ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {donors.data!.map((d, i) => (
-                <Reveal key={d.id} delay={(i % 6) * 50}>
-                  <DonorCard d={d} />
-                </Reveal>
-              ))}
-            </div>
+            <>
+              <h2 className="sr-only">Donors</h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {donors.data!.map((d, i) => (
+                  <Reveal key={d.id} delay={(i % 6) * 50}>
+                    <DonorCard d={d} />
+                  </Reveal>
+                ))}
+              </div>
+            </>
           )}
         </div>
       </div>

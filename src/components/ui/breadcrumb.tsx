@@ -44,7 +44,10 @@ const BreadcrumbLink = React.forwardRef<
   return (
     <Comp
       ref={ref}
-      className={cn("transition-colors hover:text-foreground", className)}
+      className={cn(
+        "-my-0.5 inline-block py-0.5 transition-colors hover:text-foreground",
+        className,
+      )}
       {...props}
     />
   );

@@ -217,7 +217,7 @@ function LoginForm() {
           <button
             type="button"
             onClick={onForgotPassword}
-            className="text-xs font-medium text-primary hover:underline"
+            className="-my-1 py-1 text-xs font-medium text-primary hover:underline"
           >
             Forgot password?
           </button>

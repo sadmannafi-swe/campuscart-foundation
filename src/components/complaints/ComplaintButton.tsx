@@ -111,7 +111,7 @@ export function ComplaintButton({
           type="button"
           onClick={start}
           className={cn(
-            "inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-destructive",
+            "-my-1 inline-flex cursor-pointer items-center gap-1.5 py-1 text-xs text-muted-foreground transition-colors hover:text-destructive",
             className,
           )}
         >

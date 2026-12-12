@@ -67,7 +67,7 @@ function HomePage() {
           action={
             <Link
               to="/stores"
-              className="text-sm font-medium text-muted-foreground hover:text-foreground"
+              className="-my-0.5 inline-block py-0.5 text-sm font-medium text-muted-foreground hover:text-foreground"
             >
               All stores
             </Link>
@@ -100,7 +100,7 @@ function HomePage() {
               <Link
                 to="/events/$eventId"
                 params={{ eventId: event.id }}
-                className="text-sm font-medium text-muted-foreground hover:text-foreground"
+                className="-my-0.5 inline-block py-0.5 text-sm font-medium text-muted-foreground hover:text-foreground"
               >
                 View event
               </Link>
@@ -116,7 +116,7 @@ function HomePage() {
             <Link
               to="/products"
               search={{}}
-              className="text-sm font-medium text-muted-foreground hover:text-foreground"
+              className="-my-0.5 inline-block py-0.5 text-sm font-medium text-muted-foreground hover:text-foreground"
             >
               View all
             </Link>

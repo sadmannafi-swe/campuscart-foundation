@@ -23,6 +23,8 @@ export function CatalogResults({ catalog, empty }: { catalog: CatalogView; empty
   if (catalog.products.length === 0) return <>{empty}</>;
   return (
     <>
+      {/* Cards are h3s: give them a section heading under the page h1. */}
+      <h2 className="sr-only">Listings</h2>
       <div
         className={cn("transition-opacity", catalog.isRefreshing && "opacity-60")}
         aria-busy={catalog.isRefreshing}

@@ -112,6 +112,7 @@ function PreOwnedBrowse() {
             type="button"
             variant="outline"
             className="h-10"
+            aria-label="Filters"
             aria-expanded={showFilters}
             onClick={() => setShowFilters((s) => !s)}
           >
@@ -261,13 +262,16 @@ function PreOwnedBrowse() {
               }
             />
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-              {listings.map((l, i) => (
-                <Reveal key={l.id} delay={(i % 5) * 60} className="h-full">
-                  <PreOwnedCard listing={l} className="h-full" />
-                </Reveal>
-              ))}
-            </div>
+            <>
+              <h2 className="sr-only">Listings</h2>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
+                {listings.map((l, i) => (
+                  <Reveal key={l.id} delay={(i % 5) * 60} className="h-full">
+                    <PreOwnedCard listing={l} className="h-full" />
+                  </Reveal>
+                ))}
+              </div>
+            </>
           )}
         </div>
       </div>

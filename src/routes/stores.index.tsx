@@ -7,7 +7,7 @@ import { BackButton } from "@/components/common/BackButton";
 import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
 import { StoreCard } from "@/components/commerce/StoreCard";
 import { EmptyState } from "@/components/common/StateBlocks";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { categories } from "@/data/marketplace";
 import { useLiveStores } from "@/lib/liveCatalog";
 
@@ -43,55 +43,61 @@ function StoresPage() {
           order directly from campus.
         </p>
 
-        <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,24rem)_1fr] lg:items-center">
-          <div className="relative">
-            <label htmlFor="store-search" className="sr-only">
-              Search stores
-            </label>
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <input
-              id="store-search"
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search stores"
-              className="h-11 w-full rounded-full border border-border bg-surface pl-10 pr-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            />
+        {/* The category tabs control the store list below (its tab panel). */}
+        <Tabs value={category} onValueChange={setCategory}>
+          <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,24rem)_1fr] lg:items-center">
+            <div className="relative">
+              <label htmlFor="store-search" className="sr-only">
+                Search stores
+              </label>
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <input
+                id="store-search"
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search stores"
+                className="h-11 w-full rounded-full border border-border bg-surface pl-10 pr-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <TabsList className="flex w-full justify-start overflow-x-auto">
+                <TabsTrigger value="all">All</TabsTrigger>
+                {categories.map((c) => (
+                  <TabsTrigger key={c.id} value={c.slug} className="whitespace-nowrap">
+                    {c.name}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
           </div>
 
-          <Tabs value={category} onValueChange={setCategory} className="min-w-0">
-            <TabsList className="flex w-full justify-start overflow-x-auto">
-              <TabsTrigger value="all">All</TabsTrigger>
-              {categories.map((c) => (
-                <TabsTrigger key={c.id} value={c.slug} className="whitespace-nowrap">
-                  {c.name}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </div>
-
-        <div className="mt-8">
-          {filtered.length === 0 && !isLoading ? (
-            <EmptyState
-              title="No stores found"
-              description={
-                stores.length === 0
-                  ? "Verified campus stores will appear here once they're approved."
-                  : "Try a different name or category filter."
-              }
-            />
-          ) : (
-            <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-              {filtered.map((store) => (
-                <StoreCard key={store.id} store={store} />
-              ))}
-            </div>
-          )}
-        </div>
+          <TabsContent value={category} className="mt-8">
+            {filtered.length === 0 && !isLoading ? (
+              <EmptyState
+                title="No stores found"
+                description={
+                  stores.length === 0
+                    ? "Verified campus stores will appear here once they're approved."
+                    : "Try a different name or category filter."
+                }
+              />
+            ) : (
+              <>
+                <h2 className="sr-only">Stores</h2>
+                <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+                  {filtered.map((store) => (
+                    <StoreCard key={store.id} store={store} />
+                  ))}
+                </div>
+              </>
+            )}
+          </TabsContent>
+        </Tabs>
       </div>
     </SiteLayout>
   );

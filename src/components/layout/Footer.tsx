@@ -49,13 +49,13 @@ export function Footer() {
 
         {columns.map((column) => (
           <div key={column.title}>
-            <h3 className="text-sm font-semibold">{column.title}</h3>
+            <h2 className="text-sm font-semibold">{column.title}</h2>
             <ul className="mt-3 space-y-2">
               {column.links.map((link) => (
                 <li key={link.label}>
                   <Link
                     to={link.to}
-                    className="text-sm text-ink-foreground/65 transition-colors hover:text-bloom"
+                    className="inline-flex min-h-6 items-center align-top text-sm text-ink-foreground/65 transition-colors hover:text-bloom"
                   >
                     {link.label}
                   </Link>
@@ -81,7 +81,7 @@ export function Footer() {
             href="https://sadmannafi.com"
             target="_blank"
             rel="noopener"
-            className="dev-credit__name rounded-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-bloom focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
+            className="dev-credit__name -my-1 inline-block rounded-sm py-1 font-semibold outline-none focus-visible:ring-2 focus-visible:ring-bloom focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
           >
             Sadman Nahial Nafi
           </a>

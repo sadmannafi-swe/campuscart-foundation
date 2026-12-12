@@ -159,9 +159,9 @@ export function FounderCard({ member }: { member: TeamMember }) {
               <Star className="size-4 fill-current" aria-hidden="true" />
               Founder &amp; Lead
             </span>
-            <h3 className="mt-3 font-display text-[1.65rem] font-bold leading-tight tracking-[-0.02em] sm:text-[1.9rem]">
+            <h2 className="mt-3 font-display text-[1.65rem] font-bold leading-tight tracking-[-0.02em] sm:text-[1.9rem]">
               {member.name}
-            </h3>
+            </h2>
             <p className="mt-1 text-base text-muted-foreground sm:text-lg">{member.title}</p>
             <ul
               className="mt-4 flex flex-wrap items-center justify-center gap-y-2 sm:justify-start"
@@ -218,9 +218,9 @@ export function MemberCard({ member }: { member: TeamMember }) {
       <span aria-hidden="true" className="team-brush absolute" />
       <Sheen />
       <ProfilePhoto member={member} size="md" />
-      <h3 className="relative mt-4 font-display text-xl font-bold tracking-[-0.015em]">
+      <h2 className="relative mt-4 font-display text-xl font-bold tracking-[-0.015em]">
         {member.name}
-      </h3>
+      </h2>
       <p className="team-role relative mt-2.5 inline-flex max-w-full items-center rounded-full bg-[var(--acc-soft)] px-4 py-1.5 text-[13px] font-semibold leading-snug text-[var(--acc)]">
         {member.title}
       </p>

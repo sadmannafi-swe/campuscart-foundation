@@ -21,7 +21,10 @@ export function PageBreadcrumb({ items }: { items: Crumb[] }) {
           <Fragment key={item.label}>
             <BreadcrumbItem>
               {item.to && index < items.length - 1 ? (
-                <Link to={item.to} className="transition-colors hover:text-primary">
+                <Link
+                  to={item.to}
+                  className="-my-0.5 inline-block py-0.5 transition-colors hover:text-primary"
+                >
                   {item.label}
                 </Link>
               ) : (

@@ -19,7 +19,7 @@ const benefits = [
 
 export default function SellerEntry() {
   return (
-    <div className="min-h-screen bg-background">
+    <main className="min-h-screen bg-background">
       <div className="mx-auto w-full max-w-md px-4 py-8 sm:py-12">
         <div className="flex flex-col items-center text-center">
           <BrandImage
@@ -77,7 +77,7 @@ export default function SellerEntry() {
           <Link
             to="/auth"
             search={{ mode: "login" }}
-            className="text-sm font-semibold text-primary"
+            className="inline-block py-0.5 text-sm font-semibold text-primary"
           >
             Login with your buyer account
           </Link>
@@ -98,11 +98,11 @@ export default function SellerEntry() {
         </section>
 
         <p className="mt-8 text-center text-xs text-muted-foreground">
-          <Link to="/" className="hover:text-primary">
+          <Link to="/" className="inline-block py-1 hover:text-primary">
             ← Back to CampusCart
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

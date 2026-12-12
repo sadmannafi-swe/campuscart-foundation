@@ -317,7 +317,7 @@ function ProductsPage() {
                       type="button"
                       aria-label="Remove category filter"
                       onClick={() => toggleCategory(slug)}
-                      className="cursor-pointer"
+                      className="-my-1.5 -mr-1.5 cursor-pointer rounded-full p-1.5"
                     >
                       <X className="size-3" />
                     </button>

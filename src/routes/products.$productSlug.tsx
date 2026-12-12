@@ -251,7 +251,7 @@ function WhatsAppButton({ product }: { product: Product }) {
     <Button
       asChild
       variant="outline"
-      className="w-full border-[#25D366]/50 text-[#128C7E] hover:bg-[#25D366]/10 hover:text-[#128C7E] sm:w-auto"
+      className="w-full border-[#25D366]/50 text-[#075E54] hover:bg-[#25D366]/10 hover:text-[#075E54] dark:text-[#25D366] dark:hover:text-[#25D366] sm:w-auto"
     >
       <a
         href={href}
@@ -300,7 +300,9 @@ function LiveProductInfo({
           {product.condition.replace("-", " ")}
         </Badge>
         {available ? (
-          <span className="text-xs font-semibold text-accent">In stock</span>
+          <span className="text-xs font-semibold text-[oklch(0.45_0.12_152)] dark:text-accent">
+            In stock
+          </span>
         ) : (
           <span className="text-xs font-semibold text-destructive">Out of stock</span>
         )}
@@ -458,7 +460,9 @@ function StaticProductDetails({
                 {product.condition.replace("-", " ")}
               </Badge>
               {product.inStock ? (
-                <span className="text-xs font-semibold text-accent">In stock</span>
+                <span className="text-xs font-semibold text-[oklch(0.45_0.12_152)] dark:text-accent">
+                  In stock
+                </span>
               ) : (
                 <span className="text-xs font-semibold text-destructive">Out of stock</span>
               )}
