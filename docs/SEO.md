@@ -29,18 +29,18 @@ Google, on content and on links over time.
 
 ## 2. Issues fixed and their status
 
-| Issue                                          | Status                    | Evidence                                                                                   |
-| ---------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------ |
-| A-01 page heads in raw HTML                    | Completed                 | `server/routes/seoPages.ts`, `vite.config.ts` plugin `seoPages`; `server/seoPages.test.ts` |
-| A-02 real 404s                                 | Completed                 | `scripts/routes.mjs` final route `status: 404`; `server/vercelRoutes.test.ts`              |
-| A-03 `/`, `/index.html`, `/diu.html`, `…/` 308 | Completed                 | `scripts/routes.mjs`; `src/lib/homeFirstPaint.test.ts`                                     |
-| A-04 duplicate host                            | Completed                 | `X-Robots-Tag: noindex` when host ≠ `www.campuscart.com.bd`; vercelRoutes test             |
-| A-05 category metadata                         | Completed                 | `categorySeo()` in `shared/seo.ts`; `dist/seo/category-*.html`                             |
-| A-06 Pre-Owned/BashaLagbe                      | Completed                 | `preownedSeo`, `bashaSeo`; server injection; sitemap test fixtures                         |
-| A-07 university pages                          | Completed                 | `src/routes/universities.*.tsx`                                                            |
-| A-08 sitemap split                             | Completed                 | `sitemapIndexXml`, `/sitemap-:n.xml`; `server/sitemap.test.ts`                             |
-| Search Console / Bing / GA4 / Merchant Center  | Blocked (external access) | See section 12                                                                             |
-| Production deploy                              | Requires approval         | Branch Preview only                                                                        |
+| Issue                                          | Status            | Evidence                                                                                   |
+| ---------------------------------------------- | ----------------- | ------------------------------------------------------------------------------------------ |
+| A-01 page heads in raw HTML                    | Completed         | `server/routes/seoPages.ts`, `vite.config.ts` plugin `seoPages`; `server/seoPages.test.ts` |
+| A-02 real 404s                                 | Completed         | `scripts/routes.mjs` final route `status: 404`; `server/vercelRoutes.test.ts`              |
+| A-03 `/`, `/index.html`, `/diu.html`, `…/` 308 | Completed         | `scripts/routes.mjs`; `src/lib/homeFirstPaint.test.ts`                                     |
+| A-04 duplicate host                            | Completed         | `X-Robots-Tag: noindex` when host ≠ `www.campuscart.com.bd`; vercelRoutes test             |
+| A-05 category metadata                         | Completed         | `categorySeo()` in `shared/seo.ts`; `dist/seo/category-*.html`                             |
+| A-06 Pre-Owned/BashaLagbe                      | Completed         | `preownedSeo`, `bashaSeo`; server injection; sitemap test fixtures                         |
+| A-07 university pages                          | Completed         | `src/routes/universities.*.tsx`                                                            |
+| A-08 sitemap split                             | Completed         | `sitemapIndexXml`, `/sitemap-:n.xml`; `server/sitemap.test.ts`                             |
+| GA4                                            | Completed         | `src/lib/analytics.ts` (G-21JXSM1S0Y, www only); verified on production                    |
+| Production deploy                              | Requires approval | Branch Preview only                                                                        |
 
 ## 3. Files changed
 
@@ -165,13 +165,13 @@ Core Web Vitals report after deploy.
 
 ## 12. External authorisation needed (Blocked)
 
-| Item                  | What the owner must do                                                                                                                                                      |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Google Search Console | Add a **Domain property** `campuscart.com.bd`, verify with the DNS TXT record Google gives (add it in Vercel DNS), then submit `https://www.campuscart.com.bd/sitemap.xml`. |
-| Bing Webmaster Tools  | Import the site from Search Console.                                                                                                                                        |
-| GA4                   | Create a property and share the Measurement ID (`G-…`). Adding it needs a CSP change and a cookie/consent notice; not added yet.                                            |
-| Merchant Center       | Optional. Needs a business account, shipping and return policies; products already carry Offer data. Not set up.                                                            |
-| Google OAuth          | Add `https://www.campuscart.com.bd` origin and `/api/auth/callback/google` redirect so `SITE_URL` can move to www.                                                          |
+| Item                  | What the owner must do                                                                                                                                                                                                                                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Google Search Console | Add a **Domain property** `campuscart.com.bd`, verify with the DNS TXT record Google gives (add it in Vercel DNS), then submit `https://www.campuscart.com.bd/sitemap.xml`.                                                                                                                                                                     |
+| Bing Webmaster Tools  | Import the site from Search Console.                                                                                                                                                                                                                                                                                                            |
+| GA4                   | Done: `G-21JXSM1S0Y` loads on www only, after page load; Google signals and ad personalisation off; reset tokens are removed from the address at startup (`src/lib/resetToken.ts`). Search words (`?q=`) are recorded; use GA → Data streams → Redact data to hide them. Add a line about analytics to the privacy notice when it is published. |
+| Merchant Center       | Optional. Needs a business account, shipping and return policies; products already carry Offer data. Not set up.                                                                                                                                                                                                                                |
+| Google OAuth          | Add `https://www.campuscart.com.bd` origin and `/api/auth/callback/google` redirect so `SITE_URL` can move to www.                                                                                                                                                                                                                              |
 
 No tokens or verification codes were created or invented.
 
