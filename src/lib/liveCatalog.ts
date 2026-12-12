@@ -47,6 +47,7 @@ export function liveProductFromApi(row: PublicProduct, now = Date.now()): Produc
     storeName: row.store_name,
     image: thumbUrl(image, 800) ?? undefined,
     imagePath: image,
+    images: row.images.filter(Boolean),
     sellerId: row.seller_id,
     universitySlug: row.university_slug,
     featuredIn: row.featured_university_slug ?? undefined,

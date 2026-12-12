@@ -51,7 +51,7 @@ import {
 } from "@/data/marketplace";
 import { useMarketplace } from "@/lib/marketplace";
 import { useImageFallback } from "@/lib/useImageFallback";
-import { cloudSrcSet, PRODUCT_PHOTO_SIZES, PRODUCT_PHOTO_WIDTHS } from "@shared/images";
+import { ProductGallery } from "@/components/commerce/ProductGallery";
 
 export const Route = createFileRoute("/products/$productSlug")({
   loader: async ({ params, context }) => {
@@ -176,28 +176,15 @@ function LiveProductDetails({ slug }: { slug: string }) {
           </div>
         ) : (
           <div className="grid gap-8 lg:grid-cols-2">
-            <div
-              style={{ viewTransitionName: "product-hero" }}
-              className={cn(
-                "grid aspect-square w-full place-items-center overflow-hidden rounded-3xl border border-border bg-gradient-to-br",
-                product.accentFrom,
-                product.accentTo,
-              )}
-            >
-              {img.showImage ? (
-                <img
-                  src={product.image}
-                  srcSet={cloudSrcSet(product.imagePath, PRODUCT_PHOTO_WIDTHS)}
-                  sizes={PRODUCT_PHOTO_SIZES}
-                  alt={product.name}
-                  fetchPriority="high"
-                  className="size-full object-cover"
-                  onError={img.onError}
-                />
-              ) : (
+            <ProductGallery
+              key={product.id}
+              images={product.images ?? (product.imagePath ? [product.imagePath] : [])}
+              name={product.name}
+              className={cn(product.accentFrom, product.accentTo)}
+              fallback={
                 <CategoryIcon name={category?.icon ?? "Tag"} className="size-24 text-primary/70" />
-              )}
-            </div>
+              }
+            />
             <LiveProductInfo
               product={product}
               categoryName={productCategoryLabel(product.categorySlug, product.categoryOther)}

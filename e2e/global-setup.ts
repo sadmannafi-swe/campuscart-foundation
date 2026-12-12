@@ -47,6 +47,8 @@ export default async function globalSetup(): Promise<void> {
           description: "A warm LED desk lamp for late-night study.",
           images: [
             `https://res.cloudinary.com/${CLOUD_NAME}/image/upload/v1/campuscart/product/${sellerId}/lamp.jpg`,
+            `https://res.cloudinary.com/${CLOUD_NAME}/image/upload/v1/campuscart/product/${sellerId}/lamp-side.jpg`,
+            `https://res.cloudinary.com/${CLOUD_NAME}/image/upload/v1/campuscart/product/${sellerId}/lamp-box.jpg`,
           ],
         },
       }),

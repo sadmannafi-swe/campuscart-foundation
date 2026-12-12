@@ -58,6 +58,8 @@ export interface Product {
   image?: string | undefined;
   /** storage path of the live listing photo (for re-signing) */
   imagePath?: string | undefined;
+  /** live listings: every photo, original addresses, in the seller's order */
+  images?: string[] | undefined;
   /** live listings: owning seller + university marketplace */
   sellerId?: string | undefined;
   universitySlug?: string | undefined;

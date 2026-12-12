@@ -31,3 +31,8 @@ export const WIDE_CARD_SIZES = "(min-width: 1024px) 33vw, (min-width: 640px) 50v
 export const PRODUCT_PHOTO_WIDTHS = [480, 640, 828, 1080, 1280] as const;
 export const PRODUCT_PHOTO_SIZES = "(min-width: 1024px) 600px, 100vw";
 export const PRODUCT_PHOTO_FALLBACK = 800;
+
+/** Full-screen photo viewer: up to a large copy for zooming in. */
+export const VIEWER_WIDTHS = [640, 1080, 1600, 2400] as const;
+/** Thumbnail buttons under the product photo and in the viewer. */
+export const THUMB_WIDTH = 160;

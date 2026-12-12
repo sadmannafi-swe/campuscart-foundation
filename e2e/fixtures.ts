@@ -1,11 +1,11 @@
 import { test as base, expect, type Page } from "@playwright/test";
 import { BASE, CLOUD_NAME, PASSWORD } from "./env";
 
-// A 1×1 PNG: every product photo in the tests.
-const PIXEL = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-  "base64",
-);
+// Every product photo in the tests: an 800×600 picture, big enough to zoom into.
+const PHOTO =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">' +
+  '<rect width="800" height="600" fill="#e8dcc4"/><circle cx="400" cy="300" r="180" fill="#1f2a44"/>' +
+  "</svg>";
 
 /**
  * Pages with no outside network: Cloudinary uploads and images are answered here (an upload
@@ -19,7 +19,7 @@ export const test = base.extend<{ pageErrors: string[] }>({
   context: async ({ context }, use) => {
     await context.route(/googletagmanager|google-analytics/, (r) => r.abort());
     await context.route("https://res.cloudinary.com/**", (r) =>
-      r.fulfill({ body: PIXEL, contentType: "image/png" }),
+      r.fulfill({ body: PHOTO, contentType: "image/svg+xml" }),
     );
     await context.route(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`, (r) => {
       const form = r.request().postData() ?? "";
