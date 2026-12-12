@@ -358,6 +358,7 @@ function DimensionChips({
       {adding && (
         <div className="wiz-rise mt-3 flex gap-2">
           <Input
+            autoComplete="off"
             autoFocus
             aria-label={isVolume ? "Volume amount" : `New ${dim.name}`}
             value={draft}
@@ -459,6 +460,7 @@ function AddOption({
       </div>
       <div className="flex gap-2">
         <Input
+          autoComplete="off"
           aria-label="Custom option name"
           value={custom}
           placeholder="Or type one, e.g. Flavour"
@@ -608,6 +610,7 @@ export function PriceStockEditor({
         </p>
         <div className="flex items-center gap-1.5">
           <Input
+            autoComplete="off"
             aria-label="Stock for all variants"
             type="number"
             min={0}
@@ -658,6 +661,7 @@ export function PriceStockEditor({
                       ৳
                     </span>
                     <Input
+                      autoComplete="off"
                       aria-label={`Price for ${label}`}
                       type="number"
                       min={0}
@@ -677,6 +681,7 @@ export function PriceStockEditor({
               </div>
               {showSku && (
                 <Input
+                  autoComplete="off"
                   aria-label={`SKU for ${label}`}
                   placeholder="SKU code (optional)"
                   maxLength={40}
@@ -766,6 +771,7 @@ export function SizeChartEditor({
                     <th key={ci} className="align-bottom">
                       <div className="flex gap-1">
                         <Input
+                          autoComplete="off"
                           aria-label={`Column ${ci + 1} name`}
                           value={c.label}
                           maxLength={30}
@@ -780,6 +786,7 @@ export function SizeChartEditor({
                           className="h-8 min-w-20 text-xs font-semibold"
                         />
                         <Input
+                          autoComplete="off"
                           aria-label={`Column ${ci + 1} unit`}
                           value={c.unit}
                           maxLength={10}
@@ -821,6 +828,7 @@ export function SizeChartEditor({
                     <td>
                       <div className="flex items-center gap-1">
                         <Input
+                          autoComplete="off"
                           aria-label={`Row ${ri + 1} size`}
                           value={r.size}
                           maxLength={20}
@@ -849,6 +857,7 @@ export function SizeChartEditor({
                     {r.values.map((v, ci) => (
                       <td key={ci}>
                         <Input
+                          autoComplete="off"
                           aria-label={`${r.size} ${chart.columns[ci]?.label ?? ""}`}
                           value={v}
                           maxLength={15}

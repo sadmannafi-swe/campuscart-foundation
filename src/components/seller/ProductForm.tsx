@@ -380,6 +380,7 @@ function Wizard({
               <Label htmlFor="p-name">What are you selling?</Label>
               <Input
                 id="p-name"
+                autoComplete="off"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Handpainted Campus T-shirt"
@@ -542,6 +543,7 @@ function Wizard({
               </Label>
               <Textarea
                 id="p-desc"
+                autoComplete="off"
                 value={description}
                 onChange={(e) => setDescription(e.target.value.slice(0, 500))}
                 placeholder="Material, how to use, what's included…"
@@ -722,6 +724,7 @@ function MoneyInput({
       </span>
       <Input
         id={id}
+        autoComplete="off"
         type="number"
         min={0}
         step="1"
