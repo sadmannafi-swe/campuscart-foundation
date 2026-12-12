@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient, authErrorMessage } from "@/lib/authClient";
+import { resetToken } from "@/lib/resetToken";
 
 export const Route = createFileRoute("/reset-password")({
   head: () => ({
@@ -33,7 +34,8 @@ function ResetPasswordPage() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
-    const token = new URLSearchParams(window.location.search).get("token");
+    // Taken out of the address at startup (src/lib/resetToken.ts).
+    const token = resetToken();
     if (!token) {
       setBusy(false);
       toast.error(

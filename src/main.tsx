@@ -5,6 +5,7 @@ import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { retryQuery } from "./lib/api";
 import { startAnalytics } from "./lib/analytics";
+import { takeResetTokenFromAddress } from "./lib/resetToken";
 import { FIRST_PAINT_ATTR } from "./lib/firstPaintFlag";
 import { dropAllDefaults, dropDefaultJsonLd, watchHeadDefaults } from "./lib/headDefaults";
 import "./styles.css";
@@ -12,6 +13,9 @@ import "./styles.css";
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: retryQuery, refetchOnWindowFocus: true } },
 });
+
+// Before the router (and analytics) read the address: see src/lib/resetToken.ts.
+takeResetTokenFromAddress();
 
 const router = createRouter({
   routeTree,
@@ -49,7 +53,7 @@ const stopWatchingPath = router.subscribe("onRendered", ({ toLocation }) => {
   stopWatchingPath();
 });
 
-startAnalytics(router);
+startAnalytics();
 
 const root = createRoot(document.getElementById("root")!);
 const render = () =>
