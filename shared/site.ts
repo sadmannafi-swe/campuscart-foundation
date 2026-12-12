@@ -5,7 +5,7 @@
  * public/robots.txt and in the SITE_URL setting together (docs/SEO_SETUP.md); tests
  * check that the files match.
  */
-export const SITE_ORIGIN = "https://campuscart-foundation.vercel.app";
+export const SITE_ORIGIN = "https://www.campuscart.com.bd";
 
 /** The marketplace a first visit opens: the one search engines see. */
 export const DEFAULT_MARKETPLACE = "diu";

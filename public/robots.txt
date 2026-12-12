@@ -15,4 +15,4 @@ Allow: /
 User-agent: *
 Allow: /
 
-Sitemap: https://campuscart-foundation.vercel.app/sitemap.xml
+Sitemap: https://www.campuscart.com.bd/sitemap.xml

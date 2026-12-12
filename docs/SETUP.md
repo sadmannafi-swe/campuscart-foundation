@@ -38,7 +38,7 @@ cloudinary.com → **Settings → API Keys** → copy the **API environment vari
 | `ADMIN_EMAILS` | your e-mail | ✓ | ✓ |
 | `CRON_SECRET` | `openssl rand -base64 32` | ✓ | |
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32` (optional) | ✓ | ✓ |
-| `SITE_URL` | `https://campuscart-foundation.vercel.app` (already set) | ✓ | |
+| `SITE_URL` | `https://www.campuscart.com.bd` (must match `SITE_ORIGIN` in `shared/site.ts`) | ✓ | |
 
 Previews must set `MONGODB_DB` to their own database (not `campuscart`); otherwise every API
 request answers 503 "Preview database not configured" instead of touching production data.
