@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
 import { routeTree } from "./routeTree.gen";
 import { retryQuery } from "./lib/api";
+import { startAnalytics } from "./lib/analytics";
 import { FIRST_PAINT_ATTR } from "./lib/firstPaintFlag";
 import { dropAllDefaults, dropDefaultJsonLd, watchHeadDefaults } from "./lib/headDefaults";
 import "./styles.css";
@@ -47,6 +48,8 @@ const stopWatchingPath = router.subscribe("onRendered", ({ toLocation }) => {
   dropAllDefaults(document.head);
   stopWatchingPath();
 });
+
+startAnalytics(router);
 
 const root = createRoot(document.getElementById("root")!);
 const render = () =>

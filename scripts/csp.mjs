@@ -20,7 +20,10 @@ export function inlineScriptHashes(html) {
 export function buildCsp(html) {
   return [
     "default-src 'self'",
-    ["script-src 'self'", ...inlineScriptHashes(html)].join(" "),
+    // Google Analytics (src/lib/analytics.ts) loads gtag.js from googletagmanager.com.
+    ["script-src 'self'", ...inlineScriptHashes(html), "https://www.googletagmanager.com"].join(
+      " ",
+    ),
     // Radix/recharts set inline styles; styles cannot run script.
     "style-src 'self' 'unsafe-inline'",
     // Fonts are self-hosted (src/assets/fonts).
@@ -28,7 +31,8 @@ export function buildCsp(html) {
     // Product and avatar photos come from Cloudinary; older listings may use other
     // https hosts, and images cannot execute script.
     "img-src 'self' data: blob: https:",
-    "connect-src 'self' https://api.cloudinary.com",
+    // Uploads go straight to Cloudinary; GA sends its hits to the google-analytics hosts.
+    "connect-src 'self' https://api.cloudinary.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com",
     // BashaLagbe map previews.
     "frame-src https://www.google.com",
     "frame-ancestors 'none'",
