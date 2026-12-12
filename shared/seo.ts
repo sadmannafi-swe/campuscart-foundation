@@ -91,13 +91,13 @@ export function breadcrumbJsonLd(trail: { name: string; path: string }[]): Recor
   };
 }
 
-const HOME_CRUMB = { name: "Home", path: "/diu" };
+const HOME_CRUMB = { name: "Home", path: "/" };
 
 // ---- Home ------------------------------------------------------------------------
 
-export const HOME_TITLE = "DIU CampusCart — Student Marketplace in Bangladesh";
+export const HOME_TITLE = "CampusCart — DIU Marketplace to Buy, Sell and Shop at DIU";
 export const HOME_DESCRIPTION =
-  "Buy and sell on campus with DIU CampusCart, the Daffodil International University student marketplace: books, gadgets, used items, rooms and blood donors.";
+  "CampusCart is the DIU marketplace and online shop for Daffodil International University students: buy and sell books, gadgets, used items and more.";
 
 /**
  * The site's name and owner, on the home page. Google takes a site's name from the home
@@ -112,7 +112,9 @@ export function homeJsonLd(logoPath: string): Record<string, unknown> {
         "@type": "WebSite",
         "@id": `${site}#website`,
         name: BRAND,
-        alternateName: ["DIU CampusCart", "CampusCart BD"],
+        // The names people search for: the brand alone, with the university, and the
+        // country.
+        alternateName: ["CampusCart DIU", "DIU CampusCart", "CampusCart BD"],
         url: site,
         inLanguage: "en-BD",
         publisher: { "@id": `${site}#organization` },
@@ -121,10 +123,11 @@ export function homeJsonLd(logoPath: string): Record<string, unknown> {
         "@type": "Organization",
         "@id": `${site}#organization`,
         name: BRAND,
+        alternateName: ["CampusCart DIU", "DIU CampusCart"],
         url: site,
         logo: absoluteUrl(logoPath),
         description:
-          "CampusCart is a university marketplace in Bangladesh where verified students buy and sell on campus.",
+          "CampusCart is the student marketplace of Daffodil International University (DIU) in Bangladesh, where verified students buy, sell and shop on campus.",
         areaServed: { "@type": "Country", name: "Bangladesh" },
       },
     ],
@@ -135,7 +138,7 @@ export function homeSeo(logoPath: string): PageSeo {
   return {
     title: HOME_TITLE,
     description: HOME_DESCRIPTION,
-    path: "/diu",
+    path: "/",
     jsonLd: [homeJsonLd(logoPath)],
   };
 }

@@ -132,7 +132,7 @@ describe("home page first paint", () => {
       `<div class="${HOME_PAGE_CLASS}"><h1 class="sr-only">${HOME_HEADING}</h1>` +
         `<div class="${HOME_BANNER_CLASS}">`,
     );
-    expect(readFileSync("src/routes/diu.tsx", "utf8")).toMatch(
+    expect(readFileSync("src/routes/index.tsx", "utf8")).toMatch(
       /<div className=\{HOME_PAGE_CLASS\}>\s*\{\/\*[^*]*\*\/\}\s*<h1 className="sr-only">\{HOME_HEADING\}<\/h1>\s*<HomeBanner /,
     );
   });
@@ -204,21 +204,18 @@ describe("home page first paint", () => {
     ).toThrow();
   });
 
-  it("is served for /diu, where / and /diu/ redirect, like the banner preload in index.html", () => {
+  it("is served for /, where /diu and the files behind it redirect, like the banner preload in index.html", () => {
     const routes = vercelRoutes("");
     const at = routes.findIndex((r) => r.dest === "/diu.html");
-    expect(routes[at]).toEqual({ src: "^/diu$", dest: "/diu.html" });
-    const toHome = routes.findIndex((r) => r.headers?.["Location"] === "/diu" && r.status === 308);
+    expect(routes[at]).toEqual({ src: "^/$", dest: "/diu.html" });
+    const toHome = routes.findIndex((r) => r.headers?.["Location"] === "/" && r.status === 308);
     expect(toHome).toBeGreaterThan(-1);
     expect(toHome).toBeLessThan(at);
-    for (const p of ["/", "/diu/", "/index.html", "/diu.html"])
+    for (const p of ["/diu", "/diu/", "/index.html", "/diu.html"])
       expect(new RegExp(routes[toHome]!.src!).test(p), p).toBe(true);
+    expect(new RegExp(routes[toHome]!.src!).test("/"), "/").toBe(false);
     // Before the filesystem and the index.html fallback, after the API.
     expect(at).toBeGreaterThan(routes.findIndex((r) => r.src === "^/api(/.*)?$"));
     expect(at).toBeLessThan(routes.findIndex((r) => r.handle === "filesystem"));
-    const home = /^\/(diu\/?)?$/;
-    for (const p of ["/", "/diu", "/diu/"]) expect(home.test(p), p).toBe(true);
-    for (const p of ["/diu-x", "/diux", "/diu/x", "/products", "/diu.html", ""])
-      expect(home.test(p), p).toBe(false);
   });
 });

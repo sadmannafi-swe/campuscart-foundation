@@ -65,7 +65,7 @@ export function DeleteAccount() {
       await signOut().catch(() => undefined);
       queryClient.clear();
       toast.success("Your account has been deleted.");
-      void navigate({ to: "/diu", replace: true });
+      void navigate({ to: "/", replace: true });
     } catch (err) {
       const reauth = err instanceof ApiError && err.code === "REAUTH_REQUIRED";
       setError({

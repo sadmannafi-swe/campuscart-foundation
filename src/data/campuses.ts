@@ -8,7 +8,7 @@ export interface Campus {
   /** Live marketplaces link straight to their own route. */
   status: "live" | "coming-soon";
   /** Path for live campuses; undefined means it uses the placeholder route. */
-  path?: "/diu";
+  path?: "/";
   /** Logo image URL shown on the campus card. */
   logo: string;
 }
@@ -28,7 +28,7 @@ export const campuses: Campus[] = [
     shortName: "DIU",
     tagline: "Daffodil International University",
     status: "live",
-    path: "/diu",
+    path: "/",
     logo: brandAssets.diu,
   },
   {

@@ -89,7 +89,12 @@ describe("home page head", () => {
     expect(t.title).toBe(HOME_TITLE);
     expect(HOME_TITLE.length).toBeLessThanOrEqual(60);
     expect(HOME_DESCRIPTION.length).toBeLessThanOrEqual(160);
-    for (const phrase of ["DIU CampusCart", "Daffodil International University", "Buy and sell"])
+    for (const phrase of [
+      "CampusCart",
+      "DIU marketplace",
+      "Daffodil International University",
+      "buy and sell",
+    ])
       expect(HOME_DESCRIPTION).toContain(phrase);
     // No keyword stuffing: the brand once in the title, at most once in the description.
     expect(HOME_TITLE.match(/CampusCart/g)).toHaveLength(1);
@@ -97,8 +102,10 @@ describe("home page head", () => {
     expect(HOME_HEADING).toContain("Daffodil International University");
   });
 
-  it("is the canonical /diu, with the site's name and logo as structured data", () => {
-    expect(t.canonical).toBe(`${SITE_ORIGIN}/diu`);
+  it("is the site's root, with the site's name and logo as structured data", () => {
+    // Google shows a site name only for a home page at the root of the domain.
+    expect(t.canonical).toBe(`${SITE_ORIGIN}/`);
+    expect(HOME_TITLE.startsWith("CampusCart")).toBe(true);
     expect(t.robots).toBeUndefined();
     const [website, org] = t.jsonLd!["@graph"];
     expect(website).toMatchObject({

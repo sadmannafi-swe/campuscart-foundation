@@ -46,7 +46,7 @@ function OrderConfirmation() {
               <Link to="/orders">View my orders</Link>
             </Button>
             <Button asChild variant="outline">
-              <Link to="/diu">Continue shopping</Link>
+              <Link to="/">Continue shopping</Link>
             </Button>
           </div>
         </div>

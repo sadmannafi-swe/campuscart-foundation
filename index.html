@@ -27,7 +27,7 @@
       // srcset and sizes must match src/lib/heroImage.ts (checked by a test).
       (function () {
         var path = location.pathname.replace(/\/+$/, "");
-        if (path !== "" && path !== "/diu") return;
+        if (path !== "") return;
         var link = document.createElement("link");
         link.rel = "preload";
         link.as = "image";

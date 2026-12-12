@@ -40,7 +40,7 @@ describe("home banner images", () => {
   });
 
   it("index.html preloads exactly the AVIF set the page uses, on the home page only", () => {
-    for (const path of ["/", "/diu", "/diu/"]) {
+    for (const path of ["/"]) {
       const [link, ...rest] = runHeadScript(path);
       expect(rest).toHaveLength(0);
       expect(link).toMatchObject({
@@ -52,7 +52,7 @@ describe("home banner images", () => {
         imagesizes: HERO_SIZES,
       });
     }
-    for (const path of ["/products", "/stores/abc", "/diu-x", "/admin"]) {
+    for (const path of ["/products", "/stores/abc", "/diu-x", "/diu", "/admin"]) {
       expect(runHeadScript(path)).toHaveLength(0);
     }
   });

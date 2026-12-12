@@ -37,7 +37,7 @@ function EventPage() {
             description="Browse everything DIU students are selling right now."
             action={
               <Button asChild size="sm">
-                <Link to="/diu">Back to the marketplace</Link>
+                <Link to="/">Back to the marketplace</Link>
               </Button>
             }
           />

@@ -89,11 +89,11 @@ describe("Vercel routes", () => {
       "/admin.html",
     ]) {
       const r = at(p);
-      expect(r, p).toMatchObject({ kind: "redirect", status: 307, location: "/diu" });
+      expect(r, p).toMatchObject({ kind: "redirect", status: 307, location: "/" });
       // Security headers still apply to the redirect.
       expect(r.headers["x-frame-options"], p).toBe("DENY");
     }
-    expect(HOME_PATH).toBe(`/${DEFAULT_MARKETPLACE}`);
+    expect(HOME_PATH).toBe("/");
   });
 
   it("serves the console only at /ccadmingo, marked noindex", () => {
@@ -113,7 +113,7 @@ describe("Vercel routes", () => {
     expect(at("/api/admin/access")).toMatchObject({ kind: "serve", target: "/api" });
     expect(at("/api/admin")).toMatchObject({ kind: "serve", target: "/api" });
     expect(at("/sitemap.xml")).toMatchObject({ kind: "serve", target: "/api" });
-    expect(at("/diu")).toMatchObject({ target: "/diu.html" });
+    expect(at("/")).toMatchObject({ kind: "serve", status: 200, target: "/diu.html" });
     for (const p of ["/stores", "/auth", "/cart"])
       expect(at(p), p).toMatchObject({ kind: "serve", target: "/index.html", status: 200 });
     const asset = at("/assets/index-abc.js");
@@ -128,9 +128,9 @@ describe("Vercel routes", () => {
     expect(build).toContain("routes: vercelRoutes(csp, { appPaths, seoPages })");
   });
 
-  it("sends / and the files behind pages to /diu, and drops trailing slashes", () => {
-    for (const p of ["/", "/diu/", "/index.html", "/diu.html"])
-      expect(at(p), p).toMatchObject({ kind: "redirect", status: 308, location: "/diu" });
+  it("sends /diu and the files behind pages to /, and drops trailing slashes", () => {
+    for (const p of ["/diu", "/diu/", "/index.html", "/diu.html"])
+      expect(at(p), p).toMatchObject({ kind: "redirect", status: 308, location: "/" });
     expect(at("/products/")).toMatchObject({
       kind: "redirect",
       status: 308,
