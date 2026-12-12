@@ -168,9 +168,9 @@ describe("catalogue filters", () => {
     expect(JSON.stringify(f)).not.toContain("notes");
   });
 
-  it("new = the last 30 days; offers compare the was-price with the price", () => {
+  it("new = created in the last 3 days; offers compare the was-price with the price", () => {
     const f = catalogFilter("diu", { ...base, fresh: true, offers: true, instock: true }, ctx);
-    expect(f["created_at"]).toEqual({ $gte: new Date("2026-05-02T00:00:00Z") });
+    expect(f["created_at"]).toEqual({ $gt: new Date("2026-05-29T00:00:00Z") });
     expect(f["in_stock"]).toBe(true);
     expect(f["$and"]).toEqual([{ $expr: { $gt: ["$original_price", "$price"] } }]);
   });

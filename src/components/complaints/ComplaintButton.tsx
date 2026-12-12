@@ -29,6 +29,8 @@ const TEXT: Record<ComplaintTarget, { button: string; title: string }> = {
   product: { button: "Report this product", title: "Report this product" },
   store: { button: "Report this store", title: "Report this store" },
   order: { button: "Report a problem", title: "Report a problem with this order" },
+  buyer: { button: "Report buyer", title: "Report this buyer" },
+  feedback: { button: "Send feedback", title: "Complaint, recommendation or feedback" },
 };
 const MIN = 10;
 const MAX = 1000;
@@ -44,7 +46,8 @@ export function ComplaintButton({
   className,
 }: {
   targetType: ComplaintTarget;
-  targetId: string;
+  /** The product, store or order (not used for feedback). */
+  targetId?: string;
   /** "link": small muted text (listing pages); "button": outline button (order cards). */
   appearance?: "link" | "button";
   className?: string;
@@ -62,7 +65,8 @@ export function ComplaintButton({
   const [sent, setSent] = useState(false);
   const text = TEXT[targetType];
   const length = description.trim().length;
-  const groupName = `complaint-${targetType}-${targetId}`;
+  const groupName = `complaint-${targetType}-${targetId ?? "site"}`;
+  const isFeedback = targetType === "feedback";
 
   const start = () => {
     if (!user) {
@@ -84,13 +88,18 @@ export function ComplaintButton({
     try {
       await fileComplaint({
         target_type: targetType,
-        target_id: targetId,
+        ...(targetId && !isFeedback ? { target_id: targetId } : {}),
         category,
         description: description.trim(),
       });
-      toast.success("Complaint sent. We'll update you in your notifications.", {
-        action: viewMine,
-      });
+      toast.success(
+        isFeedback
+          ? "Thanks — CampusCart received your message."
+          : "Report sent. We'll update you in your notifications.",
+        {
+          action: viewMine,
+        },
+      );
       setOpen(false);
       setSent(true);
       void queryClient.invalidateQueries({ queryKey: ["my-complaints"] });
@@ -129,12 +138,17 @@ export function ComplaintButton({
           <DialogHeader>
             <DialogTitle>{text.title}</DialogTitle>
             <DialogDescription>
-              CampusCart staff review every complaint and send you updates. The seller isn&apos;t
-              told who complained.
+              {isFeedback
+                ? "Tell CampusCart what's wrong or what would make it better. Staff read every message."
+                : targetType === "buyer"
+                  ? "CampusCart staff review every report. The buyer isn't told who reported them."
+                  : "CampusCart staff review every complaint and send you updates. Nobody you report is told who reported them."}
             </DialogDescription>
           </DialogHeader>
           <fieldset className="space-y-2">
-            <legend className="mb-1 text-sm font-medium">What's wrong?</legend>
+            <legend className="mb-1 text-sm font-medium">
+              {isFeedback ? "What is it about?" : "What's wrong?"}
+            </legend>
             {categories.map((c) => (
               <label
                 key={c}
@@ -177,9 +191,13 @@ export function ComplaintButton({
             <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button variant="destructive" disabled={busy || length < MIN} onClick={submit}>
+            <Button
+              variant={isFeedback ? "default" : "destructive"}
+              disabled={busy || length < MIN}
+              onClick={submit}
+            >
               {busy && <Loader2 className="animate-spin" aria-hidden="true" />}
-              Send complaint
+              {isFeedback ? "Send" : "Send report"}
             </Button>
           </DialogFooter>
         </DialogContent>

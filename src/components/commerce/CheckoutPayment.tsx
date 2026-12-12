@@ -9,6 +9,7 @@ import {
   WALLET_LABEL,
   WALLET_NUMBER,
   paymentInstruction,
+  type CashoutQuote,
   type StorePaymentOptions,
   type Wallet,
 } from "@shared/sellerPayments";
@@ -20,6 +21,21 @@ import { formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export type CheckoutMethod = "cod" | Wallet;
+
+/**
+ * Brand colours for the selected wallet. The text stays in the theme's foreground colour
+ * (Nagad orange is too light for text); colour marks the border, ring and badge.
+ */
+const BRAND: Record<Wallet, { selected: string; badge: string }> = {
+  bkash: {
+    selected: "border-[#E2136E] bg-[#E2136E]/10 ring-2 ring-[#E2136E]",
+    badge: "bg-[#E2136E] text-white",
+  },
+  nagad: {
+    selected: "border-[#F6921E] bg-[#F6921E]/10 ring-2 ring-[#F6921E]",
+    badge: "bg-gradient-to-br from-[#F6921E] to-[#EC1C24] text-white",
+  },
+};
 
 /**
  * Wallets offered for these items: only those EVERY store in the order accepts for every
@@ -44,6 +60,7 @@ export function useCheckoutPaymentOptions(items: CartItem[], enabled: boolean) {
 }
 
 export function CheckoutPayment({
+  quotes,
   items,
   options,
   wallets,
@@ -54,6 +71,8 @@ export function CheckoutPayment({
   payerNumber,
   onPayerNumber,
 }: {
+  /** Per store: what to pay with the chosen wallet (null = not this wallet / COD). */
+  quotes: Record<string, CashoutQuote | null>;
   items: CartItem[];
   options: StorePaymentOptions[];
   wallets: Wallet[];
@@ -80,29 +99,54 @@ export function CheckoutPayment({
         Payment method
       </h2>
       <div role="radiogroup" aria-label="Payment method" className="grid gap-2 sm:grid-cols-3">
-        {choices.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            role="radio"
-            aria-checked={method === c.id}
-            onClick={() => onMethod(c.id)}
-            className={cn(
-              "flex items-start gap-2 rounded-xl border border-border p-3 text-left transition-colors hover:border-primary/50",
-              method === c.id && "border-primary bg-primary-soft/50",
-            )}
-          >
-            {c.id === "cod" ? (
-              <Banknote className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-            ) : (
-              <Smartphone className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-            )}
-            <span>
-              <span className="block text-sm font-semibold">{c.label}</span>
-              <span className="block text-[11px] text-muted-foreground">{c.hint}</span>
-            </span>
-          </button>
-        ))}
+        {choices.map((c) => {
+          const on = method === c.id;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              data-testid={`pay-${c.id}`}
+              onClick={() => onMethod(c.id)}
+              className={cn(
+                "relative flex items-start gap-2 rounded-xl border border-border p-3 text-left transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                on &&
+                  (c.id === "cod"
+                    ? "border-primary bg-primary-soft/50 ring-2 ring-primary"
+                    : BRAND[c.id].selected),
+              )}
+            >
+              {c.id === "cod" ? (
+                <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10">
+                  <Banknote className="size-4 text-primary" aria-hidden="true" />
+                </span>
+              ) : (
+                <span
+                  className={cn(
+                    "grid size-7 shrink-0 place-items-center rounded-lg",
+                    BRAND[c.id].badge,
+                  )}
+                >
+                  <Smartphone className="size-4" aria-hidden="true" />
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">{c.label}</span>
+                <span className="block text-[11px] text-muted-foreground">{c.hint}</span>
+              </span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "grid size-4 shrink-0 place-items-center rounded-full border",
+                  on ? "border-foreground bg-foreground text-background" : "border-border",
+                )}
+              >
+                {on && <Check className="size-3" />}
+              </span>
+            </button>
+          );
+        })}
       </div>
       {wallets.length === 0 && (
         <p className="text-[11px] text-muted-foreground">
@@ -115,9 +159,9 @@ export function CheckoutPayment({
           const opt = options.find((o) => o.store_id === sid);
           const acc = opt?.methods[method];
           if (!opt || !acc) return null;
-          const amount = items
-            .filter((i) => i.storeId === sid)
-            .reduce((n, i) => n + i.price * i.quantity, 0);
+          const q = quotes[sid];
+          if (!q) return null;
+          const amount = q.total;
           return (
             <div
               key={sid}
@@ -127,6 +171,28 @@ export function CheckoutPayment({
               <p className="text-sm font-semibold">
                 Pay {opt.store_name}: {formatPrice(amount)}
               </p>
+              {q.applies && (
+                <dl
+                  className="grid grid-cols-[1fr_auto] gap-y-0.5 rounded-lg bg-surface p-2 text-xs"
+                  data-testid="cashout-breakdown"
+                >
+                  <dt className="text-muted-foreground">Order amount</dt>
+                  <dd className="text-right font-semibold tabular-nums">
+                    {formatPrice(Math.round(q.base))}
+                  </dd>
+                  <dt className="text-muted-foreground">
+                    Cash-out charge ({method === "bkash" ? "1.85" : "1.5"}%)
+                  </dt>
+                  <dd className="text-right font-semibold tabular-nums">
+                    {formatPrice(q.total - Math.round(q.base))}
+                  </dd>
+                  <dt className="font-semibold">Send</dt>
+                  <dd className="text-right font-semibold tabular-nums">{formatPrice(q.total)}</dd>
+                  <dd className="col-span-2 pt-1 text-[11px] font-semibold text-warning">
+                    Cash-out charge added
+                  </dd>
+                </dl>
+              )}
               <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-sm">
                 <dt className="text-muted-foreground">{WALLET_LABEL[method]} number</dt>
                 <dd className="flex items-center gap-2 font-semibold tabular-nums">
@@ -136,7 +202,7 @@ export function CheckoutPayment({
                 <dt className="text-muted-foreground">Amount</dt>
                 <dd className="flex items-center gap-2 font-semibold tabular-nums">
                   {formatPrice(amount)}
-                  <CopyButton value={String(Math.round(amount * 100) / 100)} label="amount" />
+                  <CopyButton value={String(amount)} label="amount" />
                 </dd>
                 <dt className="text-muted-foreground">Account type</dt>
                 <dd className="font-semibold">{ACCOUNT_TYPE_LABEL[acc.account_type]}</dd>

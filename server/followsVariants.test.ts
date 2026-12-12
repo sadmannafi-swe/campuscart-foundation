@@ -693,14 +693,18 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         method: "bkash",
         account_type: "personal",
         account_number: "01883240000",
-        amount: 1120,
+        // personal account (Send Money): ৳1120 + 1.85% cash-out = 1140.72, rounded up
+        amount: 1141,
+        base_amount: 1120,
+        cashout_charge: 21,
         trx_id: "TRX1111AAAA",
         payer_number: "01811223344",
         status: "pending_verification",
       });
       expect(orders.find((o) => o.store_id === otherStore)!.payment).toMatchObject({
         account_type: "agent",
-        amount: 30,
+        amount: 30, // agent (Cash Out): no charge added
+        cashout_charge: 0,
         trx_id: "TRX2222BBBB",
       });
       // the buyer's API view never claims it's paid

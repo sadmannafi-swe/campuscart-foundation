@@ -20,6 +20,7 @@ import { Route as ChatRouteImport } from './routes/chat'
 import { Route as CheckoutRouteImport } from './routes/checkout'
 import { Route as ComplaintsRouteImport } from './routes/complaints'
 import { Route as DiuRouteImport } from './routes/diu'
+import { Route as FollowedStoresRouteImport } from './routes/followed-stores'
 import { Route as HelpRouteImport } from './routes/help'
 import { Route as NewArrivalsRouteImport } from './routes/new-arrivals'
 import { Route as NotificationsRouteImport } from './routes/notifications'
@@ -139,6 +140,11 @@ const ComplaintsRoute = ComplaintsRouteImport.update({
 const DiuRoute = DiuRouteImport.update({
   id: '/diu',
   path: '/diu',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FollowedStoresRoute = FollowedStoresRouteImport.update({
+  id: '/followed-stores',
+  path: '/followed-stores',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HelpRoute = HelpRouteImport.update({
@@ -487,6 +493,7 @@ export interface FileRoutesByFullPath {
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
+  '/followed-stores': typeof FollowedStoresRoute
   '/help': typeof HelpRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
@@ -565,6 +572,7 @@ export interface FileRoutesByTo {
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
+  '/followed-stores': typeof FollowedStoresRoute
   '/help': typeof HelpRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
@@ -643,6 +651,7 @@ export interface FileRoutesById {
   '/checkout': typeof CheckoutRoute
   '/complaints': typeof ComplaintsRoute
   '/diu': typeof DiuRoute
+  '/followed-stores': typeof FollowedStoresRoute
   '/help': typeof HelpRoute
   '/new-arrivals': typeof NewArrivalsRoute
   '/notifications': typeof NotificationsRoute
@@ -723,6 +732,7 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/complaints'
     | '/diu'
+    | '/followed-stores'
     | '/help'
     | '/new-arrivals'
     | '/notifications'
@@ -801,6 +811,7 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/complaints'
     | '/diu'
+    | '/followed-stores'
     | '/help'
     | '/new-arrivals'
     | '/notifications'
@@ -878,6 +889,7 @@ export interface FileRouteTypes {
     | '/checkout'
     | '/complaints'
     | '/diu'
+    | '/followed-stores'
     | '/help'
     | '/new-arrivals'
     | '/notifications'
@@ -957,6 +969,7 @@ export interface RootRouteChildren {
   CheckoutRoute: typeof CheckoutRoute
   ComplaintsRoute: typeof ComplaintsRoute
   DiuRoute: typeof DiuRoute
+  FollowedStoresRoute: typeof FollowedStoresRoute
   HelpRoute: typeof HelpRoute
   NewArrivalsRoute: typeof NewArrivalsRoute
   NotificationsRoute: typeof NotificationsRoute
@@ -1084,6 +1097,13 @@ declare module '@tanstack/react-router' {
       path: '/diu'
       fullPath: '/diu'
       preLoaderRoute: typeof DiuRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/followed-stores': {
+      id: '/followed-stores'
+      path: '/followed-stores'
+      fullPath: '/followed-stores'
+      preLoaderRoute: typeof FollowedStoresRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/help': {
@@ -1609,6 +1629,7 @@ const rootRouteChildren: RootRouteChildren = {
   CheckoutRoute: CheckoutRoute,
   ComplaintsRoute: ComplaintsRoute,
   DiuRoute: DiuRoute,
+  FollowedStoresRoute: FollowedStoresRoute,
   HelpRoute: HelpRoute,
   NewArrivalsRoute: NewArrivalsRoute,
   NotificationsRoute: NotificationsRoute,

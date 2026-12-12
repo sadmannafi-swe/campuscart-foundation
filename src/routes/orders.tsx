@@ -1,3 +1,4 @@
+import { OrderFulfillment, OrderTotals } from "@/components/commerce/OrderFulfillment";
 import { OrderPaymentInfo } from "@/components/commerce/OrderPaymentInfo";
 import { useEffect } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -175,14 +176,8 @@ function OrdersPage() {
                     ))}
                   </ul>
                   <div className="mt-3 space-y-1 border-t border-border pt-3 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Subtotal</span>
-                      <span>{formatPrice(Number(order.subtotal))}</span>
-                    </div>
-                    <div className="flex justify-between text-sm font-semibold">
-                      <span>Total</span>
-                      <span>{formatPrice(Number(order.subtotal))}</span>
-                    </div>
+                    <OrderFulfillment order={order} />
+                    <OrderTotals order={order} />
                     {order.refunded_amount > 0 && (
                       <div className="flex justify-between">
                         <span className="text-muted-foreground">Refunded to you</span>

@@ -83,7 +83,7 @@ export default function SellerRegister() {
   const activeStep: Step = store ? "store" : seller ? "store" : step;
 
   if (store) {
-    void navigate({ to: "/sell/status", replace: true });
+    void navigate({ to: "/sell/dashboard", replace: true });
   }
 
   return (
@@ -107,7 +107,7 @@ export default function SellerRegister() {
             sellerId={seller.id}
             userId={seller.user_id}
             universitySlug={seller.university_slug}
-            onDone={() => navigate({ to: "/sell/status" })}
+            onDone={() => navigate({ to: "/sell/dashboard" })}
           />
         )}
 

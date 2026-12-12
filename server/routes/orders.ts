@@ -5,6 +5,7 @@ import { normalizeOrderStatus, type Order } from "../../shared/types";
 import type { ClientSession } from "mongodb";
 import { variantLabel, variantPrice } from "../../shared/variants";
 import {
+  cashoutQuote,
   TRX_ID,
   WALLETS,
   WALLET_NUMBER,
@@ -32,6 +33,13 @@ import {
   requireUser,
 } from "../lib/http";
 import { notifyNewOrder, notifyStatusChange } from "../lib/notify";
+import {
+  FULFILLMENT_METHODS,
+  pickupOffered,
+  quoteDelivery,
+  storeZones,
+  type DeliveryQuote,
+} from "../../shared/delivery";
 import { processEmailOutbox } from "../lib/outbox";
 import { logError } from "../lib/log";
 
@@ -67,7 +75,13 @@ const placeSchema = z.object({
     .max(50, "Too many items in one order"),
   name: z.string().trim().min(2, "Please fill in your name").max(80),
   phone: z.string().trim().min(6, "Please fill in your phone number").max(20),
-  address: z.string().trim().min(3, "Please fill in your delivery address").max(300),
+  /** Delivery: the detailed address (area zones) or the place typed for "Others". */
+  address: z.string().trim().max(300).default(""),
+  /** Delivery (default) or pickup at the campus pickup point. */
+  fulfillment: z.enum(FULFILLMENT_METHODS).default("delivery"),
+  /** Delivery zone key (default zone or "c:<name>"), and the hall for the Hall zone. */
+  zone: z.string().max(60).nullable().optional(),
+  hall: z.string().max(40).nullable().optional(),
   note: z.string().trim().max(300).default(""),
   /** The marketplace the buyer is shopping in; every product must belong to it. */
   university: z.string(),
@@ -109,6 +123,7 @@ ordersRouter.post("/orders/payment-options", async (req, res) => {
       st,
       products.filter((p) => p.store_id === st._id),
     ),
+    delivery: { zones: storeZones(st.delivery), pickup: pickupOffered(st.delivery) },
   }));
   res.json(out);
 });
@@ -175,6 +190,31 @@ ordersRouter.post("/orders", async (req, res) => {
       }
       if (stores.some((s) => s.user_id === buyer.id))
         throw badRequest("You cannot order from your own store");
+
+      // Delivery charge per store, always from the store's own saved zones (the client
+      // only says where; it never sends a charge). Pickup is free.
+      const quotes = new Map<string, Extract<DeliveryQuote, { ok: true }>>();
+      for (const st of stores) {
+        // Older app versions send only an address: allowed only for stores without
+        // delivery settings, which charge nothing anyway.
+        const legacy = body.fulfillment === "delivery" && !body.zone && !st.delivery;
+        if (legacy) {
+          if (body.address.length < 3) throw badRequest("Please fill in your delivery address");
+          continue;
+        }
+        const q = quoteDelivery(
+          st.delivery,
+          {
+            method: body.fulfillment,
+            zone: body.zone ?? null,
+            hall: body.hall ?? null,
+            address: body.address,
+          },
+          st.name,
+        );
+        if (!q.ok) throw badRequest(q.error);
+        quotes.set(st._id, q);
+      }
 
       // Online payment: every store must accept the chosen wallet for every product
       // ordered from it, and the buyer must give a TrxID per store. Otherwise it's COD.
@@ -268,6 +308,11 @@ ordersRouter.post("/orders", async (req, res) => {
           .map(({ store_id: _s, ...item }) => item);
         const subtotal = Math.round(items.reduce((n, i) => n + i.line_total, 0) * 100) / 100;
         const acc = wallet ? store.payment_methods?.[wallet] : undefined;
+        const quote = quotes.get(store._id);
+        const shipping = quote?.charge ?? 0;
+        const total = Math.round((subtotal + shipping) * 100) / 100;
+        // Personal accounts: the buyer adds the seller's cash-out charge (recomputed here).
+        const pay = wallet && acc ? cashoutQuote(wallet, acc.account_type, total) : null;
         const order: OrderDoc = {
           _id: newId(),
           buyer_id: buyer.id,
@@ -277,11 +322,21 @@ ordersRouter.post("/orders", async (req, res) => {
           university_slug: store.university_slug,
           customer_name: body.name,
           customer_phone: body.phone,
-          delivery_address: body.address,
+          delivery_address: quote?.address ?? body.address,
           note: body.note,
           subtotal,
-          shipping_fee: 0,
-          total: subtotal,
+          shipping_fee: shipping,
+          total,
+          ...(quote
+            ? {
+                fulfillment: {
+                  method: quote.method,
+                  zone_key: quote.zone_key,
+                  zone_name: quote.zone_name,
+                  hall: quote.hall,
+                },
+              }
+            : {}),
           status: "confirmed",
           items,
           // A submitted TrxID is only a claim: the seller verifies it before it counts as paid.
@@ -291,7 +346,9 @@ ordersRouter.post("/orders", async (req, res) => {
                   method: wallet,
                   account_type: acc.account_type,
                   account_number: acc.number,
-                  amount: subtotal,
+                  amount: pay!.total,
+                  base_amount: total,
+                  cashout_charge: pay!.charge,
                   trx_id: trxFor.get(store._id)!,
                   payer_number: payerNumber,
                   status: "pending_verification",

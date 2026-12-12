@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AdminModuleRow,
   AdminReport,
@@ -141,7 +141,22 @@ export function useMyBasha(enabled: boolean) {
 
 // ---- Search, chat, reports, admin -------------------------------------------------
 
-export type SearchScope = "marketplace" | "preowned" | "all";
+export type SearchScope = "marketplace" | "preowned" | "store" | "all";
+
+/** Scope "all": Marketplace + Pre-Owned mixed by the server, a page at a time. */
+export function useMixedSearch(q: string, sort: string | undefined, enabled: boolean) {
+  const university = useMarketplace();
+  return useInfiniteQuery({
+    queryKey: ["search-mix", university, q, sort ?? "relevance"],
+    enabled,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      api<ScopedSearchResult>(
+        `/search${qs({ university, scope: "all", q, sort, page: pageParam })}`,
+      ),
+    getNextPageParam: (last) => (last.has_more ? (last.page ?? 1) + 1 : undefined),
+  });
+}
 
 export function useScopedSearch(q: string, scope: SearchScope, enabled: boolean) {
   const university = useMarketplace();

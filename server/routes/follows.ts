@@ -12,6 +12,14 @@ import type { FollowedStore, StoreFollowStatus } from "../../shared/types";
 import { col, type StoreDoc } from "../lib/db";
 import { badRequest, loadSession, me, newId, notFound, requireUser } from "../lib/http";
 import { publicStore } from "./public";
+import { NOT_HIDDEN } from "../lib/productVisibility";
+
+/**
+ * Orders that count as purchases: confirmed (placed, being fulfilled) and delivered.
+ * Cancelled orders never count (the order lifecycle is Confirmed → Delivered / Cancelled;
+ * older rows may still say pending/processing/shipped, which mean Confirmed).
+ */
+const PURCHASE_STATUSES = ["confirmed", "delivered", "pending", "processing", "shipped"];
 
 export const followsRouter = Router();
 
@@ -82,10 +90,12 @@ followsRouter.get("/follows", requireUser, async (req, res) => {
     .limit(500)
     .toArray();
   const ids = follows.map((f) => f.store_id);
-  const [stores, counts] = await Promise.all([
+  const buyerId = me(req).id;
+  // Four aggregate reads for the whole list, never one per store.
+  const [stores, counts, listings, bought] = await Promise.all([
     col
       .stores()
-      .find({ _id: { $in: ids }, status: "approved" })
+      .find({ _id: { $in: ids } })
       .toArray(),
     col
       .storeFollows()
@@ -94,20 +104,49 @@ followsRouter.get("/follows", requireUser, async (req, res) => {
         { $group: { _id: "$store_id", n: { $sum: 1 } } },
       ])
       .toArray(),
+    col
+      .products()
+      .aggregate<{ _id: string; n: number }>([
+        { $match: { store_id: { $in: ids }, is_active: true, ...NOT_HIDDEN } },
+        { $group: { _id: "$store_id", n: { $sum: 1 } } },
+      ])
+      .toArray(),
+    col
+      .orders()
+      .aggregate<{ _id: string; n: number }>([
+        {
+          $match: {
+            buyer_id: buyerId,
+            store_id: { $in: ids },
+            status: { $in: PURCHASE_STATUSES },
+            "payment.status": { $ne: "rejected" },
+          },
+        },
+        { $unwind: "$items" },
+        { $group: { _id: "$store_id", n: { $sum: "$items.quantity" } } },
+      ])
+      .toArray(),
   ]);
   const byId = new Map(stores.map((s) => [s._id, s]));
   const countOf = new Map(counts.map((c) => [c._id, c.n]));
+  const listingsOf = new Map(listings.map((c) => [c._id, c.n]));
+  const boughtOf = new Map(bought.map((c) => [c._id, c.n]));
   const out: FollowedStore[] = follows.flatMap((f) => {
     const s = byId.get(f.store_id);
-    return s
-      ? [
-          {
-            ...publicStore(s),
-            followed_at: f.created_at.toISOString(),
-            follower_count: countOf.get(s._id) ?? 0,
-          },
-        ]
-      : [];
+    if (!s) return [];
+    const open = s.status === "approved";
+    return [
+      {
+        ...publicStore(s),
+        // A store that is no longer open shows its name and status only.
+        ...(open ? {} : { contact_links: null, whatsapp: null }),
+        status: s.status,
+        followed_at: f.created_at.toISOString(),
+        follower_count: countOf.get(s._id) ?? 0,
+        active_product_count: open ? (listingsOf.get(s._id) ?? 0) : 0,
+        purchased_count: boughtOf.get(s._id) ?? 0,
+      },
+    ];
   });
   res.json(out);
 });

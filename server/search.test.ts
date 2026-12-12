@@ -485,9 +485,16 @@ describe.skipIf(!MONGO)("search API against MongoDB", () => {
     expect(pre.marketplace).toEqual([]);
     expect(pre.preowned.map((l) => l.id)).toEqual([U.casio._id, U.cheap._id]);
     const all = await s("macbok air", "all");
-    // Both words: the two Airs (equal scores, newest first), not the Pro.
-    expect(keysOf(all.marketplace.map((p) => p.id))).toEqual(["air", "m1"]);
-    expect(all.preowned.map((l) => l.id)).toEqual([U.air._id]);
+    // One mixed list, alternating sources by relevance. Both words: the two Airs
+    // (equal scores, newest first), not the Pro; and the Pre-Owned Air.
+    const mix = all.items ?? [];
+    expect(mix.map((i) => i.kind)).toEqual(["product", "preowned", "product"]);
+    expect(keysOf(mix.flatMap((i) => (i.kind === "product" ? [i.product.id] : [])))).toEqual([
+      "air",
+      "m1",
+    ]);
+    expect(mix.flatMap((i) => (i.kind === "preowned" ? [i.listing.id] : []))).toEqual([U.air._id]);
+    expect(all).toMatchObject({ page: 1, total: 3, has_more: false });
     for (const id of unseenIds) expect(market.marketplace.map((p) => p.id)).not.toContain(id);
   });
 

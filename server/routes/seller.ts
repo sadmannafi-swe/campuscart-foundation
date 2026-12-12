@@ -34,6 +34,26 @@ import {
   type PaymentMethods,
 } from "../../shared/sellerPayments";
 import { assertOwnImageUrl, assertOwnPrivateId } from "../lib/cloudinary";
+import {
+  DEFAULT_ZONES,
+  HALLS,
+  MAX_CUSTOM_ZONES,
+  MAX_DELIVERY_CHARGE,
+  normalizeZoneName,
+  ZONE_NAME_MAX,
+  type DeliverySettings,
+} from "../../shared/delivery";
+import {
+  LINK_LABEL_MAX,
+  MAX_OTHER_LINKS,
+  normalizePhone,
+  normalizeUrl,
+  SOCIAL_KINDS,
+  SOCIAL_LABEL,
+  URL_MAX,
+  type SocialKind,
+  type StoreContactLinks,
+} from "../../shared/storeContact";
 import { col, toApi, type ProductDoc, type SellerDoc, type StoreDoc } from "../lib/db";
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
 import { notifyStatusChange } from "../lib/notify";
@@ -175,6 +195,136 @@ function cleanPaymentMethods(input: z.infer<typeof paymentMethodsSchema>): Payme
   return out;
 }
 
+/** Optional link: empty clears it; anything else must be a valid http(s) link to the right site. */
+const linkField = (kind?: SocialKind) =>
+  z
+    .string()
+    .max(URL_MAX + 20)
+    .nullable()
+    .optional()
+    .transform((v, ctx) => {
+      if (v === undefined) return undefined;
+      if (v === null || !v.trim()) return null;
+      const url = normalizeUrl(v, kind);
+      if (!url) {
+        ctx.addIssue({
+          code: "custom",
+          message: kind
+            ? `Enter a valid ${SOCIAL_LABEL[kind]} link`
+            : "Enter a valid link starting with https://",
+        });
+        return z.NEVER;
+      }
+      return url;
+    });
+
+const contactLinksSchema = z
+  .object({
+    phone: z
+      .string()
+      .max(30)
+      .nullable()
+      .optional()
+      .transform((v, ctx) => {
+        if (v === undefined) return undefined;
+        if (v === null || !v.trim()) return null;
+        const n = normalizePhone(v);
+        if (!n) {
+          ctx.addIssue({ code: "custom", message: "Enter a valid phone number" });
+          return z.NEVER;
+        }
+        return n;
+      }),
+    facebook: linkField("facebook"),
+    instagram: linkField("instagram"),
+    website: linkField("website"),
+    youtube: linkField("youtube"),
+    others: z
+      .array(
+        z.object({
+          label: z.string().trim().min(1, "Name each link").max(LINK_LABEL_MAX),
+          url: linkField().pipe(z.string({ message: "Enter a valid link" })),
+        }),
+      )
+      .max(MAX_OTHER_LINKS, `At most ${MAX_OTHER_LINKS} other links`)
+      .optional(),
+  })
+  .strict();
+
+function cleanContactLinks(
+  input: z.infer<typeof contactLinksSchema>,
+  prev: StoreContactLinks | null | undefined,
+): StoreContactLinks {
+  const out: StoreContactLinks = { ...(prev ?? {}) };
+  for (const k of ["phone", ...SOCIAL_KINDS] as const) {
+    const v = input[k];
+    if (v !== undefined) out[k] = v;
+  }
+  if (input.others !== undefined) out.others = input.others;
+  return out;
+}
+
+const chargeSetting = z.object({
+  charge: z
+    .number()
+    .int("Delivery charges are whole taka")
+    .min(0, "A charge can't be negative")
+    .max(MAX_DELIVERY_CHARGE, `At most ৳${MAX_DELIVERY_CHARGE}`),
+  free: z.boolean(),
+  active: z.boolean(),
+});
+const zoneKeys = DEFAULT_ZONES.map((z) => z.key) as [string, ...string[]];
+const hallKeys = HALLS.map((h) => h.key) as [string, ...string[]];
+const deliverySchema = z
+  .object({
+    zones: z.record(z.enum(zoneKeys), chargeSetting).optional(),
+    halls: z.record(z.enum(hallKeys), chargeSetting).optional(),
+    custom: z
+      .array(
+        chargeSetting.extend({
+          id: z.string().uuid().optional(),
+          name: z
+            .string()
+            .trim()
+            .min(2, "Zone names need at least 2 characters")
+            .max(ZONE_NAME_MAX),
+        }),
+      )
+      .max(MAX_CUSTOM_ZONES, `At most ${MAX_CUSTOM_ZONES} custom zones`)
+      .optional(),
+    pickup: z.boolean().optional(),
+  })
+  .strict()
+  .superRefine((d, ctx) => {
+    const reserved = new Set(DEFAULT_ZONES.map((z) => normalizeZoneName(z.name)));
+    const seen = new Set<string>();
+    for (const c of d.custom ?? []) {
+      const n = normalizeZoneName(c.name);
+      if (reserved.has(n))
+        ctx.addIssue({ code: "custom", message: `"${c.name}" is already a default zone` });
+      if (seen.has(n)) ctx.addIssue({ code: "custom", message: `"${c.name}" is listed twice` });
+      seen.add(n);
+    }
+  });
+
+function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
+  const fix = (s: { charge: number; free: boolean; active: boolean }) => ({
+    charge: s.free ? 0 : s.charge,
+    free: s.free,
+    active: s.active,
+  });
+  const out: DeliverySettings = {};
+  if (d.zones) out.zones = Object.fromEntries(Object.entries(d.zones).map(([k, v]) => [k, fix(v)]));
+  if (d.halls) out.halls = Object.fromEntries(Object.entries(d.halls).map(([k, v]) => [k, fix(v)]));
+  out.custom = (d.custom ?? []).map((c) => ({
+    id: c.id ?? newId(),
+    name: c.name.replace(/\s+/g, " "),
+    ...fix(c),
+  }));
+  out.pickup = d.pickup ?? true;
+  return out;
+}
+
 const storeSchema = z.object({
   name: z.string().trim().min(2).max(60),
   description: z.string().trim().min(10).max(200),
@@ -185,6 +335,8 @@ const storeSchema = z.object({
   logo_url: z.string().url().nullable().optional(),
   whatsapp: whatsappSchema.optional(),
   payment_methods: paymentMethodsSchema.optional(),
+  contact_links: contactLinksSchema.optional(),
+  delivery: deliverySchema.optional(),
 });
 
 sellerRouter.post("/store", async (req, res) => {
@@ -215,6 +367,9 @@ sellerRouter.post("/store", async (req, res) => {
     featured_university_slug: null,
     whatsapp: body.whatsapp ?? null,
     payment_methods: body.payment_methods ? cleanPaymentMethods(body.payment_methods) : {},
+    contact_links: body.contact_links ? cleanContactLinks(body.contact_links, null) : null,
+    delivery: body.delivery ? cleanDelivery(body.delivery) : null,
+    setup_prompt_seen_at: null,
     created_at: now,
     updated_at: now,
   };
@@ -228,7 +383,11 @@ sellerRouter.post("/store", async (req, res) => {
   res.status(201).json(toApi(store));
 });
 
-/** Sellers may edit name, description, contact and logo; category/university are admin-managed. */
+/**
+ * Sellers edit their own store's details, contact links, delivery zones and payment
+ * numbers, at any time (also while the store is pending review). The category can be
+ * changed until the store is approved; after that it's admin-managed, like the university.
+ */
 sellerRouter.patch("/store", async (req, res) => {
   const u = me(req);
   const store = await requireStore(u.id);
@@ -236,15 +395,39 @@ sellerRouter.patch("/store", async (req, res) => {
     z.object({
       name: z.string().trim().min(2).max(60).optional(),
       description: z.string().trim().min(1).max(200).optional(),
+      // Checked below: only a store that isn't approved yet may change its category.
+      category: z.string().max(60).optional(),
+      category_other: z.string().max(100).nullable().optional(),
       contact_number: z.string().trim().min(6).max(20).optional(),
       logo_url: z.string().url().nullable().optional(),
       whatsapp: whatsappSchema.optional(),
       payment_methods: paymentMethodsSchema.optional(),
+      contact_links: contactLinksSchema.optional(),
+      delivery: deliverySchema.optional(),
     }),
     req.body,
   );
   // Only the signed-in seller's own store is ever read or changed here.
   const set: Partial<StoreDoc> = { updated_at: new Date() };
+  // Once approved, the category is admin-managed: changes to it are ignored.
+  const categoryEditable = store.status !== "approved" && store.status !== "suspended";
+  if (categoryEditable && body.category !== undefined) {
+    if (!(STORE_CATEGORIES as readonly string[]).includes(body.category))
+      throw badRequest("Category is invalid.");
+    set.category = body.category as StoreDoc["category"];
+  }
+  if (categoryEditable && (body.category !== undefined || body.category_other !== undefined)) {
+    const category = (set.category ?? store.category) as (typeof STORE_CATEGORIES)[number];
+    set.category_other = customCategoryName(
+      category,
+      body.category_other ?? store.category_other ?? null,
+      OTHER_STORE_CATEGORY,
+      STORE_CATEGORIES.filter((c) => c !== OTHER_STORE_CATEGORY),
+    );
+  }
+  if (body.contact_links !== undefined)
+    set.contact_links = cleanContactLinks(body.contact_links, store.contact_links);
+  if (body.delivery !== undefined) set.delivery = cleanDelivery(body.delivery);
   if (body.whatsapp !== undefined) set.whatsapp = body.whatsapp;
   if (body.payment_methods !== undefined)
     set.payment_methods = cleanPaymentMethods(body.payment_methods);
@@ -256,6 +439,19 @@ sellerRouter.patch("/store", async (req, res) => {
   await col.stores().updateOne({ _id: store._id }, { $set: set });
   // Listings are found by their store's name too.
   if (body.name !== undefined) forgetMarketplaceSearch(store.university_slug);
+  res.json({ ok: true });
+});
+
+/** The one-time "Set Up Your Store" prompt was answered (Set Up Now or Maybe Later). */
+sellerRouter.post("/store/setup-prompt", async (req, res) => {
+  const u = me(req);
+  await requireStore(u.id);
+  await col
+    .stores()
+    .updateOne(
+      { user_id: u.id, setup_prompt_seen_at: { $in: [null] } },
+      { $set: { setup_prompt_seen_at: new Date() } },
+    );
   res.json({ ok: true });
 });
 

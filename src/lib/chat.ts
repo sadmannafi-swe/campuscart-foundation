@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import type {
   ChatConversation as ChatConversationT,
@@ -69,6 +70,8 @@ export function useConversation(conversationId: string | undefined, userId?: str
   return useQuery({
     queryKey: ["chat-conversation", conversationId, userId],
     enabled: !!conversationId,
+    // keeps the other person's online status fresh while the thread is open
+    refetchInterval: 15_000,
     retry: (count, err) =>
       (isNetworkError(err) || !(err instanceof ApiError && err.status < 500)) && count < 2,
     queryFn: async () => {
@@ -129,4 +132,58 @@ export function useUnreadChatCounts(userId: string | undefined, inbox: "personal
 export function useUnreadChatTotal(userId: string | undefined, inbox: "personal" | "seller") {
   const { data } = useUnreadChatCounts(userId, inbox);
   return data ? Object.values(data).reduce((sum, n) => sum + (n > 0 ? n : 0), 0) : 0;
+}
+
+/**
+ * Tell the server this person stopped looking (tab hidden, page closed, signing out),
+ * so they show as offline right away instead of after the heartbeat window. Best
+ * effort: if it never arrives, they still go offline when the heartbeats stop.
+ */
+export function sendPresenceAway(): void {
+  try {
+    if (typeof navigator !== "undefined" && navigator.sendBeacon?.("/api/chat/presence/away"))
+      return;
+    void fetch("/api/chat/presence/away", {
+      method: "POST",
+      credentials: "same-origin",
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch {
+    // ignore: presence is best effort
+  }
+}
+
+/** While signed in, report "away" whenever the tab is hidden or the page goes away. */
+export function usePresenceAway(userId: string | undefined) {
+  useEffect(() => {
+    if (!userId) return;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") sendPresenceAway();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", sendPresenceAway);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", sendPresenceAway);
+    };
+  }, [userId]);
+}
+
+/** "Online", "Active 5 min ago", … for the chat header. Never claims online without a fresh heartbeat. */
+export function presenceLabel(p: ChatConversation["other_presence"], now = Date.now()): string {
+  if (p?.online) return "Online";
+  if (!p?.last_seen_at) return "Offline";
+  const mins = Math.max(0, Math.round((now - new Date(p.last_seen_at).getTime()) / 60_000));
+  if (mins < 1) return "Active just now";
+  if (mins < 60) return `Active ${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `Active ${hours} h ago`;
+  const days = Math.round(hours / 24);
+  return days < 7 ? `Active ${days} d ago` : "Offline";
+}
+
+/** Open (or reuse) the buyer's general chat with a store. Returns the conversation id. */
+export async function openStoreChat(storeId: string): Promise<string> {
+  const { id } = await apiPost<{ id: string }>("/chat/open-store", { store_id: storeId });
+  return id;
 }

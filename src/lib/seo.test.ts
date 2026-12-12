@@ -44,7 +44,6 @@ const store = (over: Partial<PublicStoreSummary> = {}): PublicStoreSummary =>
     description: "Lecture notes and used textbooks for first-year courses.",
     university_slug: "diu",
     logo_path: null,
-    contact_number: "",
     ...over,
   }) as PublicStoreSummary;
 

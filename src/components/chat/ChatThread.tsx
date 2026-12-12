@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Bot, Check, Send } from "lucide-react";
+import { ArrowLeft, Bot, Check, CheckCheck, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { formatPrice } from "@/lib/format";
 import { liveProductSlug } from "@/lib/liveCatalog";
 import {
   markChatReadEverywhere,
+  presenceLabel,
   sendChatMessage,
   useChatMessages,
   type ChatConversation,
@@ -75,6 +76,12 @@ function ContextLink({
           {children}
         </Link>
       );
+    case "store":
+      return (
+        <Link to="/stores/$storeSlug" params={{ storeSlug: id }} className={className}>
+          {children}
+        </Link>
+      );
     default:
       return (
         <Link
@@ -100,7 +107,7 @@ function ProductContextCard({
   const { data: imageUrl } = useSignedUrl(conversation.product_image);
   const img = useImageFallback(imageUrl);
   const kind = conversation.kind ?? "product";
-  const meta = kind === "product" ? null : contextMeta[kind];
+  const meta = kind === "product" || kind === "store" ? null : contextMeta[kind];
   const amount = Number(conversation.product_price);
   return (
     <div className="flex items-center gap-3 border-b border-border bg-surface px-3 py-2.5">
@@ -123,7 +130,9 @@ function ProductContextCard({
           </span>
         )}
         <p className="truncate text-sm font-semibold">{conversation.product_name}</p>
-        {kind === "product" || kind === "preowned" || kind === "basha" ? (
+        {kind === "store" ? (
+          <p className="text-xs text-muted-foreground">Store chat</p>
+        ) : kind === "product" || kind === "preowned" || kind === "basha" ? (
           <p
             className={cn(
               "text-xs font-semibold",
@@ -151,7 +160,7 @@ function ProductContextCard({
             : "hover:border-accent hover:text-accent",
         )}
       >
-        {meta ? meta.view : "View Product"}
+        {meta ? meta.view : kind === "store" ? "View Store" : "View Product"}
       </ContextLink>
     </div>
   );
@@ -219,14 +228,17 @@ export function ChatThread({
     }
   }
 
-  const isModule = !!conversation.kind && conversation.kind !== "product";
+  const isModule =
+    !!conversation.kind && conversation.kind !== "product" && conversation.kind !== "store";
   const viewerIsOwner = conversation.seller_user_id === viewerId;
   const otherName = isModule
     ? viewerIsOwner
       ? conversation.buyer_name
       : (conversation.owner_name ?? "Owner")
     : accent === "buyer"
-      ? "Seller"
+      ? conversation.kind === "store"
+        ? conversation.product_name
+        : "Seller"
       : conversation.buyer_name;
   const subtitle = isModule
     ? conversation.kind === "blood_request"
@@ -261,7 +273,18 @@ export function ChatThread({
         </Link>
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{otherName}</p>
-          <p className="text-[11px] text-muted-foreground">{subtitle}</p>
+          <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span
+              className={cn(
+                "inline-block size-2 shrink-0 rounded-full",
+                conversation.other_presence?.online ? "bg-success" : "bg-muted-foreground/40",
+              )}
+              aria-hidden="true"
+            />
+            <span data-testid="chat-presence">{presenceLabel(conversation.other_presence)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate">{subtitle}</span>
+          </p>
         </div>
       </div>
 
@@ -306,14 +329,26 @@ export function ChatThread({
                 <p className="whitespace-pre-line break-words">{m.body}</p>
                 <p
                   className={cn(
-                    "mt-0.5 text-right text-[11px]",
-                    mine ? "opacity-70" : "text-muted-foreground",
+                    "mt-0.5 flex items-center justify-end gap-1 text-[11px]",
+                    mine ? "opacity-80" : "text-muted-foreground",
                   )}
                 >
                   {new Date(m.created_at).toLocaleTimeString([], {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}
+                  {mine &&
+                    (m.read_at ? (
+                      <span className="inline-flex items-center gap-0.5" data-testid="msg-seen">
+                        <CheckCheck className="size-3.5" strokeWidth={2.5} aria-hidden="true" />
+                        <span className="sr-only sm:not-sr-only">Seen</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-0.5" data-testid="msg-sent">
+                        <Check className="size-3.5" strokeWidth={2.5} aria-hidden="true" />
+                        <span className="sr-only sm:not-sr-only">Sent</span>
+                      </span>
+                    ))}
                 </p>
               </div>
             </div>

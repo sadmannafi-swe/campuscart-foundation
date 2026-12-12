@@ -22,6 +22,8 @@ export const shortOrderId = (id: string) => `#${id.slice(0, 8).toUpperCase()}`;
 function about(c: Pick<ComplaintDoc, "target_type" | "target_label">) {
   if (c.target_type === "product") return `“${c.target_label}”`;
   if (c.target_type === "store") return `the store “${c.target_label}”`;
+  if (c.target_type === "buyer") return `the buyer (${c.target_label})`;
+  if (c.target_type === "feedback") return "your feedback";
   // "Order #ABCD1234 from …" reads as "order #ABCD1234 from …" mid-sentence.
   return c.target_label.replace(/^Order\b/, "order");
 }

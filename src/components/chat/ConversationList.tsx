@@ -59,18 +59,26 @@ export function ConversationList({
             >
               <span
                 className={cn(
-                  "grid size-10 shrink-0 place-items-center rounded-full text-xs font-semibold",
+                  "relative grid size-10 shrink-0 place-items-center rounded-full text-xs font-semibold",
                   accent === "buyer"
                     ? "bg-primary-soft text-primary"
                     : "bg-accent-soft text-accent",
                 )}
               >
                 {(accent === "buyer" ? c.product_name : c.buyer_name).slice(0, 2).toUpperCase()}
+                {c.other_presence?.online && (
+                  <span
+                    className="absolute bottom-0 right-0 size-3 rounded-full bg-success ring-2 ring-surface"
+                    data-testid="presence-dot"
+                  >
+                    <span className="sr-only">Online now</span>
+                  </span>
+                )}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5">
-                    {c.kind && c.kind !== "product" && (
+                    {c.kind && c.kind !== "product" && c.kind !== "store" && (
                       <span
                         className={cn(
                           "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
@@ -91,9 +99,11 @@ export function ConversationList({
                 <span className="flex items-center justify-between gap-2">
                   <span className="truncate text-xs text-muted-foreground">
                     {c.last_message_preview ||
-                      (c.kind && c.kind !== "product"
-                        ? (c.context_subtitle ?? "")
-                        : `${c.product_name} · ${formatPrice(Number(c.product_price))}`)}
+                      (c.kind === "store"
+                        ? "Store chat"
+                        : c.kind && c.kind !== "product"
+                          ? (c.context_subtitle ?? "")
+                          : `${c.product_name} · ${formatPrice(Number(c.product_price))}`)}
                   </span>
                   {count > 0 && (
                     <span

@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { ShortcutTiles } from "@/components/home/ShortcutTiles";
+import { PopularSearches } from "@/components/home/PopularSearches";
 import {
   FeaturedStoresMarquee,
   FeaturedStoresSkeleton,
@@ -61,6 +62,7 @@ function HomePage() {
         <HomeBanner event={event ?? null} />
 
         <ShortcutTiles />
+        <PopularSearches />
 
         <HomeSection
           title="Featured Stores"

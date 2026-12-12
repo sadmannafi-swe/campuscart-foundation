@@ -15,12 +15,7 @@ import type {
   PublicStore,
   PublicStoreSummary,
 } from "@shared/types";
-import {
-  CATALOG_PAGE_SIZE,
-  NEW_LISTING_DAYS,
-  PRODUCT_LOOKUP_MAX,
-  productSlug,
-} from "@shared/catalog";
+import { CATALOG_PAGE_SIZE, isNewListing, PRODUCT_LOOKUP_MAX, productSlug } from "@shared/catalog";
 import { api, ApiError } from "@/lib/api";
 import { filterProducts, type CatalogQuery } from "@/lib/catalog";
 import { thumbUrl } from "@/lib/uploads";
@@ -36,7 +31,7 @@ export const liveProductSlug = productSlug;
 /** Map an API listing to the buyer Product shape (pure; unit-tested). */
 export function liveProductFromApi(row: PublicProduct, now = Date.now()): Product {
   const image = row.images[0];
-  const isNew = now - new Date(row.created_at).getTime() < NEW_LISTING_DAYS * 86_400_000;
+  const isNew = isNewListing(row.created_at, now);
   return {
     id: row.id,
     slug: liveProductSlug(row.name, row.id),
@@ -77,6 +72,7 @@ export function liveProductFromApi(row: PublicProduct, now = Date.now()): Produc
     ],
     accentFrom: "from-primary-soft",
     accentTo: "to-accent-soft",
+    createdAt: row.created_at,
   } satisfies Product;
 }
 

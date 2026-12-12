@@ -17,7 +17,10 @@ export interface WriteLimit {
 export function writeLimitFor(method: string, path: string): WriteLimit {
   const p = path.replace(/\/+$/, "");
   if (method === "POST" && p === "/orders") return { bucket: "checkout", max: 20, windowSec: 600 };
-  if (method === "POST" && /^\/chat\/(open|open-context|conversations\/[^/]+\/messages)$/.test(p))
+  if (
+    method === "POST" &&
+    /^\/chat\/(open|open-context|open-store|conversations\/[^/]+\/messages)$/.test(p)
+  )
     return { bucket: "chat", max: 60, windowSec: 60 };
   if (method === "POST" && p === "/reports") return { bucket: "report", max: 20, windowSec: 3600 };
   // Marketplace complaints are read one by one by an admin: a tighter cap (plus a daily one).

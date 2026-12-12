@@ -1,3 +1,5 @@
+import { OrderFulfillment, OrderTotals } from "@/components/commerce/OrderFulfillment";
+import { ComplaintButton } from "@/components/complaints/ComplaintButton";
 import { OrderPaymentInfo } from "@/components/commerce/OrderPaymentInfo";
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -190,7 +192,9 @@ function SellerOrders() {
                   </div>
                   <div className="sm:col-span-2">
                     <dt className="text-muted-foreground">Delivery</dt>
-                    <dd className="font-semibold">{order.delivery_address}</dd>
+                    <dd>
+                      <OrderFulfillment order={order} />
+                    </dd>
                   </div>
                   {order.note && (
                     <div className="sm:col-span-2">
@@ -200,16 +204,13 @@ function SellerOrders() {
                   )}
                 </dl>
                 <OrderPaymentInfo order={order} seller />
+                <div className="mt-2 flex flex-wrap justify-end gap-3">
+                  <ComplaintButton targetType="order" targetId={order.id} />
+                  <ComplaintButton targetType="buyer" targetId={order.id} />
+                </div>
 
                 <div className="mt-3 space-y-1 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Product total</span>
-                    <span className="font-semibold">{formatPrice(Number(order.subtotal))}</span>
-                  </div>
-                  <div className="flex justify-between text-sm font-semibold">
-                    <span>Order total</span>
-                    <span>{formatPrice(Number(order.subtotal))}</span>
-                  </div>
+                  <OrderTotals order={order} label="Order total" />
                   {order.refunded_amount > 0 && (
                     <>
                       <div className="flex justify-between">

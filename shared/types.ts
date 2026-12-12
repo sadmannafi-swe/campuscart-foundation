@@ -70,6 +70,12 @@ export interface Store {
   /** Owner/admin view only: WhatsApp digits after +880 and bKash/Nagad accounts. */
   whatsapp?: string | null;
   payment_methods?: PaymentMethods | null;
+  /** Public contact details and social links the seller chose to show. */
+  contact_links?: import("./storeContact").StoreContactLinks | null;
+  /** Delivery zones and charges (absent = every default zone, free; pickup on). */
+  delivery?: import("./delivery").DeliverySettings | null;
+  /** When the one-time "Set Up Your Store" prompt was answered (null = not yet). */
+  setup_prompt_seen_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -160,10 +166,13 @@ export interface PublicStore {
   description: string;
   university_slug: string;
   logo_path: string | null;
-  contact_number: string;
   featured_university_slug: string | null;
   approved_at: string | null;
   created_at: string;
+  /** Public contact details and social links (only what the seller filled in). */
+  contact_links?: import("./storeContact").StoreContactLinks | null;
+  /** WhatsApp: the 10 digits after +880, when the seller added one. */
+  whatsapp?: string | null;
 }
 
 /** Approved store in the public directory, with listing and rating aggregates. */
@@ -213,6 +222,13 @@ export interface Order {
   refunded_amount: number;
   /** absent on older orders = cash on delivery */
   payment?: OrderPayment | null;
+  /** Delivery or pickup (absent on older orders = delivery to the address). */
+  fulfillment?: {
+    method: "delivery" | "pickup";
+    zone_key: string | null;
+    zone_name: string | null;
+    hall: string | null;
+  } | null;
   order_items: OrderItem[];
 }
 
@@ -295,9 +311,18 @@ export interface ChatConversation {
   context_subtitle?: string | null;
   /** Name of the owner (seller side), shown to the person who started the chat. */
   owner_name?: string | null;
+  /** Whether the other participant is active right now (participants only). */
+  other_presence?: ChatPresence | undefined;
 }
 
-export type ChatKind = "product" | "preowned" | "blood_request" | "donor" | "basha";
+export interface ChatPresence {
+  /** True only while their signed-in tab is open and visible (recent heartbeat). */
+  online: boolean;
+  last_seen_at: string | null;
+}
+
+/** "store": a buyer's general chat with a store ("Message Seller" on the store page). */
+export type ChatKind = "product" | "store" | "preowned" | "blood_request" | "donor" | "basha";
 
 export interface ChatMessage {
   id: string;
@@ -658,7 +683,18 @@ export interface ScopedSearchResult {
   scope: "marketplace" | "preowned" | "all";
   marketplace: PublicProduct[];
   preowned: PreOwnedListing[];
+  /**
+   * Scope "all": Marketplace and Pre-Owned results mixed into one list, a page at a
+   * time (relevance interleaves the two; price and newest sort them together).
+   */
+  items?: SearchMixItem[];
+  page?: number;
+  total?: number;
+  has_more?: boolean;
 }
+
+export type SearchMixItem =
+  { kind: "product"; product: PublicProduct } | { kind: "preowned"; listing: PreOwnedListing };
 
 export const PREOWNED_CATEGORIES = [
   "Textbooks & Notes",
@@ -1039,6 +1075,15 @@ export interface StoreFollowStatus {
 export interface FollowedStore extends PublicStore {
   followed_at: string;
   follower_count: number;
+  /** "approved" = open; other stores the buyer still follows show as unavailable. */
+  status: StoreStatus;
+  /** Listings buyers can see now (active, not hidden). */
+  active_product_count: number;
+  /**
+   * Units this buyer bought from the store, from their real orders: confirmed and
+   * delivered count; cancelled orders and rejected payments never do.
+   */
+  purchased_count: number;
 }
 
 // ---- Marketplace complaints ------------------------------------------------------------
@@ -1046,7 +1091,7 @@ export interface FollowedStore extends PublicStore {
 // reporter and admins can read a complaint; the seller is never told who complained.
 // (Campus posts keep using the separate REPORT_* flow above.)
 
-export const COMPLAINT_TARGETS = ["product", "store", "order"] as const;
+export const COMPLAINT_TARGETS = ["product", "store", "order", "buyer", "feedback"] as const;
 export type ComplaintTarget = (typeof COMPLAINT_TARGETS)[number];
 
 export const COMPLAINT_CATEGORIES = {
@@ -1061,6 +1106,10 @@ export const COMPLAINT_CATEGORIES = {
     "seller_conduct",
     "other",
   ],
+  /** A seller reports the buyer of one of their orders. */
+  buyer: ["fake_order", "no_show", "payment_fraud", "harassment", "other"],
+  /** Complaints, recommendations and feedback about CampusCart itself (no target). */
+  feedback: ["complaint", "feature_request", "suggestion", "general"],
 } as const satisfies Record<ComplaintTarget, readonly string[]>;
 export type ComplaintCategory = (typeof COMPLAINT_CATEGORIES)[ComplaintTarget][number];
 
@@ -1081,6 +1130,28 @@ export const COMPLAINT_CATEGORY_LABELS: Record<ComplaintCategory, string> = {
   refund: "Refund not received",
   seller_conduct: "Seller's behaviour",
   other: "Something else",
+  fake_order: "Fake or prank order",
+  no_show: "Didn't receive or pick up the order",
+  payment_fraud: "Fake payment or TrxID",
+  complaint: "Complaint",
+  feature_request: "Feature request",
+  suggestion: "Recommendation",
+  general: "General feedback",
+};
+
+/** The admin console's four report categories. */
+export const COMPLAINT_GROUPS = {
+  buyer_report: ["product", "store"],
+  seller_report: ["buyer"],
+  order_report: ["order"],
+  feedback: ["feedback"],
+} as const satisfies Record<string, readonly ComplaintTarget[]>;
+export type ComplaintGroup = keyof typeof COMPLAINT_GROUPS;
+export const COMPLAINT_GROUP_LABELS: Record<ComplaintGroup, string> = {
+  buyer_report: "Buyer's Report",
+  seller_report: "Seller's Report",
+  order_report: "Order Report",
+  feedback: "Recommendation / Complaint",
 };
 
 export const COMPLAINT_STATUSES = ["open", "in_review", "resolved", "dismissed"] as const;
@@ -1118,6 +1189,8 @@ export interface AdminComplaintRow {
   category: ComplaintCategory;
   status: ComplaintStatus;
   reporter_name: string;
+  /** Who filed it, in this complaint: the buyer or the seller of the order, or a user. */
+  reporter_role: "buyer" | "seller" | "user";
   created_at: string;
   updated_at: string;
 }
@@ -1141,6 +1214,9 @@ export interface AdminComplaintDetail extends AdminComplaintRow {
   other_open_on_target: number;
   /** Every complaint this reporter has filed (including this one). */
   reporter_total: number;
+  /** Seller's report: the reported buyer (admins only). */
+  subject_user_id: string | null;
+  subject_name: string | null;
   history: AdminComplaintHistoryEntry[];
 }
 
@@ -1151,6 +1227,8 @@ export interface AdminComplaintList {
   page_size: number;
   /** How many complaints are in each status (for the tabs). */
   counts: Record<ComplaintStatus, number>;
+  /** Open + in-review complaints per report category. */
+  group_counts: Record<ComplaintGroup, number>;
 }
 
 // ---- Order refunds (recorded by admins) -------------------------------------------------

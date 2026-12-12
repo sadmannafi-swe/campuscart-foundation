@@ -61,7 +61,7 @@ export default function SellerStatus() {
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">
               {store.status === "pending" &&
-                "Your seller account and store are currently under review by CampusCart Admin. You will be able to access your seller dashboard after approval."}
+                "CampusCart Admin is reviewing your store. Meanwhile you can use your dashboard to set up your store and add products — buyers will see them once your store is approved."}
               {store.status === "rejected" &&
                 (store.rejection_reason
                   ? `Reason: ${store.rejection_reason}`
@@ -69,6 +69,11 @@ export default function SellerStatus() {
               {store.status === "suspended" &&
                 "Your store is currently hidden from the marketplace by CampusCart Admin."}
             </p>
+            {store.status === "pending" && (
+              <Button asChild className="mt-5 w-full">
+                <Link to="/sell/dashboard">Go to Dashboard</Link>
+              </Button>
+            )}
           </div>
         )}
 

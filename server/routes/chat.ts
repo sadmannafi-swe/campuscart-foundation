@@ -6,6 +6,7 @@ import { REPORT_TARGETS, type ChatKind } from "../../shared/types";
 import { col, toApi, type ConversationDoc } from "../lib/db";
 import { publicOwners } from "../lib/modules";
 import { getTarget } from "../lib/targets";
+import { markAway, OFFLINE, presenceOf, touchPresence } from "../lib/presence";
 import {
   badRequest,
   forbidden,
@@ -140,15 +141,70 @@ chatRouter.post("/chat/open-context", async (req, res) => {
 });
 
 const MODULE_KINDS: ChatKind[] = ["preowned", "blood_request", "donor", "basha"];
+const isModuleKind = (k: ChatKind | undefined) => !!k && MODULE_KINDS.includes(k);
 
-/** Adds the owner's public name to module conversations, for the person who started them. */
-async function withOwnerNames(list: ConversationDoc[]) {
-  const moduleRows = list.filter((c) => c.kind && c.kind !== "product");
-  const owners = await publicOwners(moduleRows.map((c) => c.seller_user_id));
+/** Open (or reuse) the buyer's general conversation with an approved store. */
+chatRouter.post("/chat/open-store", async (req, res) => {
+  const u = me(req);
+  const { store_id } = parse(z.object({ store_id: z.string().uuid() }), req.body);
+  const store = await col.stores().findOne({ _id: store_id, status: "approved" });
+  if (!store) throw badRequest("This store isn't available");
+  if (store.user_id === u.id) throw badRequest("This is your own store");
+  const key = `store:${store._id}`;
+  const existing = await col.conversations().findOne({ buyer_id: u.id, product_id: key });
+  if (existing) return res.json({ id: existing._id });
+  const userDoc = await col
+    .users()
+    .findOne({ _id: ObjectId.isValid(u.id) ? new ObjectId(u.id) : u.id } as never, {
+      projection: { name: 1 },
+    });
+  const doc: ConversationDoc = {
+    _id: newId(),
+    kind: "store",
+    context_id: store._id,
+    context_subtitle: null,
+    product_id: key,
+    store_id: store._id,
+    seller_user_id: store.user_id,
+    buyer_id: u.id,
+    university_slug: store.university_slug,
+    product_name: store.name,
+    product_price: 0,
+    product_image: store.logo_path,
+    buyer_name: String(userDoc?.["name"] ?? "").trim() || "CampusCart buyer",
+    first_message_at: null,
+    last_message_at: null,
+    last_message_preview: "",
+    created_at: new Date(),
+  };
+  try {
+    await col.conversations().insertOne(doc);
+    return res.status(201).json({ id: doc._id });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000) {
+      const again = await col.conversations().findOne({ buyer_id: u.id, product_id: key });
+      if (again) return res.json({ id: again._id });
+    }
+    throw err;
+  }
+});
+
+/**
+ * Adds the owner's public name to module conversations, for the person who started
+ * them, and whether the other participant is active right now (one query each).
+ */
+async function withOwnerNames(list: ConversationDoc[], viewerId: string) {
+  const moduleRows = list.filter((c) => isModuleKind(c.kind));
+  const otherOf = (c: ConversationDoc) => (c.buyer_id === viewerId ? c.seller_user_id : c.buyer_id);
+  const [owners, presence] = await Promise.all([
+    publicOwners(moduleRows.map((c) => c.seller_user_id)),
+    presenceOf(list.map(otherOf)),
+  ]);
   return list.map((c) => ({
     ...toApi(c),
     kind: c.kind ?? "product",
-    owner_name: c.kind && c.kind !== "product" ? owners.get(c.seller_user_id)?.name : null,
+    owner_name: isModuleKind(c.kind) ? owners.get(c.seller_user_id)?.name : null,
+    other_presence: presence.get(otherOf(c)) ?? OFFLINE,
   }));
 }
 
@@ -178,16 +234,19 @@ chatRouter.get("/chat/conversations", async (req, res) => {
     .sort({ last_message_at: -1, created_at: -1 })
     .limit(200)
     .toArray();
-  res.json(await withOwnerNames(list));
+  res.json(await withOwnerNames(list, u.id));
 });
 
 chatRouter.get("/chat/conversations/:id", async (req, res) => {
-  const c = await participantConversation(req.params["id"]!, me(req).id);
-  res.json((await withOwnerNames([c]))[0]);
+  const u = me(req);
+  const c = await participantConversation(req.params["id"]!, u.id);
+  res.json((await withOwnerNames([c], u.id))[0]);
 });
 
 chatRouter.get("/chat/conversations/:id/messages", async (req, res) => {
-  const c = await participantConversation(req.params["id"]!, me(req).id);
+  const u = me(req);
+  const c = await participantConversation(req.params["id"]!, u.id);
+  await touchPresence(u.id);
   const list = await col
     .messages()
     .find({ conversation_id: c._id })
@@ -240,7 +299,7 @@ chatRouter.post("/chat/conversations/:id/messages", async (req, res) => {
  * so concurrent first messages can never produce two auto-replies.
  */
 async function sendAutoReply(c: ConversationDoc, after: Date) {
-  if ((c.kind && c.kind !== "product") || !c.store_id) return;
+  if (isModuleKind(c.kind) || !c.store_id) return;
   const store = await col
     .stores()
     .findOne({ _id: c.store_id }, { projection: { auto_reply: 1, user_id: 1 } });
@@ -290,6 +349,8 @@ chatRouter.post("/chat/conversations/:id/read", async (req, res) => {
  */
 chatRouter.get("/chat/unread", async (req, res) => {
   const u = me(req);
+  // The unread poll runs only while a tab is visible: it doubles as the heartbeat.
+  await touchPresence(u.id);
   const inbox = req.query["inbox"];
   const filter =
     inbox === "personal" || inbox === "seller"
@@ -313,4 +374,10 @@ chatRouter.get("/chat/unread", async (req, res) => {
     ])
     .toArray();
   res.json(Object.fromEntries(rows.map((r) => [r._id, r.n])));
+});
+
+/** The tab was hidden or the person is signing out: show them offline right away. */
+chatRouter.post("/chat/presence/away", async (req, res) => {
+  await markAway(me(req).id);
+  res.json({ ok: true });
 });

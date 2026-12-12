@@ -6,6 +6,7 @@ import { categories } from "@/data/marketplace";
 import { SEARCH_BAR_CLASS, SEARCH_FIELD_CLASS, SEARCH_INPUT_CLASS } from "@/lib/layoutClasses";
 import { useLiveStores, useProductSuggestions, type ProductSuggestions } from "@/lib/liveCatalog";
 import { rankTexts } from "@shared/search";
+import { usePopularSearches } from "@/lib/popularSearches";
 import type { Store } from "@/lib/types";
 
 interface SearchBarProps {
@@ -65,7 +66,8 @@ function useTypedHint(active: boolean): string | null {
   }, [active]);
   return text;
 }
-const popularSearches = ["Notes", "Jersey", "Backpack", "Textbook", "Water bottle", "Headphones"];
+/** How many recent searches are kept (the panel shows as many as fit in 3 rows). */
+const RECENT_MAX = 12;
 
 function readRecents(): string[] {
   if (typeof window === "undefined") return [];
@@ -73,7 +75,7 @@ function readRecents(): string[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(parsed)
-      ? parsed.filter((v): v is string => typeof v === "string").slice(0, 6)
+      ? parsed.filter((v): v is string => typeof v === "string").slice(0, RECENT_MAX)
       : [];
   } catch {
     return [];
@@ -82,7 +84,7 @@ function readRecents(): string[] {
 
 function writeRecents(list: string[]) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, 6)));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
   } catch {
     /* ignore */
   }
@@ -132,6 +134,8 @@ export function SearchBar({
   const [value, setValue] = useState(defaultValue);
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
+  // Fetched the first time the panel opens (then cached), not on every page view.
+  const popularSearches = usePopularSearches(open);
   const [recents, setRecents] = useState<string[]>([]);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputId = useId();
@@ -168,7 +172,10 @@ export function SearchBar({
   function runSearch(term: string) {
     const q = term.trim();
     if (q) {
-      const next = [q, ...recents.filter((r) => r.toLowerCase() !== q.toLowerCase())].slice(0, 6);
+      const next = [q, ...recents.filter((r) => r.toLowerCase() !== q.toLowerCase())].slice(
+        0,
+        RECENT_MAX,
+      );
       setRecents(next);
       writeRecents(next);
     }
@@ -307,30 +314,29 @@ export function SearchBar({
                       Clear all
                     </button>
                   </div>
-                  <ul className="space-y-0.5">
+                  <ul
+                    className="flex max-h-[90px] flex-wrap gap-1.5 overflow-hidden px-2.5"
+                    data-testid="recent-searches"
+                  >
                     {recents.map((term) => (
                       <li
                         key={term}
-                        className="group/row flex items-center rounded-lg hover:bg-muted"
+                        className="flex max-w-full items-center rounded-full border border-border bg-surface text-xs font-medium transition-colors hover:border-primary/50 hover:bg-primary-soft"
                       >
                         <button
                           type="button"
                           onClick={() => runSearch(term)}
-                          className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left text-sm"
+                          className="min-w-0 truncate py-1 pl-2.5 pr-1 hover:text-primary"
                         >
-                          <Search
-                            className="size-4 shrink-0 text-muted-foreground"
-                            aria-hidden="true"
-                          />
-                          <span className="min-w-0 flex-1 truncate">{term}</span>
+                          {term}
                         </button>
                         <button
                           type="button"
                           aria-label={`Remove ${term}`}
                           onClick={() => removeRecent(term)}
-                          className="mr-1.5 grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                          className="mr-1 grid size-5 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                         >
-                          <X className="size-3.5" aria-hidden="true" />
+                          <X className="size-3" aria-hidden="true" />
                         </button>
                       </li>
                     ))}

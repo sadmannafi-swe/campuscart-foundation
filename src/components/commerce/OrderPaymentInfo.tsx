@@ -60,6 +60,14 @@ export function OrderPaymentInfo({ order, seller = false }: { order: Order; sell
         )}
       </div>
       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        {Number(p.cashout_charge ?? 0) > 0 && (
+          <>
+            <dt className="text-muted-foreground">Includes</dt>
+            <dd className="font-semibold" data-testid="order-cashout">
+              {formatPrice(Number(p.amount ?? 0) - Number(p.base_amount ?? 0))} cash-out charge
+            </dd>
+          </>
+        )}
         <dt className="text-muted-foreground">TrxID</dt>
         <dd className="font-semibold tabular-nums">{p.trx_id}</dd>
         {p.payer_number && (

@@ -12,6 +12,7 @@ import { useImageFallback } from "@/lib/useImageFallback";
 import { cart } from "@/lib/cart";
 import { flyToCart, useTilt } from "@/lib/motion";
 import { CARD_SIZES, CARD_WIDTHS, cloudSrcSet } from "@shared/images";
+import { isNewListing } from "@shared/catalog";
 
 /** Each category gets one quiet tint, so a photo-less listing still reads at a glance. */
 const categoryTint: Record<string, string> = {
@@ -104,11 +105,14 @@ export function ProductCard({
               −{discount}%
             </span>
           )}
-          {product.tags.includes("new") && !discount && (
-            <span className="rounded-[6px] bg-bloom px-1.5 py-0.5 text-[11px] font-semibold text-bloom-foreground">
-              New
-            </span>
-          )}
+          {(product.createdAt !== undefined
+            ? isNewListing(product.createdAt)
+            : product.tags.includes("new")) &&
+            !discount && (
+              <span className="rounded-[6px] bg-bloom px-1.5 py-0.5 text-[11px] font-semibold text-bloom-foreground">
+                New
+              </span>
+            )}
           {!product.inStock && (
             <span className="rounded-[6px] bg-surface/90 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
               Out of stock

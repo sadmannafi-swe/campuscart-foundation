@@ -49,7 +49,7 @@ export default function SellerLogin() {
       return;
     }
     toast.success("Welcome back!");
-    void navigate({ to: "/sell/status" });
+    void navigate({ to: "/sell/dashboard" });
   }
 
   async function onForgot() {
@@ -78,7 +78,7 @@ export default function SellerLogin() {
 
         <div className="card-surface mt-6 p-4 sm:p-6">
           <GoogleSignInButton
-            callbackURL="/sell/status"
+            callbackURL="/sell/dashboard"
             errorCallbackURL="/sell/login"
             className="mb-5"
           />

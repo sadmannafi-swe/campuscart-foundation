@@ -12,6 +12,8 @@ import {
   ShoppingCart,
   Store,
   User,
+  Heart,
+  Flag,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/Logo";
@@ -31,7 +33,7 @@ import { categories } from "@/data/marketplace";
 import { useAuth } from "@/lib/auth";
 import { HEADER_CLASS, HEADER_ROW_CLASS, HEADER_SEARCH_ROW_CLASS } from "@/lib/layoutClasses";
 import { useCategoryCounts } from "@/lib/liveCatalog";
-import { useUnreadChatTotal } from "@/lib/chat";
+import { usePresenceAway, useUnreadChatTotal } from "@/lib/chat";
 import { useNotifications } from "@/lib/notifications";
 
 const primaryLinks = [
@@ -68,6 +70,7 @@ export function Header() {
   const { user, signOut } = useAuth();
   const { count: cartCount } = useCart();
   const unreadTotal = useUnreadChatTotal(user?.id, "personal");
+  usePresenceAway(user?.id);
   const { data: buyerNotes = [] } = useNotifications(user?.id, "buyer");
   const unreadNotes = buyerNotes.filter((n) => !n.read_at).length;
   const navigate = useNavigate();
@@ -240,6 +243,39 @@ export function Header() {
                         style={{ "--i": primaryLinks.length } as React.CSSProperties}
                       />
                     </div>
+                  </MenuSection>
+
+                  <MenuSection title="You">
+                    <Link
+                      to="/followed-stores"
+                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
+                      activeProps={{ className: "bg-bloom-soft" }}
+                    >
+                      <span className="grid size-8 place-items-center rounded-[10px] bg-primary-soft text-primary">
+                        <Heart className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="flex-1">
+                        Followed Stores
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          Stores you follow and what you bought
+                        </span>
+                      </span>
+                    </Link>
+                    <Link
+                      to="/complaints"
+                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
+                      activeProps={{ className: "bg-bloom-soft" }}
+                    >
+                      <span className="grid size-8 place-items-center rounded-[10px] bg-primary-soft text-primary">
+                        <Flag className="size-4" aria-hidden="true" />
+                      </span>
+                      <span className="flex-1">
+                        Reports & feedback
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          Complaints, recommendations and their status
+                        </span>
+                      </span>
+                    </Link>
                   </MenuSection>
 
                   <MenuSection title="Campus services">

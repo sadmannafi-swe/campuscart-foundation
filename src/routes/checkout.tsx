@@ -9,7 +9,6 @@ import { ItemThumb } from "@/components/commerce/ItemThumb";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { apiPost } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -22,7 +21,15 @@ import {
   type ResolvedLine,
 } from "@/lib/cart";
 import { variantLabel } from "@shared/variants";
-import { TRX_ID, WALLET_NUMBER, normalizeTrxId } from "@shared/sellerPayments";
+import { TRX_ID, WALLET_NUMBER, cashoutQuote, normalizeTrxId } from "@shared/sellerPayments";
+import { commonZones } from "@shared/delivery";
+import { CheckoutDelivery } from "@/components/commerce/CheckoutDelivery";
+import {
+  chargeText,
+  deliveryProblem,
+  storeCharge,
+  type CheckoutDeliveryState,
+} from "@/lib/checkoutDelivery";
 import {
   CheckoutPayment,
   useCheckoutPaymentOptions,
@@ -110,7 +117,12 @@ function CheckoutPage() {
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
+  const [delivery, setDelivery] = useState<CheckoutDeliveryState>({
+    method: "delivery",
+    zone: "",
+    hall: "",
+    address: "",
+  });
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -127,16 +139,51 @@ function CheckoutPage() {
   const orderable = items.filter(inMarketplace);
   const demo = items.filter((i) => !inMarketplace(i));
   const subtotal = orderable.reduce((n, i) => n + i.price * i.quantity, 0);
-  const total = subtotal;
 
   const pay = useCheckoutPaymentOptions(orderable, !!user);
+  const orderStores = [...new Set(orderable.map((i) => i.storeId))];
+  const storeOpts = orderStores.map((sid) => pay.options.find((o) => o.store_id === sid));
+  // Zones every store in the order delivers to; pickup only if every store offers it.
+  const zones = commonZones(storeOpts.map((o) => o?.delivery?.zones ?? []));
+  const pickup = storeOpts.length > 0 && storeOpts.every((o) => o?.delivery?.pickup);
+  const fulfillment: CheckoutDeliveryState =
+    delivery.method === "pickup" && !pickup ? { ...delivery, method: "delivery" } : delivery;
+  // Per-store delivery charge (each seller charges for their own parcel).
+  const chargeOf = (sid: string) =>
+    storeCharge(pay.options.find((o) => o.store_id === sid)?.delivery?.zones, fulfillment);
+  const charges = orderStores.map(chargeOf);
+  const deliveryTotal = charges.every((c) => c !== null)
+    ? charges.reduce<number>((n, c) => n + (c ?? 0), 0)
+    : null;
+  const storeSubtotal = (sid: string) =>
+    orderable.filter((i) => i.storeId === sid).reduce((n, i) => n + i.price * i.quantity, 0);
+  const zoneCharges = (z: (typeof zones)[number]) => {
+    if (z.kind === "hall") return "";
+    const each = storeOpts.map((o) => o?.delivery?.zones.find((x) => x.key === z.key));
+    const amounts = each.map((x) => (x ? (x.free ? 0 : x.charge) : 0));
+    if (amounts.every((a) => a === 0)) return "Free";
+    return orderStores.length === 1
+      ? chargeText(false, amounts[0] ?? 0)
+      : formatPrice(amounts.reduce((n, a) => n + a, 0));
+  };
   const [chosenMethod, setChosenMethod] = useState<CheckoutMethod>("cod");
   const [trxIds, setTrxIds] = useState<Record<string, string>>({});
   const [payerNumber, setPayerNumber] = useState("");
   // A wallet stops being offered if the cart changes: fall back to cash on delivery.
   const method: CheckoutMethod =
     chosenMethod !== "cod" && pay.wallets.includes(chosenMethod) ? chosenMethod : "cod";
-  const orderStores = [...new Set(orderable.map((i) => i.storeId))];
+  // Wallet payments: each store is paid its own total (+ the cash-out charge for a
+  // personal account's Send Money). Same calculation as the server's.
+  const storePay = orderStores.map((sid) => {
+    const opt = pay.options.find((o) => o.store_id === sid);
+    const acc = method !== "cod" ? opt?.methods[method] : undefined;
+    const base = storeSubtotal(sid) + (chargeOf(sid) ?? 0);
+    return acc
+      ? cashoutQuote(method as Exclude<CheckoutMethod, "cod">, acc.account_type, base)
+      : null;
+  });
+  const cashoutTotal = storePay.reduce((n, q) => n + (q?.applies ? q.total - q.base : 0), 0);
+  const total = subtotal + (deliveryTotal ?? 0) + cashoutTotal;
 
   const setQty = (item: CartItem, q: number) =>
     buy
@@ -146,8 +193,13 @@ function CheckoutPage() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (orderable.length === 0) return;
-    if (name.trim().length < 2 || phone.trim().length < 6 || address.trim().length < 3) {
-      toast.error("Please fill in your name, phone and delivery address.");
+    if (name.trim().length < 2 || phone.trim().length < 6) {
+      toast.error("Please fill in your name and phone number.");
+      return;
+    }
+    const problem = deliveryProblem(fulfillment, zones);
+    if (problem) {
+      toast.error(problem);
       return;
     }
     if (method !== "cod" && !WALLET_NUMBER.test(payerNumber)) {
@@ -173,7 +225,14 @@ function CheckoutPage() {
         })),
         name: name.trim(),
         phone: phone.trim(),
-        address: address.trim(),
+        fulfillment: fulfillment.method,
+        ...(fulfillment.method === "delivery"
+          ? {
+              zone: fulfillment.zone,
+              ...(fulfillment.hall ? { hall: fulfillment.hall } : {}),
+              address: fulfillment.address.trim(),
+            }
+          : {}),
         note: note.trim(),
         payment_method: method,
         ...(method !== "cod"
@@ -304,7 +363,7 @@ function CheckoutPage() {
               </section>
 
               <section className="card-surface space-y-3 p-4">
-                <h2 className="text-base font-semibold">Delivery information</h2>
+                <h2 className="text-base font-semibold">Your details</h2>
                 <div className="space-y-1.5">
                   <Label htmlFor="co-name">Full name</Label>
                   <Input
@@ -327,17 +386,6 @@ function CheckoutPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="co-address">Delivery address / campus pickup point</Label>
-                  <Textarea
-                    id="co-address"
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value.slice(0, 300))}
-                    rows={3}
-                    placeholder="Hall, room, building or pickup spot"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
                   <Label htmlFor="co-note">Note for the seller (optional)</Label>
                   <Input
                     id="co-note"
@@ -348,7 +396,18 @@ function CheckoutPage() {
                 </div>
               </section>
 
+              <CheckoutDelivery
+                zones={zones}
+                pickup={pickup}
+                value={fulfillment}
+                onChange={setDelivery}
+                zoneCharges={zoneCharges}
+              />
+
               <CheckoutPayment
+                quotes={Object.fromEntries(
+                  orderStores.map((sid, i) => [sid, storePay[i] ?? null] as const),
+                )}
                 items={orderable}
                 options={pay.options}
                 wallets={pay.wallets}
@@ -367,9 +426,29 @@ function CheckoutPage() {
                 <span className="text-muted-foreground">Product subtotal</span>
                 <span className="font-semibold">{formatPrice(subtotal)}</span>
               </div>
+              <div className="flex justify-between" data-testid="summary-delivery">
+                <span className="text-muted-foreground">
+                  {fulfillment.method === "pickup" ? "Pickup" : "Delivery charge"}
+                </span>
+                <span className="font-semibold">
+                  {fulfillment.method === "pickup"
+                    ? "Free"
+                    : deliveryTotal === null
+                      ? "Choose area"
+                      : chargeText(false, deliveryTotal)}
+                </span>
+              </div>
+              {cashoutTotal > 0 && (
+                <div className="flex justify-between" data-testid="summary-cashout">
+                  <span className="text-muted-foreground">Cash-out charge</span>
+                  <span className="font-semibold">{formatPrice(cashoutTotal)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-border pt-2 text-base">
                 <span className="font-semibold">Final Total</span>
-                <span className="font-semibold">{formatPrice(total)}</span>
+                <span className="font-semibold" data-testid="summary-total">
+                  {formatPrice(total)}
+                </span>
               </div>
               {demo.length > 0 && orderable.length > 0 && (
                 <p className="text-xs text-muted-foreground">

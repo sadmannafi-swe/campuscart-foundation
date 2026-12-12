@@ -25,6 +25,7 @@ export const PRIVATE_PAGES = [
   "/orders",
   "/order-confirmation",
   "/notifications",
+  "/followed-stores",
   "/complaints",
   "/reset-password",
   "/chat(?:/.*)?",

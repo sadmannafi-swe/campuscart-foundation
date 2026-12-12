@@ -5,6 +5,9 @@ import { ArrowLeft, ExternalLink, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import {
   COMPLAINT_CATEGORY_LABELS,
+  COMPLAINT_GROUP_LABELS,
+  COMPLAINT_GROUPS,
+  type ComplaintGroup,
   type AdminComplaintDetail,
   type AdminComplaintList,
   type ComplaintAction,
@@ -44,6 +47,8 @@ export const Route = createFileRoute("/ccadmingo_/complaints")({
 
 type StatusTab = ComplaintStatus | "";
 type TypeFilter = ComplaintTarget | "";
+type GroupTab = ComplaintGroup | "";
+const ROLE_LABEL = { buyer: "Buyer", seller: "Seller", user: "User" } as const;
 
 const dateTime = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", {
@@ -111,6 +116,7 @@ function AdminComplaintsPage() {
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<StatusTab>("open");
+  const [group, setGroup] = useState<GroupTab>("");
   const [type, setType] = useState<TypeFilter>("");
   const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -126,11 +132,12 @@ function AdminComplaintsPage() {
 
   const params = new URLSearchParams();
   if (status) params.set("status", status);
+  if (group) params.set("group", group);
   if (type) params.set("type", type);
   if (q) params.set("q", q);
   params.set("page", String(page));
   const { data, isLoading, isError, isFetching } = useQuery({
-    queryKey: ["admin-complaints", status, type, q, page],
+    queryKey: ["admin-complaints", group, status, type, q, page],
     queryFn: () => api<AdminComplaintList>(`/admin/complaints?${params.toString()}`),
     placeholderData: (prev) => prev,
   });
@@ -146,11 +153,12 @@ function AdminComplaintsPage() {
         >
           <ArrowLeft className="size-4" aria-hidden="true" /> Admin console
         </Link>
-        <h1 className="font-display text-2xl font-semibold">Complaints</h1>
+        <h1 className="font-display text-2xl font-semibold">Reports & complaints</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Complaints buyers filed about products, stores and orders. Open ones are oldest first. The
-          reporter is notified when you start, resolve, dismiss or reopen a complaint; internal
-          notes stay with admins. The seller never sees who complained.
+          Buyers' reports about products and stores, sellers' reports about buyers, order problems,
+          and complaints, recommendations and feedback about CampusCart. Open ones are oldest first.
+          The reporter is notified when you start, resolve, dismiss or reopen a report; internal
+          notes stay with admins. Nobody reported sees who reported them.
         </p>
 
         <div className="mt-5 space-y-3">
@@ -167,6 +175,37 @@ function AdminComplaintsPage() {
               className="pl-9"
               maxLength={100}
             />
+          </div>
+          <div
+            role="tablist"
+            aria-label="Report category"
+            className="grid grid-cols-2 gap-1.5 sm:grid-cols-4"
+            data-testid="complaint-groups"
+          >
+            {(Object.keys(COMPLAINT_GROUPS) as ComplaintGroup[]).map((g) => (
+              <button
+                key={g}
+                type="button"
+                role="tab"
+                aria-selected={group === g}
+                onClick={() => {
+                  setGroup(group === g ? "" : g);
+                  setType("");
+                  setPage(1);
+                }}
+                className={cn(
+                  "rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors",
+                  group === g
+                    ? "border-primary bg-primary-soft text-primary"
+                    : "border-border bg-surface hover:border-primary/40",
+                )}
+              >
+                {COMPLAINT_GROUP_LABELS[g]}
+                <span className="block text-[11px] font-normal text-muted-foreground">
+                  {data ? `${data.group_counts[g]} open` : "…"}
+                </span>
+              </button>
+            ))}
           </div>
           <Pills<StatusTab>
             label="Status"
@@ -192,9 +231,10 @@ function AdminComplaintsPage() {
             }}
             options={[
               { value: "", label: "Everything" },
-              { value: "product", label: "Products" },
-              { value: "store", label: "Stores" },
-              { value: "order", label: "Orders" },
+              ...(group
+                ? COMPLAINT_GROUPS[group]
+                : (Object.keys(complaintTargetLabel) as ComplaintTarget[])
+              ).map((t) => ({ value: t, label: complaintTargetLabel[t] })),
             ]}
           />
         </div>
@@ -233,7 +273,8 @@ function AdminComplaintsPage() {
                       {c.store_name && c.target_type !== "store" ? ` · ${c.store_name}` : ""}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      By {c.reporter_name} · {dateTime(c.created_at)}
+                      By {c.reporter_name} ({ROLE_LABEL[c.reporter_role]}) ·{" "}
+                      {dateTime(c.created_at)}
                     </p>
                   </div>
                   <Button size="sm" variant="outline" onClick={() => setOpenId(c.id)}>
@@ -366,7 +407,11 @@ function ComplaintDialog({ id, onClose }: { id: string | null; onClose: () => vo
               </p>
             )}
             <dl className="grid grid-cols-2 gap-2 rounded-xl bg-muted/60 p-3 text-xs">
-              <Detail label="Reporter" value={c.reporter_name} />
+              <Detail
+                label="Reporter"
+                value={`${c.reporter_name} (${ROLE_LABEL[c.reporter_role]})`}
+              />
+              {c.subject_name && <Detail label="Reported buyer" value={c.subject_name} />}
               <Detail label="Reporter e-mail" value={c.reporter_email ?? "—"} />
               <Detail label="Store" value={c.store_name ?? "—"} />
               <Detail label="Now" value={c.target_state} />
@@ -546,6 +591,20 @@ function TargetLinks({ c }: { c: AdminComplaintDetail }) {
       >
         Open the store page <ExternalLink className="size-3" aria-hidden="true" />
       </Link>
+    );
+  if (c.target_type === "feedback")
+    return <p className="text-xs text-muted-foreground">Feedback about CampusCart — no listing.</p>;
+  if (c.target_type === "buyer")
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        <span>Order id {c.target_id}.</span>
+        {c.subject_user_id && (
+          <Link to="/ccadmingo/users" search={{ q: c.subject_user_id }} className={linkClass}>
+            Open the buyer's account (ban / warn){" "}
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </Link>
+        )}
+      </div>
     );
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

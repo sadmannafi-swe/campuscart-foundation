@@ -10,6 +10,7 @@ import type {
   PublicStoreSummary,
 } from "../../shared/types";
 import { PRODUCT_LOOKUP_MAX } from "../../shared/catalog";
+import { DEFAULT_POPULAR_SEARCHES } from "../../shared/popularSearches";
 import { col, type EventDoc, type StoreDoc } from "../lib/db";
 import { marketplaceParam, notFound, PUBLIC_CDN_CACHE } from "../lib/http";
 import { activePromotions } from "../lib/billing";
@@ -38,11 +39,26 @@ export const publicStore = (s: StoreDoc): PublicStore => ({
   description: s.description,
   university_slug: s.university_slug,
   logo_path: s.logo_path,
-  contact_number: s.contact_number,
   featured_university_slug: s.featured_university_slug,
   approved_at: s.approved_at?.toISOString() ?? null,
   created_at: s.created_at.toISOString(),
+  // Only contact details the seller chose to publish; the registration contact number
+  // stays with the seller and admins.
+  contact_links: publicLinks(s.contact_links),
+  whatsapp: s.whatsapp ?? null,
 });
+
+function publicLinks(l: StoreDoc["contact_links"]): PublicStore["contact_links"] {
+  if (!l) return null;
+  return {
+    phone: l.phone ?? null,
+    facebook: l.facebook ?? null,
+    instagram: l.instagram ?? null,
+    website: l.website ?? null,
+    youtube: l.youtube ?? null,
+    others: (l.others ?? []).map((o) => ({ label: o.label, url: o.url })),
+  };
+}
 
 /**
  * Legacy: the first 500 listings in one response. The app now pages through
@@ -257,4 +273,12 @@ publicRouter.get("/events/:id", async (req, res) => {
     .findOne({ _id: req.params["id"], university_slug: university, is_active: true });
   if (!e) throw notFound("This event has ended");
   res.set("cache-control", PUBLIC_CDN_CACHE).json(await publicEvent(e));
+});
+
+/** "Popular right now" terms (admin-edited; defaults until an admin saves a list). */
+publicRouter.get("/popular-searches", async (_req, res) => {
+  const doc = await col.siteConfig().findOne({ _id: "popular_searches" });
+  res
+    .set("cache-control", PUBLIC_CDN_CACHE)
+    .json({ terms: doc?.terms ?? DEFAULT_POPULAR_SEARCHES });
 });

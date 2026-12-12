@@ -83,6 +83,8 @@ export interface Product {
   /** Live listings: the store's WhatsApp digits after +880 (when set). */
   storeWhatsapp?: string | null | undefined;
   tags: Array<"featured" | "trending" | "new" | "offer">;
+  /** Seller listings: when it was first published (server time); drives the "New" badge. */
+  createdAt?: string | undefined;
   accentFrom: string;
   accentTo: string;
 }

@@ -73,5 +73,19 @@ export const CATALOG_MAX_LIMIT = 60;
 export const CATALOG_MAX_PAGE = 100;
 /** Most products one lookup (a cart) can ask for. */
 export const PRODUCT_LOOKUP_MAX = 50;
-/** A listing is "new" for this many days after it was published. */
-export const NEW_LISTING_DAYS = 30;
+/**
+ * A listing is "new" for exactly this many days after it was first published (its
+ * server-set `created_at`, which edits never change).
+ */
+export const NEW_LISTING_DAYS = 3;
+export const NEW_LISTING_MS = NEW_LISTING_DAYS * 86_400_000;
+
+/** Whether a listing published at `createdAt` is still new at `now` (checked at render time). */
+export function isNewListing(
+  createdAt: string | Date | null | undefined,
+  now: number = Date.now(),
+): boolean {
+  if (!createdAt) return false;
+  const t = new Date(createdAt).getTime();
+  return Number.isFinite(t) && now - t < NEW_LISTING_MS && now - t > -60_000;
+}

@@ -2,19 +2,33 @@ import { Router } from "express";
 import { z } from "zod";
 import {
   COMPLAINT_CATEGORIES,
+  COMPLAINT_CATEGORY_LABELS,
   COMPLAINT_TARGETS,
   type ComplaintCategory,
   type ComplaintTarget,
 } from "../../shared/types";
 import { COMPLAINTS_PER_DAY, openKey, shortOrderId, toMyComplaint } from "../lib/complaints";
 import { col, type ComplaintDoc } from "../lib/db";
-import { badRequest, HttpError, me, newId, notFound, parse, requireUser, uuid } from "../lib/http";
+import {
+  badRequest,
+  HttpError,
+  marketplaceParam,
+  me,
+  newId,
+  notFound,
+  parse,
+  requireUser,
+  uuid,
+} from "../lib/http";
+import { publicOwners } from "../lib/modules";
 import { isHiddenProduct } from "../lib/productVisibility";
 
 /**
  * Marketplace complaints: a signed-in user reports a public product or store, or one of
- * their own orders. Only the reporter (here) and admins (/api/admin/complaints) can read
- * them; the seller is never told who complained.
+ * their own orders (as its buyer or its seller); a seller reports the buyer of one of
+ * their orders; anyone sends CampusCart a complaint, recommendation or feedback. Only the
+ * reporter (here) and admins (/api/admin/complaints) can read them; nobody reported is
+ * told who reported them.
  */
 export const complaintsRouter = Router();
 
@@ -22,8 +36,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface ResolvedTarget {
   label: string;
-  store_id: string;
+  store_id: string | null;
   university_slug: string;
+  reporter_role?: "buyer" | "seller";
+  subject_user_id?: string;
 }
 
 /** The reported record, if this user may complain about it. */
@@ -32,17 +48,37 @@ async function resolveTarget(
   id: string,
   userId: string,
 ): Promise<ResolvedTarget> {
-  if (type === "order") {
-    // Only the order's buyer: anyone else gets the same answer as for a missing order.
-    const order = await col
-      .orders()
-      .findOne({ _id: id, buyer_id: userId }, { projection: { store_id: 1, university_slug: 1 } });
+  if (type === "order" || type === "buyer") {
+    // Order: its buyer or its seller. Buyer report: the order's seller only. Anyone else
+    // gets the same answer as for a missing order.
+    const order = await col.orders().findOne(
+      {
+        _id: id,
+        ...(type === "buyer"
+          ? { seller_user_id: userId }
+          : { $or: [{ buyer_id: userId }, { seller_user_id: userId }] }),
+      },
+      { projection: { store_id: 1, university_slug: 1, buyer_id: 1, seller_user_id: 1 } },
+    );
     if (!order) throw notFound("Order not found");
+    const role = order.seller_user_id === userId ? "seller" : "buyer";
+    if (type === "buyer") {
+      if (order.buyer_id === userId) throw badRequest("You can't report yourself.");
+      const buyer = (await publicOwners([order.buyer_id])).get(order.buyer_id);
+      return {
+        label: `${buyer?.name ?? "Buyer"} · order ${shortOrderId(id)}`,
+        store_id: order.store_id,
+        university_slug: order.university_slug,
+        reporter_role: "seller",
+        subject_user_id: order.buyer_id,
+      };
+    }
     const store = await col.stores().findOne({ _id: order.store_id }, { projection: { name: 1 } });
     return {
       label: `Order ${shortOrderId(id)}${store ? ` from ${store.name}` : ""}`,
       store_id: order.store_id,
       university_slug: order.university_slug,
+      reporter_role: role,
     };
   }
   if (type === "store") {
@@ -71,7 +107,9 @@ complaintsRouter.post("/complaints", requireUser, async (req, res) => {
   const body = parse(
     z.object({
       target_type: z.enum(COMPLAINT_TARGETS),
-      target_id: uuid,
+      // Feedback is about CampusCart itself: no target.
+      target_id: uuid.optional(),
+      university: z.string().max(40).optional(),
       category: z.string().max(40),
       description: z
         .string()
@@ -83,7 +121,17 @@ complaintsRouter.post("/complaints", requireUser, async (req, res) => {
   );
   const categories: readonly string[] = COMPLAINT_CATEGORIES[body.target_type];
   if (!categories.includes(body.category)) throw badRequest("Choose one of the listed reasons.");
-  const target = await resolveTarget(body.target_type, body.target_id, u.id);
+  const feedback = body.target_type === "feedback";
+  if (!feedback && !body.target_id) throw badRequest("Choose what you're reporting.");
+  // Each piece of feedback is its own record (the daily cap still applies).
+  const targetId = feedback ? newId() : body.target_id!;
+  const target: ResolvedTarget = feedback
+    ? {
+        label: `Feedback: ${COMPLAINT_CATEGORY_LABELS[body.category as ComplaintCategory]}`,
+        store_id: null,
+        university_slug: marketplaceParam(body.university ?? "diu"),
+      }
+    : await resolveTarget(body.target_type, targetId, u.id);
 
   const today = await col
     .complaints()
@@ -99,14 +147,16 @@ complaintsRouter.post("/complaints", requireUser, async (req, res) => {
     _id: newId(),
     university_slug: target.university_slug,
     target_type: body.target_type,
-    target_id: body.target_id,
+    target_id: targetId,
     target_label: target.label.slice(0, 160),
     store_id: target.store_id,
     reporter_id: u.id,
+    ...(target.reporter_role ? { reporter_role: target.reporter_role } : {}),
+    ...(target.subject_user_id ? { subject_user_id: target.subject_user_id } : {}),
     category: body.category as ComplaintCategory,
     description: body.description,
     status: "open",
-    open_key: openKey(u.id, body.target_type, body.target_id),
+    open_key: openKey(u.id, body.target_type, targetId),
     resolution_note: null,
     history: [{ action: "created", actor_id: u.id, note: null, at: now }],
     closed_at: null,
@@ -116,6 +166,10 @@ complaintsRouter.post("/complaints", requireUser, async (req, res) => {
   try {
     await col.complaints().insertOne(doc);
   } catch (err) {
+    // An older schema validator on the collection (one the database user can't update)
+    // would refuse the new report kinds: say so instead of a bare 500.
+    if ((err as { code?: number }).code === 121)
+      throw new HttpError(503, "Reports of this kind aren't available yet. Please try later.");
     if ((err as { code?: number }).code === 11000)
       throw new HttpError(
         409,

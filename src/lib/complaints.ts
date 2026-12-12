@@ -30,6 +30,8 @@ export const complaintTargetLabel: Record<ComplaintTarget, string> = {
   product: "Product",
   store: "Store",
   order: "Order",
+  buyer: "Buyer",
+  feedback: "Feedback",
 };
 
 export function useMyComplaints() {
@@ -43,7 +45,7 @@ export function useMyComplaints() {
 
 export const fileComplaint = (body: {
   target_type: ComplaintTarget;
-  target_id: string;
+  target_id?: string;
   category: string;
   description: string;
 }) => apiPost<MyComplaint>("/complaints", body);

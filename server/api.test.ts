@@ -1052,7 +1052,10 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       expect(pre.marketplace).toEqual([]);
       expect(pre.preowned.map((l: { id: string }) => l.id)).toEqual([calc]);
       const all = await s("all");
-      expect(all.preowned).toHaveLength(1);
+      const allItems = all.items as Array<{ kind: string; listing?: { id: string } }>;
+      expect(allItems.filter((i) => i.kind === "preowned").map((i) => i.listing!.id)).toEqual([
+        calc,
+      ]);
       // a Marketplace product shows under "marketplace" in "all", never under "preowned"
       const prodName = products[0] ? (products[0] as unknown as { name: string }).name : null;
       if (prodName) {
@@ -1061,8 +1064,11 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
             `/api/search?university=diu&scope=all&q=${encodeURIComponent(prodName.slice(0, 6))}`,
           )
         ).body;
-        expect(both.marketplace.length).toBeGreaterThan(0);
-        expect(both.preowned.some((l: { title: string }) => l.title === prodName)).toBe(false);
+        const items = both.items as Array<{ kind: string; listing?: { title: string } }>;
+        expect(items.some((i) => i.kind === "product")).toBe(true);
+        expect(items.some((i) => i.kind === "preowned" && i.listing!.title === prodName)).toBe(
+          false,
+        );
       }
       // other universities don't see DIU listings
       expect((await request(app).get("/api/preowned?university=nsu")).body).toHaveLength(0);

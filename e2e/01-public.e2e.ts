@@ -16,6 +16,33 @@ test.describe("public pages", () => {
     await expect(page.getByText(STORE.name).first()).toBeVisible();
   });
 
+  test("search tabs sit under the search bar: Marketplace, Pre-Owned, Store, All", async ({
+    page,
+  }) => {
+    await page.goto("/products?q=lamp");
+    const tabs = page.getByTestId("search-scope-tabs");
+    await expect(tabs.getByRole("tab")).toHaveText(["Marketplace", "Pre-Owned", "Store", "All"]);
+    await expect(page.getByText("Search in")).toHaveCount(0);
+    await expect(page.getByText("Also matching")).toHaveCount(0);
+    // All: products from both sources, no store cards
+    await tabs.getByRole("tab", { name: "All" }).click();
+    await expect(page.getByTestId("all-results")).toBeVisible();
+    await expect(page.getByTestId("all-results").getByText(PRODUCT.name).first()).toBeVisible();
+    // Store: store results open the store directly
+    await page.goto(`/products?q=${encodeURIComponent(STORE.name.split(" ")[0]!)}&scope=store`);
+    await page.getByTestId("store-results").getByRole("link", { name: STORE.name }).click();
+    await expect(page).toHaveURL(/\/stores\//);
+    // the store page: logo + contact block, no cover band
+    await expect(page.getByTestId("store-contact")).toBeVisible();
+  });
+
+  test("home page shows the admin-managed popular searches", async ({ page }) => {
+    await page.goto("/");
+    const popular = page.getByTestId("home-popular-searches");
+    await expect(popular).toBeVisible();
+    await expect(popular.getByRole("link").first()).toBeVisible();
+  });
+
   test("product photos: switch, magnify, full-screen viewer with zoom", async ({ page }) => {
     await page.goto("/products?q=lamp");
     await page.getByRole("link", { name: PRODUCT.name }).first().click();

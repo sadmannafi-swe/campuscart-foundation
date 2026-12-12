@@ -146,7 +146,7 @@ export function catalogFilter(
   }
   if (q.instock) filter["in_stock"] = true;
   if (q.fresh) {
-    filter["created_at"] = { $gte: new Date(ctx.now.getTime() - NEW_LISTING_DAYS * 86_400_000) };
+    filter["created_at"] = { $gt: new Date(ctx.now.getTime() - NEW_LISTING_DAYS * 86_400_000) };
   }
   // A missing or null "was" price never compares greater than a number.
   if (q.offers) and.push({ $expr: { $gt: ["$original_price", "$price"] } });

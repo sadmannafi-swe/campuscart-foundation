@@ -15,6 +15,7 @@ import { storeStatusMeta, useUniversities, type StoreStatus } from "@/lib/seller
 import { cn } from "@/lib/utils";
 import { CampusModeration } from "@/components/admin/CampusModeration";
 import { EventManager } from "@/components/admin/EventManager";
+import { PopularSearchesManager } from "@/components/admin/PopularSearchesManager";
 import { AdminGate } from "@/components/admin/AdminGate";
 import { RefundButton } from "@/components/admin/RefundButton";
 import { formatPrice } from "@/lib/format";
@@ -194,6 +195,7 @@ function AdminConsole() {
           <span className="text-sm font-medium text-primary">Open →</span>
         </Link>
         <EventManager />
+        <PopularSearchesManager />
 
         <h1 className="text-xl font-semibold">Seller Applications</h1>
         <p className="mt-1 text-sm text-muted-foreground">

@@ -2,8 +2,10 @@ import { Router } from "express";
 import type { Document } from "mongodb";
 import { z } from "zod";
 import {
+  COMPLAINT_GROUPS,
   COMPLAINT_STATUSES,
   COMPLAINT_TARGETS,
+  type ComplaintGroup,
   type AdminComplaintDetail,
   type AdminComplaintList,
   type AdminComplaintRow,
@@ -66,6 +68,7 @@ function toRow(
     category: c.category,
     status: c.status,
     reporter_name: people.get(c.reporter_id) ?? DELETED_NAME,
+    reporter_role: c.reporter_role ?? (c.target_type === "feedback" ? "user" : "buyer"),
     created_at: c.created_at.toISOString(),
     updated_at: c.updated_at.toISOString(),
   };
@@ -96,6 +99,7 @@ async function targetState(c: ComplaintDoc): Promise<string> {
       ? "Product is live in the marketplace"
       : "Product isn't public: its store is not open";
   }
+  if (c.target_type === "feedback") return "Feedback about CampusCart";
   if (c.target_type === "store") {
     const s = await col.stores().findOne({ _id: c.target_id }, { projection: { status: 1 } });
     return s ? (STORE_STATE[s.status] ?? s.status) : "Store no longer exists";
@@ -107,6 +111,14 @@ async function targetState(c: ComplaintDoc): Promise<string> {
       { projection: { status: 1, subtotal: 1, payment: 1, refunded_amount: 1 } },
     );
   if (!o) return "Order no longer exists";
+  if (c.target_type === "buyer") {
+    const banned = c.subject_user_id
+      ? await col
+          .users()
+          .findOne({ _id: userKey(c.subject_user_id) } as never, { projection: { banned: 1 } })
+      : null;
+    return `Reported by the seller of this order (${o.status})${banned?.["banned"] ? " · buyer is banned" : ""}`;
+  }
   const status = o.status.charAt(0).toUpperCase() + o.status.slice(1);
   const pay = PAYMENT_STATE[o.payment?.status ?? "cod"] ?? "cash on delivery";
   const refunded = o.refunded_amount ? ` · ৳${o.refunded_amount} refunded` : "";
@@ -114,7 +126,11 @@ async function targetState(c: ComplaintDoc): Promise<string> {
 }
 
 async function detail(c: ComplaintDoc): Promise<AdminComplaintDetail> {
-  const actorIds = [c.reporter_id, ...c.history.map((h) => h.actor_id)];
+  const actorIds = [
+    c.reporter_id,
+    ...c.history.map((h) => h.actor_id),
+    ...(c.subject_user_id ? [c.subject_user_id] : []),
+  ];
   const [people, stores, state, openHere, reporterTotal, reporter] = await Promise.all([
     names(actorIds),
     storeNames([c.store_id]),
@@ -134,6 +150,8 @@ async function detail(c: ComplaintDoc): Promise<AdminComplaintDetail> {
     target_state: state,
     other_open_on_target: openHere - (ACTIVE.includes(c.status) ? 1 : 0),
     reporter_total: reporterTotal,
+    subject_user_id: c.subject_user_id ?? null,
+    subject_name: c.subject_user_id ? (people.get(c.subject_user_id) ?? DELETED_NAME) : null,
     history: c.history.map((h) => ({
       action: h.action,
       actor_name: people.get(h.actor_id) ?? DELETED_NAME,
@@ -165,6 +183,24 @@ async function statusCounts(): Promise<Record<ComplaintStatus, number>> {
   return counts;
 }
 
+/** Open + in-review complaints in each of the four report categories. */
+async function groupCounts(): Promise<Record<ComplaintGroup, number>> {
+  const rows = await col
+    .complaints()
+    .aggregate<{ _id: string; n: number }>([
+      { $match: { status: { $in: ACTIVE } } },
+      { $group: { _id: "$target_type", n: { $sum: 1 } } },
+    ])
+    .toArray();
+  const byType = new Map(rows.map((r) => [r._id, r.n]));
+  return Object.fromEntries(
+    (Object.keys(COMPLAINT_GROUPS) as ComplaintGroup[]).map((g) => [
+      g,
+      COMPLAINT_GROUPS[g].reduce((n, t) => n + (byType.get(t) ?? 0), 0),
+    ]),
+  ) as Record<ComplaintGroup, number>;
+}
+
 adminComplaintsRouter.get("/summary", async (_req, res) => {
   res.set("cache-control", "no-store").json(await statusCounts());
 });
@@ -178,6 +214,9 @@ adminComplaintsRouter.get("/", async (req, res) => {
     z.object({
       status: z.enum(COMPLAINT_STATUSES).optional(),
       type: z.enum(COMPLAINT_TARGETS).optional(),
+      group: z
+        .enum(Object.keys(COMPLAINT_GROUPS) as [ComplaintGroup, ...ComplaintGroup[]])
+        .optional(),
       q: z.string().trim().max(100).optional(),
       page: z.coerce.number().int().min(1).max(10_000).default(1),
     }),
@@ -186,13 +225,14 @@ adminComplaintsRouter.get("/", async (req, res) => {
   const and: Document[] = [];
   if (query.status) and.push({ status: query.status });
   if (query.type) and.push({ target_type: query.type });
+  if (query.group) and.push({ target_type: { $in: [...COMPLAINT_GROUPS[query.group]] } });
   if (query.q) {
     const rx = { $regex: escapeRegex(query.q), $options: "i" };
     and.push({ $or: [{ target_label: rx }, { _id: query.q }, { target_id: query.q }] });
   }
   const filter = and.length ? { $and: and } : {};
   const oldestFirst = !!query.status && ACTIVE.includes(query.status);
-  const [docs, total, counts] = await Promise.all([
+  const [docs, total, counts, group_counts] = await Promise.all([
     col
       .complaints()
       .find(filter)
@@ -202,6 +242,7 @@ adminComplaintsRouter.get("/", async (req, res) => {
       .toArray(),
     col.complaints().countDocuments(filter),
     statusCounts(),
+    groupCounts(),
   ]);
   const [stores, people] = await Promise.all([
     storeNames(docs.map((c) => c.store_id)),
@@ -213,6 +254,7 @@ adminComplaintsRouter.get("/", async (req, res) => {
     page: query.page,
     page_size: COMPLAINTS_PAGE_SIZE,
     counts,
+    group_counts,
   };
   res.set("cache-control", "no-store").json(out);
 });

@@ -11,6 +11,11 @@ import {
   type StoreOrderSummary,
 } from "../../shared/types";
 import { universityBySlug } from "../../shared/universities";
+import {
+  DEFAULT_POPULAR_SEARCHES,
+  POPULAR_SEARCH_MAX,
+  validatePopularSearches,
+} from "../../shared/popularSearches";
 import { assertOwnImageUrl, signedPrivateUrl, signUpload } from "../lib/cloudinary";
 import { col, toApi, type EventDoc } from "../lib/db";
 import { badRequest, me, newId, notFound, parse, requireAdmin } from "../lib/http";
@@ -463,4 +468,37 @@ adminRouter.delete("/events/:id", async (req, res) => {
   if (r.deletedCount === 0) throw notFound("Event not found");
   await logAdmin(req, "event_delete", "event", req.params["id"]!);
   res.json({ ok: true });
+});
+
+// ---- Popular searches ------------------------------------------------------------
+// One list for the search box and homepage. The admin saves the whole list at once
+// (add / edit / remove / reorder); empty or duplicate terms are refused.
+
+adminRouter.get("/popular-searches", async (_req, res) => {
+  const doc = await col.siteConfig().findOne({ _id: "popular_searches" });
+  res.json({ terms: doc?.terms ?? DEFAULT_POPULAR_SEARCHES });
+});
+
+adminRouter.put("/popular-searches", async (req, res) => {
+  const body = parse(
+    z.object({ terms: z.array(z.string().max(200)).max(POPULAR_SEARCH_MAX * 2) }),
+    req.body,
+  );
+  const v = validatePopularSearches(body.terms);
+  if (!v.ok) throw badRequest(v.error);
+  await col
+    .siteConfig()
+    .updateOne(
+      { _id: "popular_searches" },
+      { $set: { terms: v.terms, updated_at: new Date(), updated_by: me(req).id } },
+      { upsert: true },
+    );
+  await logAdmin(
+    req,
+    "popular_searches_update",
+    "site_config",
+    "popular_searches",
+    v.terms.join(", ").slice(0, 300),
+  );
+  res.json({ terms: v.terms });
 });

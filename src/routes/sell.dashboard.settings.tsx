@@ -1,16 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { SellerShell } from "@/components/seller/SellerShell";
 import { OrderEmailSettings } from "@/components/seller/OrderEmailSettings";
-import {
-  PaymentMethodsFields,
-  WhatsAppField,
-  paymentDraft,
-  paymentPayload,
-} from "@/components/seller/ContactPaymentFields";
 import { ImagePicker } from "@/components/common/ImagePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +20,6 @@ import { api, apiPatch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useSellerAccount, useUniversities } from "@/lib/seller";
 import type { Store } from "@shared/types";
-import { WHATSAPP_DIGITS } from "@shared/sellerPayments";
 import { departments } from "@/data/departments";
 
 export const Route = createFileRoute("/sell/dashboard/settings")({
@@ -205,8 +198,20 @@ function SellerSettings() {
         shown on your public store, products or reviews. Only you and CampusCart admin can see it.
       </p>
       {seller && <OrderEmailSettings seller={seller} />}
-      {store && <StoreWhatsAppSettings store={store} />}
-      {store && <StorePaymentSettings store={store} />}
+      {store && (
+        <Link
+          to="/sell/dashboard/store"
+          className="card-surface mt-4 block p-4 transition-shadow hover:shadow-card-hover sm:p-6"
+        >
+          <span className="block font-display text-lg font-semibold">
+            WhatsApp, payment numbers and delivery
+          </span>
+          <span className="mt-1 block text-xs text-muted-foreground">
+            Your store&apos;s contact details, social links, bKash / Nagad numbers and delivery
+            zones are all in Store setup.
+          </span>
+        </Link>
+      )}
     </SellerShell>
   );
 }
@@ -217,106 +222,5 @@ function Row({ label, value }: { label: string; value: string }) {
       <span className="text-muted-foreground">{label}</span>
       <span className="text-right font-semibold">{value}</span>
     </div>
-  );
-}
-
-/** The store's own bKash/Nagad accounts (optional). Saved for this seller's store only. */
-function StorePaymentSettings({ store }: { store: Store }) {
-  const { refreshProfile } = useAuth();
-  const [draft, setDraft] = useState(() => paymentDraft(store.payment_methods));
-  const [busy, setBusy] = useState(false);
-
-  async function onSave(e: FormEvent) {
-    e.preventDefault();
-    const payload = paymentPayload(draft);
-    if (typeof payload === "string") return void toast.error(payload);
-    setBusy(true);
-    try {
-      await apiPatch("/seller/store", { payment_methods: payload });
-      await refreshProfile();
-      toast.success("Payment methods saved");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save payment methods");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={onSave} className="card-surface mt-4 space-y-4 p-4 sm:p-6">
-      <div>
-        <h2 className="font-display text-lg font-semibold">Online payment (bKash / Nagad)</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Optional. Buyers see these only at checkout, and only for products where you turned on
-          online payment. You confirm each payment yourself from the order using its TrxID.
-        </p>
-      </div>
-      <PaymentMethodsFields value={draft} onChange={setDraft} />
-      <Button type="submit" disabled={busy}>
-        {busy && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-        Save payment methods
-      </Button>
-    </form>
-  );
-}
-
-/** Optional WhatsApp number (+880 fixed; 10 digits). Empty removes it. */
-function StoreWhatsAppSettings({ store }: { store: Store }) {
-  const { refreshProfile } = useAuth();
-  const [digits, setDigits] = useState(store.whatsapp ?? "");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setDigits(store.whatsapp ?? ""), [store.whatsapp]);
-
-  async function save(value: string | null) {
-    if (value && !WHATSAPP_DIGITS.test(value))
-      return void toast.error("Enter exactly 10 digits after +880, or leave it empty.");
-    setBusy(true);
-    try {
-      await apiPatch("/seller/store", { whatsapp: value });
-      await refreshProfile();
-      toast.success(value ? "WhatsApp number saved" : "WhatsApp number removed");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not save the WhatsApp number");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save(digits || null);
-      }}
-      className="card-surface mt-4 space-y-4 p-4 sm:p-6"
-      data-testid="whatsapp-settings"
-    >
-      <div>
-        <h2 className="font-display text-lg font-semibold">WhatsApp</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Buyers see a WhatsApp button on your product pages that opens a chat with this number.
-        </p>
-      </div>
-      <WhatsAppField id="settings-whatsapp" value={digits} onChange={setDigits} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy || digits === (store.whatsapp ?? "")}>
-          {busy && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-          Save WhatsApp number
-        </Button>
-        {store.whatsapp && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setDigits("");
-              void save(null);
-            }}
-          >
-            Remove
-          </Button>
-        )}
-      </div>
-    </form>
   );
 }

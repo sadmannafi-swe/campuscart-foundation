@@ -27,7 +27,6 @@ import { Label } from "@/components/ui/label";
 import { ImagePicker } from "@/components/common/ImagePicker";
 import { SignInMethods } from "@/components/auth/SignInMethods";
 import { DeleteAccount } from "@/components/auth/DeleteAccount";
-import { FollowedStores } from "@/components/stores/FollowedStores";
 import { apiPatch } from "@/lib/api";
 import { useAuth, type BuyerProfile } from "@/lib/auth";
 import { useUnreadChatTotal } from "@/lib/chat";
@@ -263,8 +262,6 @@ function AccountPage() {
                 ))}
               </div>
             </div>
-
-            <FollowedStores />
 
             <SignInMethods />
 

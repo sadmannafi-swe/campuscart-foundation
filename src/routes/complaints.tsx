@@ -5,6 +5,7 @@ import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { EmptyState } from "@/components/common/StateBlocks";
 import { Button } from "@/components/ui/button";
+import { ComplaintButton } from "@/components/complaints/ComplaintButton";
 import { useAuth } from "@/lib/auth";
 import { complaintStatusMeta, complaintTargetLabel, useMyComplaints } from "@/lib/complaints";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,7 @@ export const Route = createFileRoute("/complaints")({
   ssr: false,
   head: () => ({
     meta: [
-      { title: "My complaints — DIU CampusCart" },
+      { title: "Reports & feedback — DIU CampusCart" },
       { name: "description", content: "Problems you've reported to CampusCart." },
       { name: "robots", content: "noindex" },
     ],
@@ -38,10 +39,14 @@ function ComplaintsPage() {
     <SiteLayout>
       <div className="container-page max-w-3xl py-6">
         <BackButton className="mb-3" />
-        <h1 className="text-2xl font-semibold">My complaints</h1>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h1 className="text-2xl font-semibold">Reports & feedback</h1>
+          {user && <ComplaintButton targetType="feedback" appearance="button" />}
+        </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          Problems you've reported about products, stores and orders. CampusCart staff review each
-          one, and you get a notification when its status changes.
+          Problems you've reported about products, stores, orders and buyers, and the complaints,
+          recommendations and feedback you've sent CampusCart. Staff review each one, and you get a
+          notification when its status changes.
         </p>
 
         {loading || (user && isLoading) ? (
@@ -88,6 +93,12 @@ function Subject({ c }: { c: MyComplaint }) {
         params={{ storeSlug: c.target_id }}
         className="hover:text-primary hover:underline"
       >
+        {c.target_label}
+      </Link>
+    );
+  if (c.target_type === "buyer")
+    return (
+      <Link to="/sell/dashboard/orders" className="hover:text-primary hover:underline">
         {c.target_label}
       </Link>
     );

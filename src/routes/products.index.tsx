@@ -37,7 +37,12 @@ import {
 } from "@/lib/catalog";
 import { formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { SearchScopeTabs, ScopedResults } from "@/components/modules/SearchScope";
+import {
+  AllResults,
+  PreownedResults,
+  SearchScopeTabs,
+  StoreResults,
+} from "@/components/modules/SearchScope";
 
 interface ProductSearch {
   q?: string | undefined;
@@ -49,8 +54,10 @@ interface ProductSearch {
   rating?: number | undefined;
   instock?: boolean | undefined;
   sort?: SortKey | undefined;
-  /** Search scope: Marketplace (default), Pre-Owned only, or both. */
-  scope?: "preowned" | "all" | undefined;
+  /** Search scope: Marketplace (default), Pre-Owned only, stores, or products mixed. */
+  scope?: "preowned" | "store" | "all" | undefined;
+  /** Store scope: category filter. */
+  storecat?: string | undefined;
 }
 
 const toStringArray = (value: unknown): string[] | undefined => {
@@ -81,7 +88,10 @@ export const Route = createFileRoute("/products/")({
       ? (search["sort"] as SortKey)
       : undefined,
     scope:
-      search["scope"] === "preowned" || search["scope"] === "all" ? search["scope"] : undefined,
+      search["scope"] === "preowned" || search["scope"] === "store" || search["scope"] === "all"
+        ? search["scope"]
+        : undefined,
+    storecat: typeof search["storecat"] === "string" ? search["storecat"] : undefined,
   }),
   // A category has its own page: /products?category=<slug>. Other filters and sorting
   // point to it (or to /products); searches stay out of search results.
@@ -108,6 +118,7 @@ function ProductsPage() {
   const catalog = useCatalog(search, { enabled: scope === "marketplace" });
   const counts = useCategoryCounts();
   const { stores } = useLiveStores();
+  const searching = !!search.q;
   const activeCategory = categories.find((c) => c.slug === search.category);
   const activeCount = countActiveFilters(search);
 
@@ -116,22 +127,6 @@ function ProductsPage() {
     [search.cats, search.category],
   );
   const selectedStores = search.stores ?? [];
-
-  const matchingStores = useMemo(() => {
-    const term = search.q?.trim().toLowerCase();
-    if (!term) return [];
-    return stores
-      .filter(
-        (s) => s.name.toLowerCase().includes(term) || s.categoryName.toLowerCase().includes(term),
-      )
-      .slice(0, 4);
-  }, [search.q, stores]);
-
-  const matchingCategories = useMemo(() => {
-    const term = search.q?.trim().toLowerCase();
-    if (!term) return [];
-    return categories.filter((c) => c.name.toLowerCase().includes(term)).slice(0, 4);
-  }, [search.q]);
 
   const setSort = (sort: SortKey) => navigate({ search: (prev) => ({ ...prev, sort }) });
 
@@ -190,18 +185,44 @@ function ProductsPage() {
   return (
     <SiteLayout>
       <div className="container-page py-5">
-        <BackButton className="mb-3" />
-        <PageBreadcrumb
-          items={[
-            { label: "Home", to: "/" },
-            { label: "Search", to: "/products" },
-            ...(activeCategory ? [{ label: activeCategory.name }] : []),
-          ]}
-        />
+        {/* A search: the tabs come first, right under the search bar — no back button,
+            breadcrumb or other navigation between the search and its results. */}
+        {searching ? (
+          <SearchScopeTabs
+            value={scope}
+            onChange={(next) =>
+              void navigate({
+                search: (prev) => ({ ...prev, scope: next === "marketplace" ? undefined : next }),
+                replace: true,
+              })
+            }
+          />
+        ) : (
+          <>
+            <BackButton className="mb-3" />
+            <PageBreadcrumb
+              items={[
+                { label: "Home", to: "/" },
+                { label: "Search", to: "/products" },
+                ...(activeCategory ? [{ label: activeCategory.name }] : []),
+              ]}
+            />
+          </>
+        )}
 
-        <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+        <div
+          className={cn(
+            "grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center",
+            searching ? "mt-3" : "mt-4",
+          )}
+        >
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold sm:text-2xl">
+            <h1
+              className={cn(
+                "font-semibold",
+                searching ? "truncate text-lg sm:text-xl" : "text-xl sm:text-2xl",
+              )}
+            >
               {search.q
                 ? `Results for “${search.q}”`
                 : activeCategory
@@ -223,10 +244,18 @@ function ProductsPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div
+            className={cn(
+              "flex items-center gap-2",
+              (scope === "preowned" || scope === "store") && "hidden",
+            )}
+          >
             <Sheet>
               <SheetTrigger asChild>
-                <Button variant="outline" className="lg:hidden">
+                <Button
+                  variant="outline"
+                  className={cn("lg:hidden", scope !== "marketplace" && "hidden")}
+                >
                   <SlidersHorizontal /> Filter
                   {activeCount > 0 && (
                     <span className="ml-1 rounded-full bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground">
@@ -266,48 +295,20 @@ function ProductsPage() {
           </div>
         </div>
 
-        {search.q && (
-          <SearchScopeTabs
-            value={scope}
-            onChange={(next) =>
-              void navigate({
-                search: (prev) => ({ ...prev, scope: next === "marketplace" ? undefined : next }),
-                replace: true,
-              })
+        {scope === "preowned" ? (
+          <PreownedResults q={search.q ?? ""} />
+        ) : scope === "store" ? (
+          <StoreResults
+            q={search.q ?? ""}
+            category={search.storecat}
+            onCategory={(storecat) =>
+              void navigate({ search: (prev) => ({ ...prev, storecat }), replace: true })
             }
           />
-        )}
-
-        {scope !== "marketplace" ? (
-          <ScopedResults q={search.q ?? ""} scope={scope} />
+        ) : scope === "all" ? (
+          <AllResults q={search.q ?? ""} sort={search.sort} />
         ) : (
           <>
-            {(matchingStores.length > 0 || matchingCategories.length > 0) && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-muted-foreground">Also matching:</span>
-                {matchingCategories.map((category) => (
-                  <button
-                    key={category.id}
-                    type="button"
-                    onClick={() => toggleCategory(category.slug)}
-                    className="cursor-pointer rounded-full border border-border px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-primary-soft hover:text-primary"
-                  >
-                    {category.name}
-                  </button>
-                ))}
-                {matchingStores.map((store) => (
-                  <Link
-                    key={store.id}
-                    to="/stores/$storeSlug"
-                    params={{ storeSlug: store.slug }}
-                    className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-primary-soft hover:text-primary"
-                  >
-                    {store.name}
-                  </Link>
-                ))}
-              </div>
-            )}
-
             {activeCount > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {selectedCats.map((slug) => (

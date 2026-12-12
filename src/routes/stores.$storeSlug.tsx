@@ -13,7 +13,10 @@ import { FollowButton } from "@/components/stores/FollowButton";
 import { ComplaintButton } from "@/components/complaints/ComplaintButton";
 import { useStoreFollow } from "@/lib/follows";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { StoreContact } from "@/components/stores/StoreContact";
+import { thumbUrl } from "@/lib/uploads";
+import { useImageFallback } from "@/lib/useImageFallback";
+import type { StoreContactLinks } from "@shared/storeContact";
 import { Loader2 } from "lucide-react";
 import { loadLiveStore, useCatalog, useLiveStore } from "@/lib/liveCatalog";
 import { liveStoreHead } from "@/lib/listingSeo";
@@ -139,12 +142,15 @@ function LiveStorePage({ id }: { id: string }) {
     accentFrom: "from-primary-soft",
     accentTo: "to-accent-soft",
     initials: row.name.slice(0, 2).toUpperCase(),
+    logoUrl: row.logo_path,
   };
   return (
     <StoreView
       store={store}
       products={catalog.products}
       live
+      contactLinks={row.contact_links ?? null}
+      whatsapp={row.whatsapp ?? null}
       onRetryProducts={catalog.isError && catalog.products.length === 0 ? catalog.retry : undefined}
       more={
         <LoadMoreButton
@@ -170,13 +176,60 @@ function ReportStore({ storeId }: { storeId: string }) {
   );
 }
 
+/** Message Seller and the contact details the seller published (not on their own store). */
+function LiveStoreContact({
+  store,
+  links,
+  whatsapp,
+}: {
+  store: Store;
+  links: StoreContactLinks | null;
+  whatsapp: string | null;
+}) {
+  const { data } = useStoreFollow(store.id);
+  return (
+    <StoreContact
+      storeId={store.id}
+      storeName={store.name}
+      links={links}
+      whatsapp={whatsapp}
+      ownStore={data?.can_follow === false}
+    />
+  );
+}
+
+/** The store's logo, or its initials when it has none (never a cover image). */
+function StoreLogo({ store }: { store: Store }) {
+  const img = useImageFallback(store.logoUrl ? (thumbUrl(store.logoUrl, 224) ?? null) : null);
+  return (
+    <div className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-3xl border border-border bg-surface text-2xl font-semibold text-primary shadow-sm sm:size-24">
+      {img.showImage && store.logoUrl ? (
+        <img
+          src={thumbUrl(store.logoUrl, 224) ?? store.logoUrl}
+          alt={`${store.name} logo`}
+          width={96}
+          height={96}
+          className="size-full object-cover"
+          onError={img.onError}
+        />
+      ) : (
+        store.initials
+      )}
+    </div>
+  );
+}
+
 function StoreView({
   store,
   products,
   live,
   more,
   onRetryProducts,
+  contactLinks = null,
+  whatsapp = null,
 }: {
+  contactLinks?: StoreContactLinks | null;
+  whatsapp?: string | null;
   store: Store;
   products: Product[];
   /** a real seller store (sample-catalogue stores can't be followed) */
@@ -206,13 +259,10 @@ function StoreView({
         />
 
         <section className="card-surface overflow-hidden">
-          <div className={cn("h-32 bg-gradient-to-r sm:h-44", store.accentFrom, store.accentTo)} />
-          <div className="px-5 pb-6 sm:px-8">
-            <div className="-mt-12 grid grid-cols-[auto_minmax(0,1fr)] items-end gap-4 sm:-mt-14">
-              <div className="grid size-24 shrink-0 place-items-center rounded-3xl border border-border bg-surface text-2xl font-semibold text-primary shadow-sm sm:size-28">
-                {store.initials}
-              </div>
-              <div className="min-w-0 pb-1">
+          <div className="px-5 py-6 sm:px-8">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-4">
+              <StoreLogo store={store} />
+              <div className="min-w-0">
                 <h1 className="flex items-center gap-2 text-xl font-semibold sm:text-3xl">
                   <span className="truncate">{store.name}</span>
                   {store.verified && (
@@ -237,6 +287,7 @@ function StoreView({
             <div className="mt-5 flex flex-wrap gap-3">
               {live && <FollowButton storeId={store.id} />}
             </div>
+            {live && <LiveStoreContact store={store} links={contactLinks} whatsapp={whatsapp} />}
             {live && <ReportStore storeId={store.id} />}
           </div>
         </section>

@@ -12,11 +12,14 @@ export const Route = createFileRoute("/sell/dashboard")({
 });
 
 /**
- * Published stores use the dashboard; so does a store unpublished only for an unpaid
- * platform fee, so the seller can still see their orders and pay.
+ * Published stores use the dashboard; so does a store waiting for review (the seller sets
+ * it up and adds products, all hidden from buyers until an admin approves it), and a
+ * store unpublished only for an unpaid platform fee, so the seller can see orders and pay.
  */
 const canUseDashboard = (store: { status: string; fee_suspension?: unknown }) =>
-  store.status === "approved" || (store.status === "suspended" && !!store.fee_suspension);
+  store.status === "approved" ||
+  store.status === "pending" ||
+  (store.status === "suspended" && !!store.fee_suspension);
 
 function SellerDashboardLayout() {
   const navigate = useNavigate();

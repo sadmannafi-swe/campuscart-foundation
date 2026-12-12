@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { sendPresenceAway } from "@/lib/chat";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Profile } from "@shared/types";
 import { api } from "@/lib/api";
@@ -53,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await Promise.all([queryClient.invalidateQueries(), session.refetch()]);
       },
       signOut: async () => {
+        sendPresenceAway();
         await authClient.signOut();
         queryClient.clear();
         await session.refetch();

@@ -35,6 +35,8 @@ export default async function globalSetup(): Promise<void> {
     const seller = await signUp(ACCOUNTS.seller);
     const sellerId = await userId(seller);
     const storeId = await openStore(seller, sellerId, STORE.name, "221-15-1001");
+    // This seller already answered the one-time "Set Up Your Store" prompt.
+    await ok(seller.post("/api/seller/store/setup-prompt"));
     await ok(admin.post(`/api/admin/stores/${storeId}/status`, { data: { status: "approved" } }));
     await ok(
       seller.post("/api/seller/products", {

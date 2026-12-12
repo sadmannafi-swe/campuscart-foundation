@@ -40,6 +40,8 @@ import type {
 } from "../../shared/types";
 import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, COMPLAINT_TARGETS } from "../../shared/types";
 import { errorMessage } from "./log";
+import type { DeliverySettings, FulfillmentMethod } from "../../shared/delivery";
+import type { StoreContactLinks } from "../../shared/storeContact";
 
 /**
  * One MongoClient per process. On Vercel the module is reused across warm
@@ -180,6 +182,12 @@ export interface StoreDoc {
   payment_methods?: PaymentMethods | null;
   /** Automatic first reply to new buyer conversations (off when absent). */
   auto_reply?: AutoReplySettings | null;
+  /** Public contact details and social links the seller chose to show (all optional). */
+  contact_links?: StoreContactLinks | null;
+  /** Delivery zones, charges and pickup (absent = every default zone, free; pickup on). */
+  delivery?: DeliverySettings | null;
+  /** When the seller answered the one-time "Set Up Your Store" prompt. */
+  setup_prompt_seen_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -261,8 +269,11 @@ export interface OrderDoc {
   delivery_address: string;
   note: string;
   subtotal: number;
+  /** This store's delivery charge, set by the server from the store's zones. */
   shipping_fee: number;
   total: number;
+  /** Delivery or pickup and the zone chosen; absent on older orders (delivery). */
+  fulfillment?: OrderFulfillment;
   status: OrderStatus;
   /** Set when the seller marks the order delivered (earnings date). */
   delivered_at?: Date | null;
@@ -283,6 +294,13 @@ export interface OrderDoc {
   payment_trx_key?: string;
   created_at: Date;
   updated_at: Date;
+}
+
+export interface OrderFulfillment {
+  method: FulfillmentMethod;
+  zone_key: string | null;
+  zone_name: string | null;
+  hall: string | null;
 }
 
 export interface ReviewDoc {
@@ -618,6 +636,10 @@ export interface ComplaintDoc {
   /** The store involved: the product's store, the store itself, or the order's store. */
   store_id: string | null;
   reporter_id: string;
+  /** "seller" when the order's seller filed it (buyer and order reports); else absent. */
+  reporter_role?: "buyer" | "seller";
+  /** Seller's report about a buyer: the buyer's user id (admins only). */
+  subject_user_id?: string;
   category: ComplaintCategory;
   description: string;
   status: ComplaintStatus;
@@ -663,6 +685,17 @@ export const col = {
     getDb().collection<{ _id: string; count: number; expires_at: Date }>("api_rate_limits"),
   storeFollows: () => getDb().collection<StoreFollowDoc>("store_follows"),
   billingRuns: () => getDb().collection<{ _id: string; created_at: Date }>("billing_runs"),
+  /** Site-wide settings admins edit (e.g. `_id: "popular_searches"`). */
+  siteConfig: () =>
+    getDb().collection<{
+      _id: string;
+      terms?: string[];
+      updated_at: Date;
+      updated_by: string;
+    }>("site_config"),
+  /** Chat presence: one row per user, refreshed by their signed-in polling. */
+  presence: () =>
+    getDb().collection<{ _id: string; last_seen_at: Date; online_until: Date }>("user_presence"),
 };
 
 // ---- Schema validation for the module collections ------------------------------

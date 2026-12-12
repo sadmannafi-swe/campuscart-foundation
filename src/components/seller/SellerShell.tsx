@@ -1,4 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { apiPost } from "@/lib/api";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   BarChart3,
@@ -24,7 +35,7 @@ import { authClient } from "@/lib/authClient";
 import { useSellerAccount, useSignedUrl } from "@/lib/seller";
 import { useAuth } from "@/lib/auth";
 import { useNotifications } from "@/lib/notifications";
-import { useUnreadChatTotal } from "@/lib/chat";
+import { sendPresenceAway, usePresenceAway, useUnreadChatTotal } from "@/lib/chat";
 import { cn } from "@/lib/utils";
 import { useImageFallback } from "@/lib/useImageFallback";
 import { useTypingOnTouch } from "@/lib/useTypingOnTouch";
@@ -37,7 +48,7 @@ const menu = [
   { label: "Products", to: "/sell/dashboard/products" as const, icon: Package },
   { label: "Orders", to: "/sell/dashboard/orders" as const, icon: Receipt },
   { label: "Messages", to: "/sell/dashboard/messages" as const, icon: MessageCircle },
-  { label: "Store", to: "/sell/dashboard/store" as const, icon: StoreIcon },
+  { label: "Store setup", to: "/sell/dashboard/store" as const, icon: StoreIcon },
   { label: "Earnings", to: "/sell/dashboard/earnings" as const, icon: Wallet },
   { label: "Payments", to: "/sell/dashboard/payments" as const, icon: CreditCard },
   { label: "Reviews", to: "/sell/dashboard/reviews" as const, icon: Star },
@@ -89,6 +100,7 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
   const { data: notes = [] } = useNotifications(user?.id, "seller");
   const unread = notes.filter((n) => !n.read_at).length;
   const unreadMessages = useUnreadChatTotal(user?.id, "seller");
+  usePresenceAway(user?.id);
   const { data: sellerOrders = [] } = useSellerOrders(user?.id);
   // Confirmed orders still to deliver (their value is the seller's pending money).
   const pendingOrders = sellerOrders.filter((o) => o.status === "confirmed").length;
@@ -113,6 +125,7 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
   async function signOut() {
     await queryClient.cancelQueries();
     queryClient.clear();
+    sendPresenceAway();
     await authClient.signOut();
     void navigate({ to: "/sell/login", replace: true });
   }
@@ -215,6 +228,29 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
 
         <main className="flex-1 px-4 pb-24 pt-4 lg:pb-8">
           <div className="mx-auto w-full max-w-5xl">
+            {store?.status === "pending" && (
+              <div
+                className="mb-4 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm"
+                role="status"
+                data-testid="pending-review-banner"
+              >
+                <span className="font-semibold">Your store is under review. </span>
+                It isn&apos;t visible to buyers yet — set it up and add products now; they go live
+                once CampusCart admin approves your store.
+                {!pathname.startsWith("/sell/dashboard/store") && (
+                  <>
+                    {" "}
+                    <Link
+                      to="/sell/dashboard/store"
+                      className="font-semibold text-primary underline"
+                    >
+                      Continue setup
+                    </Link>
+                  </>
+                )}
+              </div>
+            )}
+            {store && store.setup_prompt_seen_at === null && <SetupPrompt />}
             {store?.fee_suspension && !pathname.startsWith("/sell/dashboard/payments") && (
               <Link
                 to="/sell/dashboard/payments"
@@ -310,5 +346,43 @@ export function SellerPlaceholder({ title, description }: { title: string; descr
       <h2 className="text-base font-semibold">{title}</h2>
       <p className="max-w-sm text-sm text-muted-foreground">{description}</p>
     </div>
+  );
+}
+
+/**
+ * The one-time "Set Up Your Store" prompt on the seller's first visit. Either answer is
+ * saved on the store (server-side, so it never shows again on any device); setup stays
+ * available from the dashboard menu.
+ */
+function SetupPrompt() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(true);
+  async function answer(setUpNow: boolean) {
+    setOpen(false);
+    try {
+      await apiPost("/seller/store/setup-prompt");
+    } catch {
+      // Shown again next time if it didn't save; nothing else depends on it.
+    }
+    void queryClient.invalidateQueries({ queryKey: ["seller-account"] });
+    if (setUpNow) void navigate({ to: "/sell/dashboard/store" });
+  }
+  return (
+    <AlertDialog open={open} onOpenChange={(o) => !o && void answer(false)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Set Up Your Store</AlertDialogTitle>
+          <AlertDialogDescription>
+            Add your logo, contact details, delivery zones and payment numbers so buyers can order
+            from you as soon as your store is approved. You can save as you go and finish later.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel onClick={() => void answer(false)}>Maybe Later</AlertDialogCancel>
+          <AlertDialogAction onClick={() => void answer(true)}>Set Up Now</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

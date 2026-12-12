@@ -36,6 +36,9 @@ import { storeStatusMeta } from "@/lib/seller";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/ccadmingo_/users")({
+  // ?q= pre-fills the search (links from a seller's report about a buyer).
+  validateSearch: (s: Record<string, unknown>): { q?: string } =>
+    typeof s["q"] === "string" && s["q"] ? { q: s["q"].slice(0, 100) } : {},
   head: () => ({
     meta: [{ title: "Users — CampusCart Admin" }, { name: "robots", content: "noindex, nofollow" }],
   }),
@@ -133,8 +136,9 @@ function UserBadges({ u }: { u: AdminUserRow }) {
 }
 
 function AdminUsersPage() {
-  const [text, setText] = useState("");
-  const [q, setQ] = useState("");
+  const { q: initial = "" } = Route.useSearch();
+  const [text, setText] = useState(initial);
+  const [q, setQ] = useState(initial);
   const [role, setRole] = useState<RoleFilter>("");
   const [status, setStatus] = useState<StatusFilter>("");
   const [page, setPage] = useState(1);
