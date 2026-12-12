@@ -25,6 +25,7 @@ server/          Express API
   lib/             db (MongoDB), auth (Better Auth), cloudinary, gmail, outbox, notify
   routes/          public, account, orders, seller, chat, admin
   api.test.ts      end-to-end API tests against a real MongoDB
+e2e/             browser tests (Playwright) of the main buyer, seller and admin flows
 shared/          types, universities, e-mail templates (used by server + client)
 src/             React app (routes, components, hooks in src/lib)
 scripts/         dev runner, Vercel build output, make-admin
@@ -222,13 +223,20 @@ npm run typecheck
 npm test                                   # unit tests (warns which API test files it skips)
 TEST_MONGODB_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" npm test   # + API tests (needs a replica set)
 npm run build                              # dist/ + .vercel/output (static + api function)
+npm run e2e                                # browser tests of the built site (run build first)
 npm run check:auth-indexes                 # read-only: auth indexes + duplicate counts for MONGODB_URI
 ```
 
 Without `TEST_MONGODB_URI` the API test files are skipped (listed in a warning). In CI, or with
 `REQUIRE_TEST_DB=1`, a missing or unreachable test database fails the run instead.
-`.github/workflows/ci.yml` runs typecheck, all tests against a throwaway replica set, and the
-build on every push and pull request; it never deploys.
+`.github/workflows/ci.yml` runs typecheck, all tests against a throwaway replica set, the
+build and the browser tests on every push and pull request; it never deploys.
+
+`npm run e2e` (Playwright, `e2e/`) starts the API and `vite preview`, empties and seeds a
+`campuscart_e2e` database on a **local** MongoDB (`E2E_MONGODB_URI`, else `TEST_MONGODB_URI`;
+anything not on localhost is refused), then drives a browser through the public pages, a
+buyer signing up and ordering, the seller handling the order and listing a product, and an
+admin approving a store. Cloudinary and analytics are faked, so it needs no accounts or keys.
 
 A local replica set for tests: `docker run -d -p 27017:27017 mongo:8 --replSet rs0`
 then `docker exec <id> mongosh --eval 'rs.initiate()'`.

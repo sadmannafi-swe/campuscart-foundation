@@ -24,5 +24,12 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  {
+    // Playwright tests run in Node; its fixtures call `use()` and take `{}`, which the
+    // React rules would misread.
+    files: ["e2e/**/*.ts"],
+    languageOptions: { globals: globals.node },
+    rules: { "react-hooks/rules-of-hooks": "off", "no-empty-pattern": "off" },
+  },
   eslintPluginPrettier,
 );

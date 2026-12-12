@@ -39,3 +39,9 @@ loadtest/results/
 
 # Database backups (personal data): never commit
 backups/
+
+# Playwright (npm run e2e) output
+test-results
+playwright-report
+e2e/test-results
+e2e/playwright-report

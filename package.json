@@ -9,7 +9,7 @@
     "dev:api": "tsx watch --env-file-if-exists=.env.local server/dev.ts",
     "build": "vite build && node scripts/build-vercel.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p server/tsconfig.json && tsc -p server/tsconfig.parity.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p server/tsconfig.json && tsc -p server/tsconfig.parity.json && tsc -p e2e/tsconfig.json",
     "test": "vitest run",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -18,7 +18,8 @@
     "check:env": "tsx --env-file-if-exists=.env.local scripts/check-env.ts",
     "db:backup": "tsx --env-file-if-exists=.env.local scripts/db-backup.ts",
     "db:verify-backup": "tsx scripts/db-verify-backup.ts",
-    "db:restore": "tsx scripts/db-restore.ts"
+    "db:restore": "tsx scripts/db-restore.ts",
+    "e2e": "playwright test -c e2e"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.1.15",
@@ -53,6 +54,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",
+    "@playwright/test": "1.63.0",
     "@tanstack/router-plugin": "1.168.42",
     "@types/express": "5.0.6",
     "@types/node": "^22.16.5",

@@ -1,5 +1,6 @@
 # Typecheck, every test (API tests included, against a throwaway MongoDB replica set
-# inside the runner) and a production build, on every push and pull request.
+# inside the runner), a production build and the browser tests, on every push and
+# pull request.
 # It never deploys and uses no secrets: Vercel deploys separately.
 name: CI
 
@@ -18,7 +19,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       # Local to the runner only; never a real database.
       TEST_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
@@ -62,6 +63,24 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # Browser tests of the main flows (public pages, buyer, seller, admin) against the
+      # build and the real API, on a throwaway database in the runner's MongoDB above.
+      - name: Install the Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: npm run e2e
+        env:
+          E2E_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+
+      - name: Keep the end-to-end report when a test fails
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: e2e/playwright-report
+          retention-days: 7
 
       # Informational for now: known findings are documented and accepted (see the
       # security plan); this keeps them visible without blocking every push.
