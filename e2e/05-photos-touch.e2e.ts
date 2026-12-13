@@ -52,9 +52,12 @@ test("on a phone: swipe between photos, double-tap and pinch to zoom, drag to mo
   await expect(page.getByText("2 / 3")).toBeVisible();
 
   // A tap opens the viewer on that photo.
-  await opener.tap();
+  // (Chrome cancels a tap that lands while the swipe's fling is still settling: tap again.)
   const name = `${PRODUCT.name}, photo 2 of 3`;
-  await expect(page.getByRole("dialog", { name })).toBeVisible();
+  await expect(async () => {
+    await opener.tap();
+    await expect(page.getByRole("dialog", { name })).toBeVisible({ timeout: 1000 });
+  }).toPass();
   const stage = page.getByTestId("image-viewer-stage");
   const s = (await stage.boundingBox())!;
   const c = { x: s.x + s.width / 2, y: s.y + s.height / 2 };

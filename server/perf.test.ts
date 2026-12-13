@@ -99,10 +99,13 @@ describe.skipIf(!MONGO)("cache headers and index setup against MongoDB", () => {
 
   async function signedIn(email: string, extraSetup?: (a: request.Agent) => Promise<void>) {
     const a = request.agent(app);
-    const r = await a
-      .post("/api/auth/sign-up/email")
-      .set("origin", ORIGIN)
-      .send({ email, password: "password123", name: "Test User", phone: "01700000000" });
+    const r = await a.post("/api/auth/sign-up/email").set("origin", ORIGIN).send({
+      email,
+      password: "password123",
+      confirmPassword: "password123",
+      name: "Test User",
+      phone: "01700000000",
+    });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     if (extraSetup) await extraSetup(a);
     return a;

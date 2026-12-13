@@ -14,6 +14,7 @@ import {
   User,
   Heart,
   Flag,
+  LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/Logo";
@@ -69,6 +70,7 @@ function CategoryMenuItems() {
 export function Header() {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const { user, signOut } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
   const { count: cartCount } = useCart();
   const unreadTotal = useUnreadChatTotal(user?.id, "personal");
   usePresenceAway(user?.id);
@@ -212,7 +214,7 @@ export function Header() {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Sheet>
+            <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
               <SheetTrigger asChild>
                 <Button variant="ghost" size="icon" aria-label="Open menu">
                   <Menu />
@@ -347,6 +349,22 @@ export function Header() {
                   </div>
                 )}
                 <ThemeRow />
+                {user && (
+                  <div className="mt-3 border-t border-border px-3 pt-3">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setMenuOpen(false);
+                        await signOut();
+                        void navigate({ to: "/", replace: true });
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10"
+                    >
+                      <LogOut className="size-4" aria-hidden="true" />
+                      Logout
+                    </button>
+                  </div>
+                )}
               </SheetContent>
             </Sheet>
           </div>

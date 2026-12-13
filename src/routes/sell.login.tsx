@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient, authErrorMessage } from "@/lib/authClient";
+import { useAuth } from "@/lib/auth";
 import { GoogleSignInButton, googleErrorMessage } from "@/components/auth/GoogleSignInButton";
 
 export const Route = createFileRoute("/sell/login")({
@@ -28,6 +29,7 @@ export const Route = createFileRoute("/sell/login")({
 
 export default function SellerLogin() {
   const navigate = useNavigate();
+  const { refreshSession } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -43,11 +45,15 @@ export default function SellerLogin() {
     e.preventDefault();
     setBusy(true);
     const { error } = await authClient.signIn.email({ email: email.trim(), password });
-    setBusy(false);
     if (error) {
+      setBusy(false);
       toast.error(authErrorMessage(error));
       return;
     }
+    // Wait until the client session store holds the new user, otherwise the
+    // dashboard guard sees "signed out" on the first attempt and bounces back.
+    await refreshSession();
+    setBusy(false);
     toast.success("Welcome back!");
     void navigate({ to: "/sell/dashboard" });
   }

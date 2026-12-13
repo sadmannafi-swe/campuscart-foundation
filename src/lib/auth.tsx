@@ -19,6 +19,8 @@ interface AuthContextValue {
   profile: BuyerProfile | null;
   loading: boolean;
   refreshProfile: () => Promise<void>;
+  /** Re-reads the session cookie; await it after sign-in/sign-up before navigating. */
+  refreshSession: () => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -52,6 +54,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshProfile: async () => {
         // Profile edits touch the user, the seller account and public store data.
         await Promise.all([queryClient.invalidateQueries(), session.refetch()]);
+      },
+      refreshSession: async () => {
+        await session.refetch();
       },
       signOut: async () => {
         sendPresenceAway();

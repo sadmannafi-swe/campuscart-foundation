@@ -1,3 +1,9 @@
+import {
+  DEPARTMENT_MAX,
+  DEPARTMENT_OTHER,
+  STORE_DESC_MIN_CHARS,
+  storeDescriptionProblem,
+} from "../../shared/accountForms";
 import { isMailConfigured } from "../lib/mailer";
 import { Router } from "express";
 import { z } from "zod";
@@ -49,6 +55,7 @@ import { assertOwnImageUrl, assertOwnPrivateId } from "../lib/cloudinary";
 import {
   DEFAULT_ZONES,
   HALLS,
+  chargeProblem,
   MAX_CUSTOM_ZONES,
   MAX_DELIVERY_CHARGE,
   normalizeZoneName,
@@ -95,11 +102,21 @@ sellerRouter.get("/account", async (req, res) => {
   res.json({ seller: seller ? toApi(seller) : null, store: store ? toApi(store) : null });
 });
 
+/** A listed department, or the seller's own text when they picked "Other". */
+const departmentSchema = z
+  .string()
+  .trim()
+  .min(1, "Department is required.")
+  .max(DEPARTMENT_MAX)
+  .refine((v) => v.toLowerCase() !== DEPARTMENT_OTHER.toLowerCase(), {
+    message: "Please type your department.",
+  });
+
 const sellerSchema = z.object({
   university_slug: z.string().refine((s) => !!universityBySlug(s), "Select your university"),
   full_name: z.string().trim().min(2).max(80),
   phone: z.string().trim().min(6).max(20),
-  department: z.string().trim().min(1).max(60),
+  department: departmentSchema,
   batch: z.string().trim().min(1).max(20),
   student_id: z.string().trim().min(3).max(40),
   avatar_id: z.string().max(300).nullable().optional(),
@@ -158,7 +175,7 @@ sellerRouter.patch("/account", async (req, res) => {
     z.object({
       full_name: z.string().trim().min(2).max(80).optional(),
       phone: z.string().trim().min(6).max(20).optional(),
-      department: z.string().trim().min(1).max(60).optional(),
+      department: departmentSchema.optional(),
       batch: z.string().trim().min(1).max(20).optional(),
       avatar_id: z.string().max(300).nullable().optional(),
     }),
@@ -292,6 +309,13 @@ const deliverySchema = z
   .object({
     zones: z.record(z.enum(zoneKeys), chargeSetting).optional(),
     halls: z.record(z.enum(hallKeys), chargeSetting).optional(),
+    hall_shared: z
+      .object({
+        charge: chargeSetting.shape.charge,
+        free: z.boolean(),
+      })
+      .nullable()
+      .optional(),
     custom: z
       .array(
         chargeSetting.extend({
@@ -309,6 +333,29 @@ const deliverySchema = z
   })
   .strict()
   .superRefine((d, ctx) => {
+    // Never silently save 0: an offered zone has a positive charge or is marked free.
+    type Named = [string, { charge: number; free: boolean; active: boolean }];
+    const named: Named[] = [
+      ...Object.entries(d.zones ?? {})
+        .filter(([k]) => k !== "hall")
+        .map(([k, v]): Named => [DEFAULT_ZONES.find((z) => z.key === k)?.name ?? k, v]),
+      ...(d.hall_shared
+        ? []
+        : Object.entries(d.halls ?? {}).map(([k, v]): Named => [
+            HALLS.find((h) => h.key === k)?.name ?? k,
+            v,
+          ])),
+      ...(d.custom ?? []).map((c): Named => [c.name, c]),
+    ];
+    if (d.hall_shared && chargeProblem({ ...d.hall_shared, active: true }))
+      ctx.addIssue({
+        code: "custom",
+        message: "Halls: enter the shared delivery charge or choose Free delivery",
+      });
+    for (const [name, v] of named) {
+      const problem = chargeProblem(v);
+      if (problem) ctx.addIssue({ code: "custom", message: `${name}: ${problem}` });
+    }
     const reserved = new Set(DEFAULT_ZONES.map((z) => normalizeZoneName(z.name)));
     const seen = new Set<string>();
     for (const c of d.custom ?? []) {
@@ -399,6 +446,18 @@ function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
   const out: DeliverySettings = {};
   if (d.zones) out.zones = Object.fromEntries(Object.entries(d.zones).map(([k, v]) => [k, fix(v)]));
   if (d.halls) out.halls = Object.fromEntries(Object.entries(d.halls).map(([k, v]) => [k, fix(v)]));
+  if (d.hall_shared) {
+    // One charge for every hall: kept on its own and copied onto each hall, so any
+    // reader of `halls` sees the same number checkout charges.
+    const shared = {
+      charge: d.hall_shared.free ? 0 : d.hall_shared.charge,
+      free: d.hall_shared.free,
+    };
+    out.hall_shared = shared;
+    out.halls = Object.fromEntries(
+      HALLS.map((h) => [h.key, { ...shared, active: d.halls?.[h.key]?.active ?? true }]),
+    );
+  } else out.hall_shared = null;
   out.custom = (d.custom ?? []).map((c) => ({
     id: c.id ?? newId(),
     name: c.name.replace(/\s+/g, " "),
@@ -408,9 +467,21 @@ function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
   return out;
 }
 
+/** At most 500 words; existing longer descriptions are kept until the seller edits them. */
+function storeDescriptionSchema(minChars: number) {
+  return z
+    .string()
+    .trim()
+    .min(minChars)
+    .superRefine((v, ctx) => {
+      const problem = storeDescriptionProblem(v);
+      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    });
+}
+
 const storeSchema = z.object({
   name: z.string().trim().min(2).max(60),
-  description: z.string().trim().min(10).max(200),
+  description: storeDescriptionSchema(STORE_DESC_MIN_CHARS),
   category: z.enum(STORE_CATEGORIES),
   /** Required when the category is "Others": the seller's own category name. */
   category_other: z.string().max(100).nullable().optional(),
@@ -477,7 +548,7 @@ sellerRouter.patch("/store", async (req, res) => {
   const body = parse(
     z.object({
       name: z.string().trim().min(2).max(60).optional(),
-      description: z.string().trim().min(1).max(200).optional(),
+      description: storeDescriptionSchema(1).optional(),
       // Checked below: only a store that isn't approved yet may change its category.
       category: z.string().max(60).optional(),
       category_other: z.string().max(100).nullable().optional(),

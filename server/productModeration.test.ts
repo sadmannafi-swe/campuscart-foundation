@@ -26,7 +26,12 @@ describe.skipIf(!MONGO)("product moderation", () => {
 
   async function signUp(email: string, name: string) {
     const a = request.agent(app);
-    const r = await post(a, "/api/auth/sign-up/email", { email, password: "password123", name });
+    const r = await post(a, "/api/auth/sign-up/email", {
+      email,
+      password: "password123",
+      confirmPassword: "password123",
+      name,
+    });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     return a;
   }

@@ -89,6 +89,7 @@ describe.skipIf(!MONGO)("Google + e-mail/password account linking", () => {
     const r = await post(a, "/api/auth/sign-up/email", {
       email,
       password: "password123",
+      confirmPassword: "password123",
       name,
       studentId: "221-15-4242",
     });

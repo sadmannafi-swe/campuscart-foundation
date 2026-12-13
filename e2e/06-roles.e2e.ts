@@ -10,7 +10,13 @@ test.describe("administrative roles and account switching", () => {
   test.beforeAll(async ({ request }) => {
     // A Buyer account with a confirmed address, to be made a Moderator.
     const r = await request.post("/api/auth/sign-up/email", {
-      data: { email: MOD.email, password: PASSWORD, name: MOD.name, phone: "01700000000" },
+      data: {
+        email: MOD.email,
+        password: PASSWORD,
+        confirmPassword: PASSWORD,
+        name: MOD.name,
+        phone: "01700000000",
+      },
       headers: { origin: BASE },
     });
     // 422: already signed up by an earlier attempt of this file
@@ -36,8 +42,14 @@ test.describe("administrative roles and account switching", () => {
     ).toBeVisible();
     await expect(page.getByText(ACCOUNTS.admin.email).first()).toBeVisible();
 
-    await page.getByLabel("Gmail of their CampusCart account").fill(MOD.email);
-    await page.getByRole("radio", { name: "Moderator" }).click();
+    // find the account by name, then pick it from the matching accounts
+    const finder = page.getByLabel("Find their CampusCart account");
+    await finder.fill("tania");
+    await finder.press("Enter");
+    const matches = page.getByRole("radiogroup", { name: "Matching accounts" });
+    await expect(matches.getByText(MOD.email)).toBeVisible();
+    await matches.getByRole("radio").first().click();
+    await page.getByRole("radio", { name: "Moderator", exact: true }).click();
     await page.getByRole("button", { name: "Add Moderator" }).click();
     await expect(
       page.getByRole("heading", { name: "Make this account a Moderator?" }),
@@ -51,6 +63,19 @@ test.describe("administrative roles and account switching", () => {
     page,
   }) => {
     await signIn(page, MOD.email);
+    await page.goto("/account");
+    // the new role shows on the Buyer profile, with a popup that offers the switch
+    await expect(page.getByTestId("staff-role-badge")).toContainText("Moderator");
+    const notice = page.getByTestId("role-notice");
+    await expect(notice.getByRole("button", { name: "Switch to Moderator" })).toBeVisible();
+    await page.reload();
+    await expect(notice).toBeVisible(); // kept until read or dismissed
+    await notice.getByRole("button", { name: "Dismiss" }).click();
+    await expect(notice).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("staff-role-badge")).toBeVisible();
+    await expect(notice).toHaveCount(0);
+
     await page.goto("/ccadmingo");
     await expect(
       page.getByRole("heading", { level: 1, name: "Complete your Moderator profile" }),
@@ -69,10 +94,16 @@ test.describe("administrative roles and account switching", () => {
     ).toBeVisible();
     // no Payments or Administrative Roles for Moderators
     await expect(page.getByRole("link", { name: /Administrative Roles/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Users", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Popular Searches" })).toHaveCount(0);
     await page.goto("/ccadmingo/roles");
     await expect(page.getByText("Admins only")).toBeVisible();
+    await page.goto("/ccadmingo/users");
+    await expect(page.getByText("Admins only")).toBeVisible();
+    await page.goto("/ccadmingo/popular-searches");
+    await expect(page.getByText("Admins only")).toBeVisible();
     expect((await page.request.get("/api/admin/roles")).status()).toBe(403);
-    expect((await page.request.get("/api/admin/users")).status()).toBe(200);
+    expect((await page.request.get("/api/admin/users")).status()).toBe(403);
   });
 
   test("Switch Account shows in the menu only for accounts with more than one type", async ({

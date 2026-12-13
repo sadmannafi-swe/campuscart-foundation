@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { StaffRoleContext } from "@/lib/roles";
 import type { StaffRole } from "@shared/roles";
 import { StaffProfileForm } from "@/components/admin/StaffProfileForm";
+import { AdminShell } from "@/components/admin/AdminShell";
 
 /** Where anyone who is not a signed-in admin is sent from a console page. */
 export const ADMIN_DENIED_REDIRECT = "/";
@@ -97,7 +98,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
     return <StaffProfileForm onDone={() => void access.refetch()} />;
   return (
     <StaffRoleContext.Provider value={access.data.role ?? "admin"}>
-      {children}
+      <AdminShell>{children}</AdminShell>
     </StaffRoleContext.Provider>
   );
 }

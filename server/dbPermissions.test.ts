@@ -76,6 +76,7 @@ describe.skipIf(!MONGO)("API without collMod permission (Atlas readWrite)", () =
     const up = await a.post("/api/auth/sign-up/email").set("origin", ORIGIN).send({
       email: "seller@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "Seller",
       phone: "01700000000",
     });

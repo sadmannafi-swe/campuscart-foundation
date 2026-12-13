@@ -8,10 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { authClient, authErrorMessage } from "@/lib/authClient";
+import { authClient, authErrorMessage, signUpWithConfirm } from "@/lib/authClient";
 import { apiPatch } from "@/lib/api";
 import { uploadImage } from "@/lib/uploads";
+import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import { signUpPasswordProblem } from "@shared/accountForms";
 import { GoogleSignInButton, googleErrorMessage } from "@/components/auth/GoogleSignInButton";
 import { rememberGoogleConnect } from "@/components/auth/SignInMethods";
 
@@ -120,12 +122,16 @@ function PasswordInput({
   onChange,
   autoComplete,
   placeholder = "••••••••",
+  describedBy,
+  invalid = false,
 }: {
   id: string;
   value: string;
   onChange: (v: string) => void;
   autoComplete: string;
   placeholder?: string;
+  describedBy?: string;
+  invalid?: boolean;
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -143,6 +149,8 @@ function PasswordInput({
         placeholder={placeholder}
         required
         minLength={8}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
         className="pl-9 pr-10"
       />
       <button
@@ -159,6 +167,7 @@ function PasswordInput({
 
 function LoginForm() {
   const navigate = useNavigate();
+  const { refreshSession } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -167,11 +176,13 @@ function LoginForm() {
     e.preventDefault();
     setBusy(true);
     const { error } = await authClient.signIn.email({ email: email.trim(), password });
-    setBusy(false);
     if (error) {
+      setBusy(false);
       toast.error(authErrorMessage(error));
       return;
     }
+    await refreshSession();
+    setBusy(false);
     toast.success("Welcome back!");
     void navigate({ to: "/account" });
   }
@@ -240,6 +251,7 @@ function LoginForm() {
 
 function SignupForm() {
   const navigate = useNavigate();
+  const { refreshSession } = useAuth();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -247,6 +259,9 @@ function SignupForm() {
   const [department, setDepartment] = useState("");
   const [batch, setBatch] = useState("");
   const [password, setPassword] = useState("");
+  // Checked here and by the API; never stored.
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const mismatch = confirmPassword !== "" && confirmPassword !== password;
   const [avatar, setAvatar] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -259,9 +274,17 @@ function SignupForm() {
       toast.error("Password must be at least 8 characters.");
       return;
     }
-    const { data, error } = await authClient.signUp.email({
+    const passwordProblem = signUpPasswordProblem(password, confirmPassword);
+    if (passwordProblem) {
+      setBusy(false);
+      toast.error(passwordProblem);
+      return;
+    }
+    const { data, error } = await signUpWithConfirm({
       email: email.trim(),
       password,
+      confirmPassword,
+      signupAs: "buyer",
       name: fullName.trim(),
       phone: phone.trim(),
       studentId: studentId.trim(),
@@ -291,6 +314,7 @@ function SignupForm() {
       }
     }
 
+    await refreshSession();
     setBusy(false);
     toast.success("Welcome to CampusCart!");
     void navigate({ to: "/account" });
@@ -404,6 +428,26 @@ function SignupForm() {
           autoComplete="new-password"
           placeholder="At least 8 characters"
         />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="su-confirm-password">Confirm Password *</Label>
+        <PasswordInput
+          id="su-confirm-password"
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+          autoComplete="new-password"
+          placeholder="Re-enter your password"
+          invalid={mismatch}
+          describedBy="su-confirm-error"
+        />
+        <p
+          id="su-confirm-error"
+          role="alert"
+          className={cn("text-xs text-destructive", !mismatch && "sr-only")}
+        >
+          {mismatch ? "Passwords do not match." : ""}
+        </p>
       </div>
 
       <Button type="submit" className="w-full" disabled={busy}>

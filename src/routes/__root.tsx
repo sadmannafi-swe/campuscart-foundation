@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-router";
 
 import { Toaster } from "@/components/ui/sonner";
+import { RoleNoticePopup } from "@/components/layout/RoleNoticePopup";
 import { ConnectionNotice } from "@/components/common/ConnectionNotice";
 import { isConnectionError, isNetworkError } from "@/lib/api";
 import { AuthProvider } from "@/lib/auth";
@@ -104,6 +105,7 @@ function RootComponent() {
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <Outlet />
         <Toaster position="top-center" richColors />
+        <RoleNoticePopup />
         <ConnectionNotice />
       </AuthProvider>
     </QueryClientProvider>

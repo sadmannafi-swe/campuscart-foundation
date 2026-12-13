@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth";
 import { useSellerAccount, useUniversities } from "@/lib/seller";
 import type { Store } from "@shared/types";
 import { departments } from "@/data/departments";
+import { DEPARTMENT_MAX, DEPARTMENT_OTHER } from "@shared/accountForms";
 
 export const Route = createFileRoute("/sell/dashboard/settings")({
   component: SellerSettings,
@@ -35,6 +36,10 @@ function SellerSettings() {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [department, setDepartment] = useState("");
+  // Picking "Other" asks for the department in a text box; that text is saved.
+  const [departmentOther, setDepartmentOther] = useState("");
+  const departmentValue =
+    department === DEPARTMENT_OTHER ? departmentOther.trim() : department.trim();
   const [batch, setBatch] = useState("");
   // undefined = unchanged, null = remove, string = newly uploaded photo
   const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
@@ -74,12 +79,13 @@ function SellerSettings() {
     if (fullName.trim().length < 2) return void toast.error("Enter your full name");
     if (phone.trim().length < 6) return void toast.error("Enter a valid phone number");
     if (!batch.trim()) return void toast.error("Enter your batch");
+    if (!departmentValue) return void toast.error("Type your department");
     setBusy(true);
     try {
       await apiPatch("/seller/account", {
         full_name: fullName.trim(),
         phone: phone.trim(),
-        department,
+        department: departmentValue,
         batch: batch.trim(),
         ...(avatar !== undefined ? { avatar_id: avatar } : {}),
       });
@@ -163,6 +169,17 @@ function SellerSettings() {
                 ))}
               </SelectContent>
             </Select>
+            {department === DEPARTMENT_OTHER && (
+              <Input
+                id="se-department-other"
+                aria-label="Your department"
+                value={departmentOther}
+                onChange={(e) => setDepartmentOther(e.target.value)}
+                placeholder="Type your department"
+                maxLength={DEPARTMENT_MAX}
+                required
+              />
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="se-email">E-mail</Label>

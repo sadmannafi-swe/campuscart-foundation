@@ -10,10 +10,13 @@
  */
 import {
   closeWordScore,
+  hasBangla,
   hasDigit,
   isStopWord,
   normalizeText,
   parseSearch,
+  phoneticKey,
+  phoneticKeyScore,
   phraseBonus,
   scoreWords,
   textWords,
@@ -76,11 +79,36 @@ export interface SearchIndex {
   listings: Array<{ id: string; createdAt: number; name: string }>;
   /** Every distinct word, whether it has a digit, and the listings it appears in. */
   words: Array<{ word: string; digits: boolean; postings: Posting[] }>;
+  /**
+   * Phonetic keys of name, joined-name and store words (shared/search.ts), so a
+   * Banglish search finds a Bangla title and the other way round.
+   */
+  phonetic: Array<{ key: string; bangla: boolean; postings: Posting[] }>;
 }
 
 export function buildSearchIndex(listings: SearchListing[]): SearchIndex {
   const words = new Map<string, Posting[]>();
+  const phonetic = new Map<string, { key: string; bangla: boolean; postings: Posting[] }>();
+  const addTo = (list: Posting[], li: number, weight: number, description: boolean) => {
+    const last = list[list.length - 1];
+    if (last?.li === li) {
+      if (weight > last.weight) Object.assign(last, { weight, description });
+      return;
+    }
+    list.push({ li, weight, description });
+  };
+  const addSound = (word: string, li: number, weight: number) => {
+    if (hasDigit(word)) return;
+    const key = phoneticKey(word);
+    if (!key) return;
+    const bangla = hasBangla(word);
+    const id = `${bangla ? 1 : 0}${key}`;
+    let entry = phonetic.get(id);
+    if (!entry) phonetic.set(id, (entry = { key, bangla, postings: [] }));
+    addTo(entry.postings, li, weight, false);
+  };
   const add = (word: string, li: number, weight: number, description = false) => {
+    if (!description && weight !== WEIGHT.category) addSound(word, li, weight);
     let list = words.get(word);
     if (!list) words.set(word, (list = []));
     const last = list[list.length - 1];
@@ -108,6 +136,7 @@ export function buildSearchIndex(listings: SearchListing[]): SearchIndex {
       name: normalizeText(l.name),
     })),
     words: [...words].map(([word, postings]) => ({ word, digits: hasDigit(word), postings })),
+    phonetic: [...phonetic.values()],
   };
 }
 
@@ -156,6 +185,32 @@ export function rankListings(
       if (!s) continue;
       for (const p of postings) {
         if (p.description) continue;
+        credit(pi, p.li, s, p.weight);
+        credit(pi + 1, p.li, s, p.weight);
+      }
+    }
+  }
+
+  // Bangla <-> Banglish/Avro: the same phonetic key (scored below an exact match).
+  const sounds = (text: string) => ({
+    key: hasDigit(text) ? "" : phoneticKey(text),
+    bangla: hasBangla(text),
+  });
+  const qSounds = query.words.map(sounds);
+  const pairSounds = pairs.map(sounds);
+  for (const { key, bangla, postings } of index.phonetic) {
+    for (let qi = 0; qi < n; qi++) {
+      const q = qSounds[qi]!;
+      if (!q.bangla && !bangla) continue;
+      const s = phoneticKeyScore(q.key, key);
+      if (s) for (const p of postings) credit(qi, p.li, s, p.weight);
+    }
+    for (let pi = 0; pi < pairs.length; pi++) {
+      const q = pairSounds[pi]!;
+      if (!q.bangla && !bangla) continue;
+      const s = phoneticKeyScore(q.key, key);
+      if (!s) continue;
+      for (const p of postings) {
         credit(pi, p.li, s, p.weight);
         credit(pi + 1, p.li, s, p.weight);
       }

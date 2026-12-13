@@ -128,14 +128,16 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
     queryClient.clear();
     sendPresenceAway();
     await authClient.signOut();
-    void navigate({ to: "/sell/login", replace: true });
+    setMenuOpen(false);
+    // Back to the public home page; the guards send any stale tab to login.
+    void navigate({ to: "/", replace: true });
   }
 
   const isActive = (to: string) =>
     to === "/sell/dashboard" ? pathname === to : pathname.startsWith(to);
 
   const nav = (
-    <nav className="space-y-1">
+    <nav aria-label="Seller menu" className="space-y-1">
       {menu.map(({ label, to, icon: Icon }) => (
         <Link
           key={to}
@@ -167,6 +169,12 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
           )}
         </Link>
       ))}
+    </nav>
+  );
+
+  // Pinned under the scrolling menu so Logout is always the last item.
+  const navFooter = (
+    <div className="mt-2 shrink-0 space-y-1 border-t border-border pt-2">
       <SwitchAccount />
       <button
         type="button"
@@ -176,20 +184,21 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
         <LogOut className="size-4" aria-hidden="true" />
         Logout
       </button>
-    </nav>
+    </div>
   );
 
   return (
     <div className="flex min-h-screen bg-background">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 border-r border-border bg-surface p-4 lg:block">
-        <div className="mb-4 flex items-center gap-3 rounded-xl bg-muted/60 p-3">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border bg-surface p-4 lg:flex">
+        <div className="mb-4 flex shrink-0 items-center gap-3 rounded-xl bg-muted/60 p-3">
           <StoreAvatar logoPath={store?.logo_path ?? null} name={store?.name ?? "CC"} />
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold">{store?.name ?? "Your store"}</p>
             <p className="text-xs text-muted-foreground">Seller</p>
           </div>
         </div>
-        {nav}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{nav}</div>
+        {navFooter}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -201,16 +210,22 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
             >
               <Menu className="size-5" />
             </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-4">
+            <SheetContent side="left" className="flex h-full w-72 flex-col gap-0 p-4">
               <SheetTitle className="sr-only">Seller menu</SheetTitle>
-              <div className="mb-4 flex items-center gap-3 rounded-xl bg-muted/60 p-3">
+              <div className="mb-4 flex shrink-0 items-center gap-3 rounded-xl bg-muted/60 p-3">
                 <StoreAvatar logoPath={store?.logo_path ?? null} name={store?.name ?? "CC"} />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-semibold">{store?.name ?? "Your store"}</p>
                   <p className="text-xs text-muted-foreground">Seller</p>
                 </div>
               </div>
-              {nav}
+              <div
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+                data-testid="seller-menu-scroll"
+              >
+                {nav}
+              </div>
+              {navFooter}
             </SheetContent>
           </Sheet>
           <h1 className="flex-1 truncate text-base font-semibold">{title}</h1>

@@ -63,6 +63,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
     const r = await post(a, "/api/auth/sign-up/email", {
       email,
       password: "password123",
+      confirmPassword: "password123",
       name,
       phone: "01700000000",
     });
@@ -650,9 +651,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
 
       mod = await signUp("mod@gmail.com", "Mod Person");
       modId = await userIdOf(mod);
-      r = await post(admin, "/api/admin/roles", { email: "mod@gmail.com", role: "moderator" });
-      expect(r.status).toBe(400); // e-mail not confirmed
-      await verify("mod@gmail.com");
+      // No e-mail confirmation needed: eligibility is decided inside CampusCart.
       expect(
         (await post(admin, "/api/admin/roles", { email: "not-an-email", role: "moderator" }))
           .status,
@@ -689,7 +688,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
         role: "moderator",
         profile_required: true,
       });
-      let r = await mod.get("/api/admin/users");
+      let r = await mod.get("/api/admin/products");
       expect(r.status).toBe(403);
       expect(r.body.code).toBe("STAFF_PROFILE_REQUIRED");
       // prefilled from the Buyer profile
@@ -716,18 +715,18 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body.completed).toBe(true);
       expect((await mod.get("/api/admin/access")).body.profile_required).toBe(false);
-      expect((await mod.get("/api/admin/users")).status).toBe(200);
+      expect((await mod.get("/api/admin/products")).status).toBe(200);
     });
 
     it("a Moderator moderates but never reaches Admin-only areas", async () => {
-      for (const url of [
-        "/api/admin/users",
-        "/api/admin/products",
-        "/api/admin/complaints",
-        "/api/admin/applications",
-      ])
+      for (const url of ["/api/admin/products", "/api/admin/complaints", "/api/admin/applications"])
         expect((await mod.get(url)).status, url).toBe(200);
       for (const url of [
+        // Users is Admin-only (spec 3 §17).
+        "/api/admin/users",
+        `/api/admin/users/${modId}`,
+        "/api/admin/popular-searches",
+        "/api/admin/roles/candidates?q=mod",
         "/api/admin/roles",
         "/api/admin/roles/sellers",
         "/api/admin/payments/summary",

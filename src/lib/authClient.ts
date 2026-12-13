@@ -11,6 +11,7 @@ export const authClient = createAuthClient({
         department: { type: "string", required: false },
         batch: { type: "string", required: false },
         studentId: { type: "string", required: false },
+        signupAs: { type: "string", required: false },
         role: { type: "string", required: false, input: false },
       },
     }),
@@ -24,4 +25,16 @@ export function authErrorMessage(
   if (!error) return "Something went wrong. Please try again.";
   if (error.status === 429) return "Too many attempts. Please wait a minute and try again.";
   return error.message || "Something went wrong. Please try again.";
+}
+
+type SignUpInput = Parameters<typeof authClient.signUp.email>[0];
+
+/**
+ * E-mail sign-up from the Buyer or Seller registration form. The API checks that
+ * confirmPassword matches and drops it; it is never stored.
+ */
+export function signUpWithConfirm(
+  input: SignUpInput & { confirmPassword: string; signupAs: "buyer" | "seller" },
+) {
+  return authClient.signUp.email(input as SignUpInput);
 }

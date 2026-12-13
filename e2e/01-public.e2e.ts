@@ -36,11 +36,11 @@ test.describe("public pages", () => {
     await expect(page.getByTestId("store-contact")).toBeVisible();
   });
 
-  test("home page shows the admin-managed popular searches", async ({ page }) => {
+  test("popular searches show in the search box, not as a home-page section", async ({ page }) => {
     await page.goto("/");
-    const popular = page.getByTestId("home-popular-searches");
-    await expect(popular).toBeVisible();
-    await expect(popular.getByRole("link").first()).toBeVisible();
+    await expect(page.getByTestId("home-popular-searches")).toHaveCount(0);
+    await page.getByRole("combobox", { name: "Search CampusCart" }).first().click();
+    await expect(page.getByText("Popular right now")).toBeVisible();
   });
 
   test("product photos: switch, magnify, full-screen viewer with zoom", async ({ page }) => {
@@ -93,7 +93,7 @@ test.describe("public pages", () => {
     ["/terms", "Terms of use"],
   ] as const) {
     test(`${path} is linked from the footer`, async ({ page }) => {
-      await page.goto("/about");
+      await page.goto("/");
       await page.getByRole("contentinfo").getByRole("link", { name: title, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
       await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();

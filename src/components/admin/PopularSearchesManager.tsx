@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAdminPopularSearches, useSavePopularSearches } from "@/lib/popularSearches";
 
-/** Admin: the "Popular right now" terms shown in the search box and on the homepage. */
+/** Admin: the "Popular right now" terms shown in the search box. */
 export function PopularSearchesManager() {
   const { data, isLoading } = useAdminPopularSearches();
   const save = useSavePopularSearches();
@@ -52,10 +52,10 @@ export function PopularSearchesManager() {
 
   return (
     <section className="mb-8" data-testid="popular-searches-admin">
-      <h2 className="text-xl font-semibold">Popular searches</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Shown as "Popular right now" in the search box and on the homepage. Up to{" "}
-        {POPULAR_SEARCH_MAX}; empty and duplicate terms aren't allowed.
+        Shown as "Popular right now" in the search box. Add, edit, remove and reorder terms, then
+        save: changes show right away. Up to {POPULAR_SEARCH_MAX}; empty and duplicate terms aren't
+        allowed.
       </p>
       {isLoading || terms === null ? (
         <Loader2 className="mt-4 size-5 animate-spin text-primary" />

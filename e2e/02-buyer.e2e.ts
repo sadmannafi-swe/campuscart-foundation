@@ -11,6 +11,7 @@ test.describe("buyer", () => {
     await page.locator("#su-phone").fill("01712345678");
     await page.locator("#su-student-id").fill("221-15-2001");
     await page.locator("#su-password").fill(PASSWORD);
+    await page.locator("#su-confirm-password").fill(PASSWORD);
     await page.getByRole("button", { name: "Create account" }).click();
     await expect(page).toHaveURL(/\/account$/);
 

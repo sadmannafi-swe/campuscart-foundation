@@ -156,3 +156,27 @@ export interface StaffSellerList {
   page: number;
   page_size: number;
 }
+
+/** GET /api/admin/roles/candidates?q= — an existing account an Admin can give a role. */
+export interface RoleCandidate {
+  id: string;
+  name: string;
+  email: string;
+  joined_at: string | null;
+  /** How the account signs in. */
+  sign_in: ("password" | "google")[];
+  store_name: string | null;
+  staff_role: StaffRole | null;
+  banned: boolean;
+  /** Has a sign-in method and no ban (the API checks again on assignment). */
+  eligible: boolean;
+}
+
+/** GET /api/account/role-notices — "You are now an Admin" until read or dismissed. */
+export interface RoleNotice {
+  id: string;
+  role: StaffRole;
+  title: string;
+  body: string;
+  created_at: string;
+}

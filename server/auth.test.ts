@@ -70,6 +70,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     const withRole = await post(a, "/api/auth/sign-up/email", {
       email: "evil@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "Evil",
       role: "admin",
     });
@@ -79,6 +80,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     const r = await post(a, "/api/auth/sign-up/email", {
       email: "evil@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "Evil",
       emailVerified: true,
       studentId: "111-11-1111",
@@ -92,6 +94,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
         await post(a, "/api/auth/sign-up/email", {
           email: "evil2@diu.edu.bd",
           password: "password123",
+          confirmPassword: "password123",
           name: "E",
           avatarId: "x",
         })
@@ -106,6 +109,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     await post(a, "/api/auth/sign-up/email", {
       email: "u1@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "U One",
       studentId: "221-15-0101",
     });
@@ -136,6 +140,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     await post(boss, "/api/auth/sign-up/email", {
       email: "verify-boss@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "Verify Boss",
       callbackURL: "/account",
     });
@@ -161,6 +166,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     await post(a, "/api/auth/sign-up/email", {
       email: "reset@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "Reset Me",
     });
     expect((await a.get("/api/me")).status).toBe(200);
@@ -318,6 +324,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     await post(other, "/api/auth/sign-up/email", {
       email: "notboss@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "Not Boss",
     });
     await users().updateOne({ email: "notboss@diu.edu.bd" }, { $set: { emailVerified: true } });
@@ -327,6 +334,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     await post(boss, "/api/auth/sign-up/email", {
       email: "boss@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "Boss",
     });
     expect((await boss.get("/api/admin/access")).status).toBe(403); // unverified
@@ -346,6 +354,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     await post(a, "/api/auth/sign-up/email", {
       email: "newseller@diu.edu.bd",
       password: "password123",
+      confirmPassword: "password123",
       name: "New Seller",
     });
     const body = {

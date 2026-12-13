@@ -44,34 +44,7 @@ function ChargeRow({
         {sub && <p className="text-[11px] text-muted-foreground">{sub}</p>}
       </div>
       {showCharge && value.active && (
-        <>
-          <label className="flex items-center gap-1.5 text-xs">
-            <Switch
-              checked={value.free}
-              onCheckedChange={(free) => onChange({ ...value, free })}
-              aria-label={`Free delivery to ${label}`}
-            />
-            Free
-          </label>
-          {!value.free && (
-            <div className="flex items-center">
-              <span className="grid h-9 place-items-center rounded-l-md border border-r-0 border-input bg-muted px-2 text-sm text-muted-foreground">
-                ৳
-              </span>
-              <Input
-                id={id}
-                inputMode="numeric"
-                value={value.charge}
-                onChange={(e) =>
-                  onChange({ ...value, charge: e.target.value.replace(/\D/g, "").slice(0, 4) })
-                }
-                placeholder="0"
-                aria-label={`Delivery charge for ${label} (taka)`}
-                className="h-9 w-20 rounded-l-none"
-              />
-            </div>
-          )}
-        </>
+        <ChargeInput value={value} onChange={onChange} label={label} id={id} />
       )}
       <label className="flex items-center gap-1.5 text-xs">
         <Switch
@@ -83,6 +56,61 @@ function ChargeRow({
       </label>
       {children}
     </div>
+  );
+}
+
+/**
+ * The charge box, enabled by default, and an explicit "Free delivery" button. Free hides
+ * the box and saves 0; pressing it again brings the box back.
+ */
+function ChargeInput({
+  value,
+  onChange,
+  label,
+  id,
+}: {
+  value: ChargeDraft;
+  onChange: (v: ChargeDraft) => void;
+  label: React.ReactNode;
+  id: string;
+}) {
+  const name = typeof label === "string" ? label : "this zone";
+  return (
+    <>
+      {!value.free && (
+        <div className="flex items-center">
+          <span className="grid h-9 place-items-center rounded-l-md border border-r-0 border-input bg-muted px-2 text-sm text-muted-foreground">
+            ৳
+          </span>
+          <Input
+            id={id}
+            inputMode="numeric"
+            value={value.charge}
+            onChange={(e) =>
+              onChange({ ...value, charge: e.target.value.replace(/\D/g, "").slice(0, 4) })
+            }
+            placeholder="e.g. 30"
+            aria-label={`Delivery charge for ${name} (taka)`}
+            aria-invalid={value.charge.trim() === "" || undefined}
+            className="h-9 w-20 rounded-l-none"
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        aria-pressed={value.free}
+        aria-label={`Free delivery to ${name}`}
+        onClick={() => onChange({ ...value, free: !value.free })}
+        className={cn(
+          "h-9 rounded-md border px-2.5 text-xs font-semibold transition-colors",
+          value.free
+            ? "border-success/40 bg-success/10 text-success"
+            : "border-input text-muted-foreground hover:text-foreground",
+        )}
+      >
+        {value.free ? "Free delivery ✓" : "Free delivery"}
+      </button>
+    </>
   );
 }
 
@@ -99,6 +127,7 @@ export function DeliveryZonesEditor({
   const setHall = (k: string, v: ChargeDraft) =>
     onChange({ ...value, halls: { ...value.halls, [k]: v } });
   const hall = value.zones["hall"]!;
+  const sharedId = useId();
   return (
     <div className="space-y-2" data-testid="delivery-zones">
       {DEFAULT_ZONES.map((z) =>
@@ -113,12 +142,32 @@ export function DeliveryZonesEditor({
             />
             {hall.active && (
               <div className="ml-3 space-y-2 border-l-2 border-border pl-3">
+                <label className="flex items-center gap-2 text-xs font-medium">
+                  <Switch
+                    checked={value.hallSharedOn}
+                    onCheckedChange={(hallSharedOn) => onChange({ ...value, hallSharedOn })}
+                    aria-label="Same delivery charge for all halls"
+                  />
+                  Same delivery charge for all halls
+                </label>
+                {value.hallSharedOn && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border p-3">
+                    <p className="min-w-[8rem] flex-1 text-sm font-semibold">All halls</p>
+                    <ChargeInput
+                      value={value.hallShared}
+                      onChange={(hallShared) => onChange({ ...value, hallShared })}
+                      label="all halls"
+                      id={`${sharedId}-charge`}
+                    />
+                  </div>
+                )}
                 {HALLS.map((h) => (
                   <ChargeRow
                     key={h.key}
                     label={h.name}
                     value={value.halls[h.key]!}
                     onChange={(v) => setHall(h.key, v)}
+                    showCharge={!value.hallSharedOn}
                   />
                 ))}
               </div>

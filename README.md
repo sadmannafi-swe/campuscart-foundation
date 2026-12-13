@@ -115,6 +115,9 @@ Sign up on the site with an e-mail listed in `ADMIN_EMAILS`, confirm it (or set
 is granted automatically. Alternatively run locally:
 `npm run make-admin -- you@example.com`.
 
+Further Admins and Moderators are added by an Admin under **Administrative Roles**.
+No e-mail confirmation is needed: see [docs/ADMIN_ROLES.md](docs/ADMIN_ROLES.md).
+
 ## Seller order e-mails
 
 Placing an order queues a message in `email_outbox` (inside the order

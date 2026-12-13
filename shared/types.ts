@@ -31,6 +31,8 @@ export interface Profile {
   batch: string | null;
   avatar_path: string | null;
   role: string;
+  /** false for a seller-only account that hasn't created its Buyer profile (GET /me). */
+  buyer_profile?: boolean;
 }
 
 export interface Seller {

@@ -15,6 +15,7 @@ import { z } from "zod";
 import {
   ACCOUNT_ROLES,
   checkStaffProfile,
+  type RoleNotice,
   type StaffHistoryEntry,
   type StaffMember,
   type StaffProfileState,
@@ -37,13 +38,26 @@ import {
 import {
   accountRoles,
   assignStaffRole,
+  createBuyerProfile,
+  ROLE_NOTICE_KIND,
+  roleNoticeId,
+  searchRoleCandidates,
   removeModerator,
   resignStaffRole,
   switchAccount,
 } from "../lib/staff";
 
 export const rolesRouter = Router();
-rolesRouter.use(["/account/roles", "/account/switch", "/account/staff"], requireUser);
+rolesRouter.use(
+  [
+    "/account/roles",
+    "/account/switch",
+    "/account/staff",
+    "/account/role-notices",
+    "/account/buyer-profile",
+  ],
+  requireUser,
+);
 
 const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
 
@@ -177,6 +191,56 @@ rolesRouter.post("/account/staff/resign", async (req, res) => {
   );
   const role = await resignStaffRole(u.id);
   res.json({ ok: true, resigned: role });
+});
+
+/**
+ * GET /api/account/role-notices — unread "You are now an Admin/Moderator" notices for a
+ * role the account still has (shown as a popup until read or dismissed).
+ */
+rolesRouter.get("/account/role-notices", async (req, res) => {
+  const u = me(req);
+  const role = await staffRoleOf(u.id);
+  if (!role) return res.set("cache-control", "no-store").json([]);
+  const notes = await col
+    .notifications()
+    .find({ user_id: u.id, kind: ROLE_NOTICE_KIND, read_at: null })
+    .sort({ created_at: -1 })
+    .limit(5)
+    .toArray();
+  const active = await col.staffRoles().findOne({ active_key: u.id }, { projection: { _id: 1 } });
+  // Only the notice of the current assignment (older ones are for an ended role).
+  const out: RoleNotice[] = notes
+    .filter((n) => !active || n._id === roleNoticeId(active._id))
+    .slice(0, 1)
+    .map((n) => ({
+      id: n._id,
+      role,
+      title: n.title,
+      body: n.body,
+      created_at: n.created_at.toISOString(),
+    }));
+  res.set("cache-control", "no-store").json(out);
+});
+
+/** POST /api/account/role-notices/:id/read — read or dismissed: not shown again. */
+rolesRouter.post("/account/role-notices/:id/read", async (req, res) => {
+  await col
+    .notifications()
+    .updateOne(
+      { _id: String(req.params["id"]), user_id: me(req).id, kind: ROLE_NOTICE_KIND, read_at: null },
+      { $set: { read_at: new Date() } },
+    );
+  res.json({ ok: true });
+});
+
+/**
+ * POST /api/account/buyer-profile — a seller-only account (made by Seller registration)
+ * creates its Buyer profile. Only ever on this explicit request.
+ */
+rolesRouter.post("/account/buyer-profile", async (req, res) => {
+  const auth = await sessionOf(req);
+  await createBuyerProfile(auth.user.id);
+  res.json(await accountRoles(auth.user.id, auth.sessionId));
 });
 
 // ---- Administrative Roles page (Admins only) -------------------------------------------
@@ -351,16 +415,37 @@ adminRolesRouter.get("/sellers", async (req, res) => {
   res.set("cache-control", "no-store").json(out);
 });
 
-/** POST /api/admin/roles { email, role } — give an existing Buyer account a role. */
+/** GET /api/admin/roles/candidates?q= — existing accounts by name or e-mail (Admins only). */
+adminRolesRouter.get("/candidates", async (req, res) => {
+  const { q } = parse(z.object({ q: z.string().max(80).default("") }), req.query);
+  res.set("cache-control", "no-store").json(await searchRoleCandidates(q));
+});
+
+/**
+ * POST /api/admin/roles { user_id | email, role } — give an existing CampusCart account
+ * a role (chosen from the account search, or by its registered e-mail).
+ */
 adminRolesRouter.post("/", async (req, res) => {
   const body = parse(
-    z.object({
-      email: z.string().trim().email("Enter the person's registered Gmail address.").max(200),
-      role: z.enum(["admin", "moderator"]),
-    }),
+    z
+      .object({
+        user_id: z.string().trim().min(1).max(64).optional(),
+        email: z
+          .string()
+          .trim()
+          .email("Enter the person's registered e-mail address.")
+          .max(200)
+          .optional(),
+        role: z.enum(["admin", "moderator"]),
+      })
+      .refine((b) => !!b.user_id || !!b.email, { message: "Choose an account." }),
     req.body,
   );
-  const out = await assignStaffRole(me(req).id, body.email, body.role);
+  const out = await assignStaffRole(
+    me(req).id,
+    { userId: body.user_id, email: body.email },
+    body.role,
+  );
   res.status(201).json(out);
 });
 

@@ -15,7 +15,6 @@ import { storeStatusMeta, useUniversities, type StoreStatus } from "@/lib/seller
 import { cn } from "@/lib/utils";
 import { CampusModeration } from "@/components/admin/CampusModeration";
 import { EventManager } from "@/components/admin/EventManager";
-import { PopularSearchesManager } from "@/components/admin/PopularSearchesManager";
 import { AdminGate } from "@/components/admin/AdminGate";
 import { ConsoleAccount } from "@/components/admin/ConsoleAccount";
 import { useStaffRole } from "@/lib/roles";
@@ -170,20 +169,20 @@ function AdminConsole() {
             <span className="text-sm font-medium text-primary">Open →</span>
           </Link>
         )}
-        <Link
-          to="/ccadmingo/users"
-          className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
-        >
-          <span>
-            <span className="block text-sm font-semibold">Users</span>
-            <span className="block text-xs text-muted-foreground">
-              {role === "admin"
-                ? "Search accounts, ban or lift bans, manage admins"
-                : "Search accounts, ban or lift bans"}
+        {role === "admin" && (
+          <Link
+            to="/ccadmingo/users"
+            className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+          >
+            <span>
+              <span className="block text-sm font-semibold">Users</span>
+              <span className="block text-xs text-muted-foreground">
+                Search accounts, ban or lift bans, manage admins
+              </span>
             </span>
-          </span>
-          <span className="text-sm font-medium text-primary">Open →</span>
-        </Link>
+            <span className="text-sm font-medium text-primary">Open →</span>
+          </Link>
+        )}
         <Link
           to="/ccadmingo/products"
           className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
@@ -217,7 +216,6 @@ function AdminConsole() {
         </Link>
         <ConsoleAccount />
         <EventManager />
-        <PopularSearchesManager />
 
         <h1 className="text-xl font-semibold">Seller Applications</h1>
         <p className="mt-1 text-sm text-muted-foreground">

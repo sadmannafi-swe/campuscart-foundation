@@ -8,6 +8,7 @@ import { getClient, getDb } from "./db";
 import { accountDeletionBlocker, scrubUserData } from "./accountDeletion";
 import { loginGuardAfter, loginGuardBefore } from "./loginGuard";
 import { isMailConfigured, sendMail, siteUrl } from "./mailer";
+import { signUpPasswordProblem } from "../../shared/accountForms";
 
 export function trustedOrigins(): string[] {
   const list = [siteUrl()];
@@ -103,6 +104,12 @@ function createAuth() {
         },
         // Private profile photo (Cloudinary "authenticated" public_id) — set only via PATCH /api/me.
         avatarId: { type: "string", required: false, input: false, returned: false },
+        // Which registration form created the account. Only read by the create hook
+        // below (turned into buyerProfile) and never stored.
+        signupAs: { type: "string", required: false, input: true, returned: false },
+        // false = the account was created by Seller registration and has no Buyer
+        // profile yet. Missing (every older account) means it has one.
+        buyerProfile: { type: "boolean", required: false, input: false, returned: false },
       },
     },
     databaseHooks: {
@@ -113,9 +120,11 @@ function createAuth() {
               String(v ?? "")
                 .trim()
                 .slice(0, n);
+            const { signupAs, ...rest } = user as Record<string, unknown>;
             return {
               data: {
-                ...user,
+                ...(rest as typeof user),
+                buyerProfile: signupAs !== "seller",
                 name: clip(user.name, 80),
                 phone: clip((user as Record<string, unknown>)["phone"], 20),
                 department: clip((user as Record<string, unknown>)["department"], 60),
@@ -147,8 +156,19 @@ function createAuth() {
         // (profile photos are private, set via PATCH /api/me).
         if (ctx.path === "/update-user") {
           const body = (ctx.body ?? {}) as Record<string, unknown>;
-          if ("studentId" in body || "image" in body) {
+          if ("studentId" in body || "image" in body || "signupAs" in body) {
             throw new APIError("BAD_REQUEST", { message: "This field can't be changed here." });
+          }
+        }
+        // Every account-creation form has a Confirm Password field. It is checked here
+        // and never stored (Better Auth only saves the fields it declares).
+        if (ctx.path === "/sign-up/email") {
+          const body = (ctx.body ?? {}) as Record<string, unknown>;
+          const problem = signUpPasswordProblem(body["password"], body["confirmPassword"]);
+          if (problem) throw new APIError("BAD_REQUEST", { message: problem });
+          const as = body["signupAs"];
+          if (as !== undefined && as !== "buyer" && as !== "seller") {
+            throw new APIError("BAD_REQUEST", { message: "Unknown account type." });
           }
         }
         await loginGuardBefore(ctx);

@@ -61,6 +61,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     const r = await post(a, "/api/auth/sign-up/email", {
       email,
       password: PASSWORD,
+      confirmPassword: PASSWORD,
       name,
       phone: "01700000000",
     });

@@ -49,6 +49,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
     const r = await post(a, "/api/auth/sign-up/email", {
       email,
       password: "password123",
+      confirmPassword: "password123",
       name,
       phone: "01700000000",
       ...extra,

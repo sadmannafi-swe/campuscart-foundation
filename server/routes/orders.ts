@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { hasBuyerProfile } from "../lib/staff";
 import { z } from "zod";
 import { isHiddenProduct, NOT_HIDDEN } from "../lib/productVisibility";
 import { normalizeOrderStatus, type Order } from "../../shared/types";
@@ -133,6 +134,13 @@ ordersRouter.post("/orders/payment-options", async (req, res) => {
 /** One order per store; prices always come from the database, never the client. */
 ordersRouter.post("/orders", async (req, res) => {
   const buyer = me(req);
+  // A seller-only account (made by Seller registration) orders once it has a Buyer profile.
+  if (!(await hasBuyerProfile(buyer.id)))
+    throw new HttpError(
+      403,
+      "Create your Buyer profile to place orders.",
+      "BUYER_PROFILE_REQUIRED",
+    );
   const body = parse(placeSchema, req.body);
   const marketplace = marketplaceParam(body.university);
 

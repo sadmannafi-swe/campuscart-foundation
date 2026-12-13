@@ -5,6 +5,7 @@ import { ArrowLeft, Loader2, Search, ShieldCheck, UserMinus, UserPlus } from "lu
 import { toast } from "sonner";
 import {
   STAFF_AFFILIATION_LABELS,
+  type RoleCandidate,
   type StaffMember,
   type StaffRole,
   type StaffRoster,
@@ -188,77 +189,153 @@ function RolesPage() {
 
 function AddStaff() {
   const queryClient = useQueryClient();
-  const [email, setEmail] = useState("");
+  const [search, setSearch] = useState("");
+  const [term, setTerm] = useState("");
+  const [picked, setPicked] = useState<RoleCandidate | null>(null);
   const [role, setRole] = useState<StaffRole>("moderator");
   const [confirming, setConfirming] = useState(false);
+  // Searches existing accounts only (Admins only, checked by the API): nothing is created.
+  const candidates = useQuery({
+    queryKey: ["admin-role-candidates", term],
+    enabled: term.length >= 2,
+    placeholderData: keepPreviousData,
+    queryFn: () => api<RoleCandidate[]>(`/admin/roles/candidates?q=${encodeURIComponent(term)}`),
+  });
+  const who = picked ? picked.name || picked.email : "";
   const add = useMutation({
-    mutationFn: () => apiPost("/admin/roles", { email: email.trim(), role }),
+    mutationFn: () => apiPost("/admin/roles", { user_id: picked!.id, role }),
     onSuccess: () => {
       toast.success(
-        `${email.trim()} is now ${role === "admin" ? "an Admin" : "a Moderator"}. They complete their profile the first time they open the console.`,
+        `${who} is now ${role === "admin" ? "an Admin" : "a Moderator"}. They complete their profile the first time they open the console.`,
       );
-      setEmail("");
+      setPicked(null);
+      setSearch("");
+      setTerm("");
       setConfirming(false);
       void queryClient.invalidateQueries({ queryKey: ["admin-roles"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-role-candidates"] });
     },
     onError: (e) => {
       setConfirming(false);
       toast.error(e instanceof Error ? e.message : "Could not add the role.");
     },
   });
-  function onSubmit(e: FormEvent) {
+  function onSearch(e: FormEvent) {
     e.preventDefault();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
-      return void toast.error("Enter the account's e-mail address.");
-    setConfirming(true);
+    const t = search.trim();
+    if (t.length < 2) return void toast.error("Type at least 2 letters of a name or e-mail.");
+    setPicked(null);
+    setTerm(t);
   }
+  const results = term.length >= 2 ? (candidates.data ?? []) : [];
   return (
-    <form onSubmit={onSubmit} className="card-surface mt-5 space-y-3 p-4">
+    <div className="card-surface mt-5 space-y-3 p-4">
       <h2 className="flex items-center gap-2 text-sm font-semibold">
         <UserPlus className="size-4 text-primary" aria-hidden="true" /> Add an Admin or Moderator
       </h2>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="space-y-1.5">
-          <Label htmlFor="staff-email">Gmail of their CampusCart account</Label>
+      <form onSubmit={onSearch} className="space-y-1.5">
+        <Label htmlFor="staff-search">Find their CampusCart account</Label>
+        <div className="flex gap-2">
           <Input
-            id="staff-email"
-            type="email"
+            id="staff-search"
+            type="search"
             autoComplete="off"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@gmail.com"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Name or e-mail"
           />
+          <Button type="submit" variant="outline" size="sm" className="h-10">
+            <Search className="size-4" aria-hidden="true" /> Search
+          </Button>
         </div>
-        <fieldset className="space-y-1.5">
-          <legend className="text-sm font-medium">Role</legend>
-          <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Role">
-            {(["moderator", "admin"] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                role="radio"
-                aria-checked={role === r}
-                onClick={() => setRole(r)}
-                className={cn(
-                  "h-10 rounded-[10px] border px-3 text-xs font-semibold transition-colors",
-                  role === r
-                    ? "border-primary bg-primary-soft text-primary"
-                    : "border-input bg-surface hover:bg-muted",
-                )}
-              >
-                {r === "admin" ? "Admin" : "Moderator"}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-      </div>
+      </form>
+      {term.length >= 2 && (
+        <div aria-live="polite">
+          {candidates.isFetching && results.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Searching…</p>
+          ) : results.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              No CampusCart account matches “{term}”. The person must register first.
+            </p>
+          ) : (
+            <ul className="space-y-1.5" role="radiogroup" aria-label="Matching accounts">
+              {results.map((c) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={picked?.id === c.id}
+                    disabled={
+                      !c.eligible ||
+                      (!!c.staff_role && (c.staff_role === "admin" || c.staff_role === role))
+                    }
+                    onClick={() => setPicked(c)}
+                    className={cn(
+                      "w-full rounded-[10px] border px-3 py-2 text-left text-sm transition-colors disabled:opacity-60",
+                      picked?.id === c.id
+                        ? "border-primary bg-primary-soft"
+                        : "border-input bg-surface hover:bg-muted",
+                    )}
+                  >
+                    <span className="block font-semibold">{c.name || "(no name)"}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{c.email}</span>
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      {[
+                        c.joined_at
+                          ? `Joined ${new Date(c.joined_at).toLocaleDateString("en-GB")}`
+                          : null,
+                        c.sign_in.length
+                          ? `Signs in with ${c.sign_in.map((m) => (m === "google" ? "Google" : "password")).join(" + ")}`
+                          : "No sign-in method",
+                        c.store_name ? `Store: ${c.store_name}` : null,
+                        c.staff_role ? (c.staff_role === "admin" ? "Admin" : "Moderator") : null,
+                        c.banned ? "Banned" : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">Role</legend>
+        <div className="grid max-w-xs grid-cols-2 gap-1.5" role="radiogroup" aria-label="Role">
+          {(["moderator", "admin"] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              role="radio"
+              aria-checked={role === r}
+              onClick={() => setRole(r)}
+              className={cn(
+                "h-10 rounded-[10px] border px-3 text-xs font-semibold transition-colors",
+                role === r
+                  ? "border-primary bg-primary-soft text-primary"
+                  : "border-input bg-surface hover:bg-muted",
+              )}
+            >
+              {r === "admin" ? "Admin" : "Moderator"}
+            </button>
+          ))}
+        </div>
+      </fieldset>
       <p className="text-[11px] text-muted-foreground">
-        The person must already have a CampusCart Buyer account with a confirmed e-mail. The role is
-        added to that account — no new account is created.
+        Any registered CampusCart account that can sign in and isn&apos;t banned can get a role —
+        e-mail/password and Google accounts alike. The role is added to that account; no new account
+        is created.
         {role === "admin" &&
           " Admins can't be removed by anyone later: they stop being Admins only by resigning."}
       </p>
-      <Button type="submit" size="sm" disabled={add.isPending}>
+      <Button
+        type="button"
+        size="sm"
+        disabled={!picked || add.isPending}
+        onClick={() => setConfirming(true)}
+      >
         Add {role === "admin" ? "Admin" : "Moderator"}
       </Button>
 
@@ -269,10 +346,10 @@ function AddStaff() {
               Make this account {role === "admin" ? "an Admin" : "a Moderator"}?
             </DialogTitle>
             <DialogDescription>
-              {email.trim()} gets{" "}
+              {who} ({picked?.email}) gets{" "}
               {role === "admin"
                 ? "full access to the admin console, including payments, student IDs and this page. Admins can't be removed later — only they can resign."
-                : "the admin console without payments, student IDs or role management. You can remove a Moderator at any time."}
+                : "the admin console without users, payments, student IDs or role management. You can remove a Moderator at any time."}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -286,7 +363,7 @@ function AddStaff() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </form>
+    </div>
   );
 }
 

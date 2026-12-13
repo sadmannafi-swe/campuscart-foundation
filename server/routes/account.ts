@@ -30,6 +30,7 @@ accountRouter.get("/me", async (req, res) => {
     avatar_path: signedPrivateUrl((doc?.["avatarId"] as string) || null, 400),
     role: String(doc?.["role"] ?? "user"),
     student_id: (doc?.["studentId"] as string) || null,
+    buyer_profile: doc?.["buyerProfile"] !== false,
   };
   res.json(profile);
 });

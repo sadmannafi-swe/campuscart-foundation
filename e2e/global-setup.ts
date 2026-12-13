@@ -76,7 +76,13 @@ async function signUp(account: { email: string; name: string }): Promise<APIRequ
   const ctx = await request.newContext({ baseURL: BASE, extraHTTPHeaders: { origin: BASE } });
   await ok(
     ctx.post("/api/auth/sign-up/email", {
-      data: { email: account.email, password: PASSWORD, name: account.name, phone: "01711000000" },
+      data: {
+        email: account.email,
+        password: PASSWORD,
+        confirmPassword: PASSWORD,
+        name: account.name,
+        phone: "01711000000",
+      },
     }),
   );
   return ctx;

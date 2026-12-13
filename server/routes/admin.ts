@@ -497,12 +497,13 @@ adminRouter.delete("/events/:id", async (req, res) => {
 // One list for the search box and homepage. The admin saves the whole list at once
 // (add / edit / remove / reorder); empty or duplicate terms are refused.
 
-adminRouter.get("/popular-searches", async (_req, res) => {
+// Admins only (Moderators get 403).
+adminRouter.get("/popular-searches", requireAdmin, async (_req, res) => {
   const doc = await col.siteConfig().findOne({ _id: "popular_searches" });
   res.json({ terms: doc?.terms ?? DEFAULT_POPULAR_SEARCHES });
 });
 
-adminRouter.put("/popular-searches", async (req, res) => {
+adminRouter.put("/popular-searches", requireAdmin, async (req, res) => {
   const body = parse(
     z.object({ terms: z.array(z.string().max(200)).max(POPULAR_SEARCH_MAX * 2) }),
     req.body,

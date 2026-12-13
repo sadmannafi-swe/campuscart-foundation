@@ -13,19 +13,6 @@ export function usePopularSearches(enabled = true) {
   return q.data?.terms ?? (q.isError ? DEFAULT_POPULAR_SEARCHES : []);
 }
 
-/** Same list plus whether it is still loading (to reserve space and avoid a jump). */
-export function usePopularSearchesState() {
-  const q = useQuery({
-    queryKey: ["popular-searches"],
-    queryFn: () => api<{ terms: string[] }>("/popular-searches"),
-    staleTime: 5 * 60_000,
-  });
-  return {
-    terms: q.data?.terms ?? (q.isError ? DEFAULT_POPULAR_SEARCHES : []),
-    loading: q.isPending,
-  };
-}
-
 export function useAdminPopularSearches() {
   return useQuery({
     queryKey: ["admin-popular-searches"],

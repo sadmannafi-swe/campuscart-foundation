@@ -12,16 +12,7 @@ import {
 import { getAuth } from "../lib/auth";
 import { auditFor, logAdmin } from "../lib/adminAudit";
 import { col } from "../lib/db";
-import {
-  adminEmails,
-  badRequest,
-  HttpError,
-  me,
-  notFound,
-  parse,
-  requireAdmin,
-  requireStaff,
-} from "../lib/http";
+import { adminEmails, badRequest, HttpError, me, notFound, parse, requireAdmin } from "../lib/http";
 import { assignStaffRole, removeModerator } from "../lib/staff";
 
 /**
@@ -30,7 +21,8 @@ import { assignStaffRole, removeModerator } from "../lib/staff";
  * checked against the rules below and written to the admin audit log.
  */
 export const adminUsersRouter = Router();
-adminUsersRouter.use(requireStaff);
+// Users is Admin-only: Moderators get 403 on every endpoint here.
+adminUsersRouter.use(requireAdmin);
 
 export const USERS_PAGE_SIZE = 25;
 const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
@@ -253,7 +245,7 @@ adminUsersRouter.post("/:id/unban", async (req, res) => {
  * same checks as the roles page), "user" can only take the Moderator role away, and
  * no Admin can ever remove another Admin (an Admin stops being one only by resigning).
  */
-adminUsersRouter.post("/:id/role", requireAdmin, async (req, res) => {
+adminUsersRouter.post("/:id/role", async (req, res) => {
   const id = String(req.params["id"]);
   const { role } = parse(z.object({ role: z.enum(["admin", "moderator", "user"]) }), req.body);
   if (id === me(req).id) throw badRequest("You can't change your own role.");
@@ -271,7 +263,7 @@ adminUsersRouter.post("/:id/role", requireAdmin, async (req, res) => {
       );
     await removeModerator(me(req).id, id, null);
   } else {
-    await assignStaffRole(me(req).id, String(doc["email"] ?? ""), role);
+    await assignStaffRole(me(req).id, { userId: id }, role);
   }
   return res.json(await rowFor(id));
 });

@@ -144,13 +144,34 @@ export function scoreWords(q: string, w: string, digits: boolean): number {
 export function textScore(query: SearchQuery, text: string): number {
   const words = textWords(text);
   if (!words.length) return 0;
+  // Bangla <-> Banglish: words and adjacent pairs ("কোল বালিশ") by phonetic key.
+  const plain = normalizeText(text).split(" ").filter(Boolean);
+  const soundWords = [...words, ...plain.slice(1).map((w, i) => plain[i]! + w)];
+  const sound = (q: string) => {
+    let best = 0;
+    for (const w of soundWords) best = Math.max(best, phoneticScore(q, w));
+    return best;
+  };
+  const best = query.words.map((q) => {
+    let b = 0;
+    for (const w of words) b = Math.max(b, wordScore(q, w));
+    return Math.max(b, hasDigit(q) ? 0 : sound(q));
+  });
+  // Two searched words written as one in the name ("kol balish" for "কোলবালিশ").
+  for (let i = 0; i + 1 < query.words.length; i++) {
+    const pair = query.words[i]! + query.words[i + 1]!;
+    if (hasDigit(pair)) continue;
+    let s = 0;
+    for (const w of words) s = Math.max(s, closeWordScore(pair, w, false));
+    s = Math.max(s, sound(pair));
+    best[i] = Math.max(best[i]!, s);
+    best[i + 1] = Math.max(best[i + 1]!, s);
+  }
   let sum = 0;
   let matched = 0;
-  for (const q of query.words) {
-    let best = 0;
-    for (const w of words) best = Math.max(best, wordScore(q, w));
-    if (best > 0) matched++;
-    sum += best;
+  for (const b of best) {
+    if (b > 0) matched++;
+    sum += b;
   }
   if (matched * 2 < query.words.length) return 0;
   return sum / query.words.length + phraseBonus(query.text, normalizeText(text));
@@ -177,3 +198,155 @@ export function rankTexts<T>(query: string, items: T[], text: (item: T) => strin
     .sort((a, b) => b.score - a.score)
     .map((x) => x.item);
 }
+
+/*
+ * Bangla, Banglish and Avro spellings of the same word: "কোলবালিশ", "kolbalish" and
+ * "kulbalish" share one phonetic key ("klbls"), the word's consonants after folding
+ * the ways Bangla sounds are written in English letters (kh/k, sh/s/ষ/শ, z/j/য,
+ * ph/f, bh/v ...). Vowels are left out: Banglish writes them in many ways (o/u, i/ee).
+ * Keys only match across scripts (or between Bangla spellings), never Latin to Latin,
+ * where English words would collide ("cake"/"coke").
+ */
+
+const BN_CONSONANTS: Record<string, string> = {
+  ক: "k",
+  খ: "kh",
+  গ: "g",
+  ঘ: "gh",
+  ঙ: "ng",
+  চ: "ch",
+  ছ: "chh",
+  জ: "j",
+  ঝ: "jh",
+  ঞ: "n",
+  ট: "t",
+  ঠ: "th",
+  ড: "d",
+  ঢ: "dh",
+  ণ: "n",
+  ত: "t",
+  থ: "th",
+  দ: "d",
+  ধ: "dh",
+  ন: "n",
+  প: "p",
+  ফ: "ph",
+  ব: "b",
+  ভ: "bh",
+  ম: "m",
+  য: "j",
+  র: "r",
+  ল: "l",
+  শ: "sh",
+  ষ: "sh",
+  স: "s",
+  হ: "h",
+  ৎ: "t",
+  "ং": "ng",
+  "ঃ": "h",
+  ড়: "r",
+  ঢ়: "r",
+  য়: "y",
+};
+const BN_VOWELS: Record<string, string> = {
+  অ: "o",
+  আ: "a",
+  ই: "i",
+  ঈ: "i",
+  উ: "u",
+  ঊ: "u",
+  ঋ: "ri",
+  এ: "e",
+  ঐ: "oi",
+  ও: "o",
+  ঔ: "ou",
+  "া": "a",
+  "ি": "i",
+  "ী": "i",
+  "ু": "u",
+  "ূ": "u",
+  "ৃ": "ri",
+  "ে": "e",
+  "ৈ": "oi",
+  "ো": "o",
+  "ৌ": "ou",
+};
+const NUKTA = "়";
+const NUKTA_FORMS: Record<string, string> = { য: "y", ড: "r", ঢ: "r" };
+
+export const hasBangla = (text: string) => /[ঀ-৿]/u.test(text);
+
+/** Bangla letters in Latin letters (Avro-like); other characters are kept. */
+export function romanizeBangla(text: string): string {
+  const chars = [...text.normalize("NFC")];
+  let out = "";
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]!;
+    if (chars[i + 1] === NUKTA && NUKTA_FORMS[ch]) {
+      out += NUKTA_FORMS[ch];
+      i++;
+      continue;
+    }
+    if (ch === NUKTA || ch === "্" || ch === "ঁ") continue;
+    out += BN_CONSONANTS[ch] ?? BN_VOWELS[ch] ?? ch;
+  }
+  return out;
+}
+
+/** Shortest phonetic key that is matched (shorter keys collide too easily). */
+export const PHONETIC_MIN = 3;
+
+/**
+ * A word's phonetic key: its folded consonants ("klbls"). Words with fewer than three
+ * consonants ("কাঁথা", "katha") get their folded spelling with vowels instead, marked
+ * with "~" and matched only exactly (a 2-consonant key would match far too much).
+ * "" when the word has nothing to match on.
+ */
+export function phoneticKey(word: string): string {
+  let s = romanizeBangla(word).toLowerCase();
+  if (/[^a-z]/.test(s)) return "";
+  s = s
+    .replace(/chh|ch/g, "C")
+    .replace(/ck|q/g, "k")
+    .replace(/c/g, "k")
+    .replace(/C/g, "c")
+    .replace(/x/g, "ks")
+    .replace(/kh/g, "k")
+    .replace(/gh/g, "g")
+    .replace(/jh|z/g, "j")
+    .replace(/th/g, "t")
+    .replace(/dh/g, "d")
+    .replace(/ph|f/g, "p")
+    .replace(/bh|v/g, "b")
+    .replace(/sh/g, "s")
+    .replace(/ee/g, "i")
+    .replace(/oo/g, "u")
+    .replace(/[hwy]/g, "")
+    .replace(/(.)\1+/g, "$1");
+  const consonants = s.replace(/[aeiou]/g, "");
+  if (consonants.length >= PHONETIC_MIN) return consonants;
+  return s.length >= 4 ? `~${s}` : "";
+}
+
+/**
+ * How well two words sound alike across scripts: 0.75 for the same phonetic key, 0.5
+ * for one letter off in a key of 5+ letters, otherwise 0. Latin-to-Latin is never
+ * scored here (ordinary typo matching covers it).
+ */
+export function phoneticScore(q: string, w: string): number {
+  const qb = hasBangla(q);
+  const wb = hasBangla(w);
+  if (!qb && !wb) return 0;
+  return phoneticKeyScore(phoneticKey(q), phoneticKey(w));
+}
+
+/** phoneticScore on keys already computed. */
+export function phoneticKeyScore(qk: string, wk: string): number {
+  if (!qk || !wk) return 0;
+  if (qk === wk) return PHONETIC_EXACT;
+  if (qk[0] === "~" || wk[0] === "~") return 0;
+  if (qk.length >= 5 && editDistance(qk, wk, 1) === 1) return PHONETIC_TYPO;
+  return 0;
+}
+export const PHONETIC_EXACT = 0.75;
+export const PHONETIC_TYPO = 0.5;

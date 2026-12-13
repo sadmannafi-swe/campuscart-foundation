@@ -46,6 +46,7 @@ import { Route as CcadmingoSplatRouteImport } from './routes/ccadmingo_.$'
 import { Route as CcadmingoAnalyticsRouteImport } from './routes/ccadmingo_.analytics'
 import { Route as CcadmingoComplaintsRouteImport } from './routes/ccadmingo_.complaints'
 import { Route as CcadmingoPaymentsRouteImport } from './routes/ccadmingo_.payments'
+import { Route as CcadmingoPopularSearchesRouteImport } from './routes/ccadmingo_.popular-searches'
 import { Route as CcadmingoProductsRouteImport } from './routes/ccadmingo_.products'
 import { Route as CcadmingoRolesRouteImport } from './routes/ccadmingo_.roles'
 import { Route as CcadmingoUsersRouteImport } from './routes/ccadmingo_.users'
@@ -273,6 +274,12 @@ const CcadmingoPaymentsRoute = CcadmingoPaymentsRouteImport.update({
   path: '/ccadmingo/payments',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CcadmingoPopularSearchesRoute =
+  CcadmingoPopularSearchesRouteImport.update({
+    id: '/ccadmingo_/popular-searches',
+    path: '/ccadmingo/popular-searches',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const CcadmingoProductsRoute = CcadmingoProductsRouteImport.update({
   id: '/ccadmingo_/products',
   path: '/ccadmingo/products',
@@ -522,6 +529,7 @@ export interface FileRoutesByFullPath {
   '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
+  '/ccadmingo/popular-searches': typeof CcadmingoPopularSearchesRoute
   '/ccadmingo/products': typeof CcadmingoProductsRoute
   '/ccadmingo/roles': typeof CcadmingoRolesRoute
   '/ccadmingo/users': typeof CcadmingoUsersRoute
@@ -602,6 +610,7 @@ export interface FileRoutesByTo {
   '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
+  '/ccadmingo/popular-searches': typeof CcadmingoPopularSearchesRoute
   '/ccadmingo/products': typeof CcadmingoProductsRoute
   '/ccadmingo/roles': typeof CcadmingoRolesRoute
   '/ccadmingo/users': typeof CcadmingoUsersRoute
@@ -682,6 +691,7 @@ export interface FileRoutesById {
   '/ccadmingo_/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo_/complaints': typeof CcadmingoComplaintsRoute
   '/ccadmingo_/payments': typeof CcadmingoPaymentsRoute
+  '/ccadmingo_/popular-searches': typeof CcadmingoPopularSearchesRoute
   '/ccadmingo_/products': typeof CcadmingoProductsRoute
   '/ccadmingo_/roles': typeof CcadmingoRolesRoute
   '/ccadmingo_/users': typeof CcadmingoUsersRoute
@@ -764,6 +774,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/analytics'
     | '/ccadmingo/complaints'
     | '/ccadmingo/payments'
+    | '/ccadmingo/popular-searches'
     | '/ccadmingo/products'
     | '/ccadmingo/roles'
     | '/ccadmingo/users'
@@ -844,6 +855,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/analytics'
     | '/ccadmingo/complaints'
     | '/ccadmingo/payments'
+    | '/ccadmingo/popular-searches'
     | '/ccadmingo/products'
     | '/ccadmingo/roles'
     | '/ccadmingo/users'
@@ -923,6 +935,7 @@ export interface FileRouteTypes {
     | '/ccadmingo_/analytics'
     | '/ccadmingo_/complaints'
     | '/ccadmingo_/payments'
+    | '/ccadmingo_/popular-searches'
     | '/ccadmingo_/products'
     | '/ccadmingo_/roles'
     | '/ccadmingo_/users'
@@ -1003,6 +1016,7 @@ export interface RootRouteChildren {
   CcadmingoAnalyticsRoute: typeof CcadmingoAnalyticsRoute
   CcadmingoComplaintsRoute: typeof CcadmingoComplaintsRoute
   CcadmingoPaymentsRoute: typeof CcadmingoPaymentsRoute
+  CcadmingoPopularSearchesRoute: typeof CcadmingoPopularSearchesRoute
   CcadmingoProductsRoute: typeof CcadmingoProductsRoute
   CcadmingoRolesRoute: typeof CcadmingoRolesRoute
   CcadmingoUsersRoute: typeof CcadmingoUsersRoute
@@ -1292,6 +1306,13 @@ declare module '@tanstack/react-router' {
       path: '/ccadmingo/payments'
       fullPath: '/ccadmingo/payments'
       preLoaderRoute: typeof CcadmingoPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/popular-searches': {
+      id: '/ccadmingo_/popular-searches'
+      path: '/ccadmingo/popular-searches'
+      fullPath: '/ccadmingo/popular-searches'
+      preLoaderRoute: typeof CcadmingoPopularSearchesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/ccadmingo_/products': {
@@ -1671,6 +1692,7 @@ const rootRouteChildren: RootRouteChildren = {
   CcadmingoAnalyticsRoute: CcadmingoAnalyticsRoute,
   CcadmingoComplaintsRoute: CcadmingoComplaintsRoute,
   CcadmingoPaymentsRoute: CcadmingoPaymentsRoute,
+  CcadmingoPopularSearchesRoute: CcadmingoPopularSearchesRoute,
   CcadmingoProductsRoute: CcadmingoProductsRoute,
   CcadmingoRolesRoute: CcadmingoRolesRoute,
   CcadmingoUsersRoute: CcadmingoUsersRoute,

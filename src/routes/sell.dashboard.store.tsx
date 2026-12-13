@@ -3,6 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { CheckCircle2, Circle, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { SellerShell, StoreAvatar } from "@/components/seller/SellerShell";
+import { WordCount } from "@/components/seller/WordCount";
+import { storeDescriptionProblem } from "@shared/accountForms";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -231,6 +233,8 @@ function BasicsSection({ store, universityName }: { store: Store; universityName
     if (name.trim().length < 2) return void toast.error("Enter a store name");
     if (description.trim().length < 10)
       return void toast.error("Describe your store in at least 10 characters");
+    const descProblem = storeDescriptionProblem(description);
+    if (descProblem) return void toast.error(descProblem);
     if (category === OTHER_STORE_CATEGORY && categoryOther.trim().length < 2)
       return void toast.error("Name your store's category");
     const ok = await save(
@@ -324,9 +328,11 @@ function BasicsSection({ store, universityName }: { store: Store; universityName
           id="st-desc"
           rows={4}
           value={description}
-          onChange={(e) => setDescription(e.target.value.slice(0, 200))}
+          onChange={(e) => setDescription(e.target.value)}
         />
-        <p className="text-right text-[11px] text-muted-foreground">{description.length}/200</p>
+        <p className="text-right text-[11px]">
+          <WordCount text={description} />
+        </p>
       </div>
     </Section>
   );

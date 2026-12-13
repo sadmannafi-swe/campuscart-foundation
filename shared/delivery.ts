@@ -57,10 +57,26 @@ export interface DeliverySettings {
   /** Default zones by key (hall's own charge is unused: each hall has one). */
   zones?: Partial<Record<string, ChargeSetting>>;
   halls?: Partial<Record<string, ChargeSetting>>;
+  /**
+   * "Same delivery charge for all halls": one charge (or free) used for every active
+   * hall. Missing/null = each hall uses its own charge from `halls`.
+   */
+  hall_shared?: HallSharedCharge | null;
   custom?: CustomZone[];
   /** Buyers may collect at the pickup point (default true). */
   pickup?: boolean;
 }
+
+export interface HallSharedCharge {
+  charge: number;
+  free: boolean;
+}
+
+/** A charge the seller offers must be a positive amount or explicitly free. */
+export const chargeProblem = (s: { charge: number; free: boolean; active: boolean }) =>
+  s.active && !s.free && !(s.charge >= 1)
+    ? "Enter a delivery charge or choose Free delivery"
+    : null;
 
 export interface CustomZone extends ChargeSetting {
   id: string;
@@ -99,7 +115,13 @@ export function storeZones(settings: DeliverySettings | null | undefined): Deliv
     const cfg = effective(s.zones?.[z.key]);
     if (!cfg.active) continue;
     if (z.kind === "hall") {
-      const halls = HALLS.map((h) => ({ h, c: effective(s.halls?.[h.key]) }))
+      const shared = s.hall_shared;
+      const hallSetting = (key: string): ChargeSetting | undefined => {
+        const own = s.halls?.[key];
+        if (!shared) return own;
+        return { charge: shared.charge, free: shared.free, active: own?.active ?? true };
+      };
+      const halls = HALLS.map((h) => ({ h, c: effective(hallSetting(h.key)) }))
         .filter(({ c }) => c.active)
         .map(({ h, c }) => ({ key: h.key, name: h.name, charge: c.charge, free: c.free }));
       if (halls.length === 0) continue;

@@ -60,6 +60,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     const r = await post(a, "/api/auth/sign-up/email", {
       email,
       password: "password123",
+      confirmPassword: "password123",
       name,
       phone: "01700000000",
     });

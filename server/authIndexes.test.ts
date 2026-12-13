@@ -40,10 +40,12 @@ describe.skipIf(!MONGO)("Better Auth indexes", () => {
     app = (await import("./app")).createApp();
     // Sign-up, sign-in, session check and a reset request touch every auth collection.
     const agent = request.agent(app);
-    const signUp = await agent
-      .post("/api/auth/sign-up/email")
-      .set("origin", ORIGIN)
-      .send({ email: "idx@diu.edu.bd", password: "password123", name: "Idx" });
+    const signUp = await agent.post("/api/auth/sign-up/email").set("origin", ORIGIN).send({
+      email: "idx@diu.edu.bd",
+      password: "password123",
+      confirmPassword: "password123",
+      name: "Idx",
+    });
     expect(signUp.status).toBe(200);
     await agent.get("/api/auth/get-session");
     await agent

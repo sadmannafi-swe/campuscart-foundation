@@ -48,7 +48,7 @@ describe.skipIf(!MONGO)("admin user management", () => {
     const r = await agent
       .post("/api/auth/sign-up/email")
       .set("origin", ORIGIN)
-      .send({ email, password: PASSWORD, name });
+      .send({ email, password: PASSWORD, confirmPassword: PASSWORD, name });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     return { agent, id: String(r.body.user.id) };
   }
@@ -183,9 +183,8 @@ describe.skipIf(!MONGO)("admin user management", () => {
     const gina = await signUp("gina@diu.edu.bd", "Gina");
     const role = (id: string, r: string) => post(`/api/admin/users/${id}/role`, { role: r });
 
-    // Unconfirmed e-mail: can't become an admin.
-    expect((await role(gina.id, "admin")).status).toBe(400);
-    await users().updateOne({ email: "gina@diu.edu.bd" }, { $set: { emailVerified: true } });
+    // Eligibility is internal: a manually registered (unconfirmed) account can be promoted.
+    expect((await users().findOne({ email: "gina@diu.edu.bd" }))?.["emailVerified"]).toBe(false);
     const promoted = await role(gina.id, "admin");
     expect(promoted.status, JSON.stringify(promoted.body)).toBe(200);
     expect(promoted.body.role).toBe("admin");

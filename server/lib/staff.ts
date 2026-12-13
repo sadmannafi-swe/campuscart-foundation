@@ -16,20 +16,40 @@ import {
   isStaffRole,
   type AccountRole,
   type AccountRoles,
+  type RoleCandidate,
   type StaffRole,
 } from "../../shared/roles";
-import { col, getClient, type StaffRoleDoc } from "./db";
+
+export const ROLE_NOTICE_KIND = "staff_role_assigned";
+export const roleNoticeId = (staffRecordId: string) => `staff-role-${staffRecordId}`;
+import { col, getClient, getDb, type StaffRoleDoc } from "./db";
 import { adminEmails, HttpError, newId, staffProfileRequired, staffRoleOf } from "./http";
 
 const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
 
+/**
+ * Whether the account has a Buyer profile. Accounts created by Seller registration
+ * have none (`buyerProfile: false`) until the person creates one; every other account,
+ * including every account from before this field, has one.
+ */
+export async function hasBuyerProfile(userId: string): Promise<boolean> {
+  const user = (await col
+    .users()
+    .findOne({ _id: userKey(userId) } as never, { projection: { buyerProfile: 1 } })) as Record<
+    string,
+    unknown
+  > | null;
+  return user?.["buyerProfile"] !== false;
+}
+
 /** Every account type an account has, Buyer first. */
 export async function accountRolesOf(userId: string): Promise<AccountRole[]> {
-  const [store, staff] = await Promise.all([
+  const [store, staff, buyer] = await Promise.all([
     col.stores().findOne({ user_id: userId }, { projection: { _id: 1 } }),
     staffRoleOf(userId),
+    hasBuyerProfile(userId),
   ]);
-  const roles: AccountRole[] = ["buyer"];
+  const roles: AccountRole[] = buyer ? ["buyer"] : [];
   if (store) roles.push("seller");
   if (staff) roles.push(staff);
   return roles;
@@ -39,7 +59,10 @@ export async function accountRolesOf(userId: string): Promise<AccountRole[]> {
 export async function accountRoles(userId: string, sessionId: string): Promise<AccountRoles> {
   const roles = await accountRolesOf(userId);
   const saved = await col.sessionRoles().findOne({ _id: sessionId, user_id: userId });
-  const active = saved && roles.includes(saved.role) ? saved.role : "buyer";
+  // Without a saved choice: Buyer, or the account's first type when it has no Buyer
+  // profile (a seller-only account opens as Seller).
+  const fallback: AccountRole = roles[0] ?? "buyer";
+  const active = saved && roles.includes(saved.role) ? saved.role : fallback;
   const staffRole = roles.find(isStaffRole) ?? null;
   return {
     roles,
@@ -84,6 +107,81 @@ async function resetSessions(userId: string, role: StaffRole, session?: ClientSe
     );
 }
 
+/**
+ * Creates the Buyer profile of an account that has none (a seller-only account), only
+ * when the person asks for it. Idempotent; never touches any other field.
+ */
+export async function createBuyerProfile(userId: string): Promise<void> {
+  await col.users().updateOne(
+    { _id: userKey(userId), buyerProfile: false } as never,
+    {
+      $set: { buyerProfile: true, updatedAt: new Date() },
+    } as never,
+  );
+}
+
+/** Up to this many accounts per role-assignment search. */
+export const ROLE_CANDIDATES_MAX = 10;
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Existing CampusCart accounts whose name or e-mail contains the search, for the
+ * Administrative Roles page (Admins only). Read-only: no account is ever created here.
+ */
+export async function searchRoleCandidates(raw: string): Promise<RoleCandidate[]> {
+  const q = raw.trim().slice(0, 80);
+  if (q.length < 2) return [];
+  const rx = new RegExp(escapeRegex(q), "i");
+  const users = (await col
+    .users()
+    .find({ $or: [{ name: rx }, { email: rx }] } as never, {
+      projection: { name: 1, email: 1, role: 1, createdAt: 1, banned: 1, banExpires: 1 },
+    })
+    .sort({ createdAt: -1 })
+    .limit(ROLE_CANDIDATES_MAX)
+    .toArray()) as unknown as Record<string, unknown>[];
+  const ids = users.map((u) => String(u["_id"]));
+  const [accounts, stores] = await Promise.all([
+    getDb()
+      .collection("account")
+      .find({ userId: { $in: [...ids, ...ids.map(userKey)] } } as never, {
+        projection: { userId: 1, providerId: 1 },
+      })
+      .toArray(),
+    col
+      .stores()
+      .find({ user_id: { $in: ids } }, { projection: { user_id: 1, name: 1 } })
+      .toArray(),
+  ]);
+  const methods = new Map<string, Set<string>>();
+  for (const a of accounts) {
+    const id = String(a["userId"]);
+    if (!methods.has(id)) methods.set(id, new Set());
+    methods.get(id)!.add(String(a["providerId"]));
+  }
+  const storeName = new Map(stores.map((st) => [st.user_id, st.name]));
+  return users.map((u) => {
+    const id = String(u["_id"]);
+    const m = methods.get(id) ?? new Set<string>();
+    const role = u["role"] === "admin" || u["role"] === "moderator" ? u["role"] : null;
+    return {
+      id,
+      name: String(u["name"] ?? ""),
+      email: String(u["email"] ?? ""),
+      joined_at: u["createdAt"] instanceof Date ? u["createdAt"].toISOString() : null,
+      sign_in: [
+        ...(m.has("credential") ? (["password"] as const) : []),
+        ...(m.has("google") ? (["google"] as const) : []),
+      ],
+      store_name: storeName.get(id) ?? null,
+      staff_role: role,
+      banned: isBannedNow(u),
+      eligible: m.size > 0 && !isBannedNow(u),
+    };
+  });
+}
+
 async function audit(
   actorId: string,
   action: string,
@@ -112,28 +210,42 @@ const isBannedNow = (doc: Record<string, unknown>) => {
 };
 
 /**
- * Gives an existing Buyer account the Admin or Moderator role, by its registered e-mail
- * address. The account must exist (no new identity is ever created), have a confirmed
- * address and no ban. A Moderator can be made an Admin; nothing else is changed by it.
+ * Gives an existing CampusCart account the Admin or Moderator role, chosen by its id
+ * (from the account search) or its registered e-mail address.
+ *
+ * Eligibility is decided inside CampusCart, with no e-mail confirmation: the account
+ * must exist (no new identity is ever created), have a sign-in method of its own
+ * (password or Google) and no ban, and the request must come from a signed-in Admin
+ * (the route checks that). An account can never give itself a role.
  */
 export async function assignStaffRole(
   actorId: string,
-  rawEmail: string,
+  target: { userId?: string | undefined; email?: string | undefined },
   role: StaffRole,
 ): Promise<{ user_id: string }> {
-  const email = rawEmail.trim().toLowerCase();
-  const user = (await col.users().findOne({ email } as never)) as Record<string, unknown> | null;
+  const filter = target.userId
+    ? { _id: userKey(target.userId) }
+    : { email: (target.email ?? "").trim().toLowerCase() };
+  const user = (await col.users().findOne(filter as never)) as Record<string, unknown> | null;
   if (!user)
     throw new HttpError(
       404,
-      "No CampusCart account uses this e-mail address. Ask the person to sign up as a buyer first.",
+      "No CampusCart account matches. Ask the person to register on CampusCart first.",
       "NO_BUYER_ACCOUNT",
     );
   const userId = String(user["_id"]);
-  if (user["emailVerified"] !== true)
+  const email = String(user["email"] ?? "").toLowerCase();
+  if (userId === actorId)
+    throw new HttpError(403, "You can't change your own administrative role.", "SELF_ASSIGN");
+  const signIn = await getDb()
+    .collection("account")
+    .findOne({ userId: { $in: [userKey(userId), userId] } } as never, {
+      projection: { _id: 1 },
+    });
+  if (!signIn)
     throw new HttpError(
       400,
-      "This account hasn't confirmed its e-mail address yet. Only confirmed accounts can get administrative access.",
+      "This account has no sign-in method, so it can't get administrative access.",
     );
   if (isBannedNow(user)) throw new HttpError(400, "This account is banned. Lift the ban first.");
   const current = user["role"] === "admin" || user["role"] === "moderator" ? user["role"] : null;
@@ -182,6 +294,23 @@ export async function assignStaffRole(
         updated_at: now,
       };
       await col.staffRoles().insertOne(doc, { session });
+      // The in-app notice: one per assignment (its id is the record's), shown as a
+      // popup until the person reads or dismisses it.
+      const buyer = user["buyerProfile"] !== false;
+      await col.notifications().insertOne(
+        {
+          _id: roleNoticeId(doc._id),
+          user_id: userId,
+          audience: buyer ? "buyer" : "seller",
+          kind: ROLE_NOTICE_KIND,
+          title: `You are now ${role === "admin" ? "an Admin" : "a Moderator"} on CampusCart`,
+          body: `You can switch to your ${role === "admin" ? "Admin" : "Moderator"} account from the menu at any time.`,
+          order_id: null,
+          read_at: null,
+          created_at: now,
+        },
+        { session },
+      );
       await col
         .users()
         .updateOne(

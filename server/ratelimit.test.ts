@@ -37,7 +37,7 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
   const signUp = (email: string, ip: string) =>
     send(
       "/api/auth/sign-up/email",
-      { email, password: "password123", name: email.split("@")[0] },
+      { email, password: "password123", confirmPassword: "password123", name: email.split("@")[0] },
       ip,
     );
   const signIn = (email: string, password: string, ip: string) =>
@@ -117,7 +117,7 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
         .post("/api/auth/sign-up/email")
         .set("origin", ORIGIN)
         .set("x-real-ip", campusIp)
-        .send({ email, password: "password123", name: "Writer" });
+        .send({ email, password: "password123", confirmPassword: "password123", name: "Writer" });
       return a;
     };
     const sign = (a: ReturnType<typeof request.agent>) =>

@@ -19,6 +19,7 @@ import {
   type AdminUserRow,
 } from "@shared/types";
 import { AdminGate } from "@/components/admin/AdminGate";
+import { AdminOnly } from "@/components/admin/AdminOnly";
 import { useStaffRole } from "@/lib/roles";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,7 +46,10 @@ export const Route = createFileRoute("/ccadmingo_/users")({
   }),
   component: () => (
     <AdminGate>
-      <AdminUsersPage />
+      {/* Admins only: Moderators see a notice (and the API answers 403). */}
+      <AdminOnly>
+        <AdminUsersPage />
+      </AdminOnly>
     </AdminGate>
   ),
 });

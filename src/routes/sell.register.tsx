@@ -24,7 +24,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { authClient, authErrorMessage } from "@/lib/authClient";
+import { authClient, authErrorMessage, signUpWithConfirm } from "@/lib/authClient";
+import {
+  DEPARTMENT_MAX,
+  DEPARTMENT_OTHER,
+  STORE_DESC_MIN_CHARS,
+  signUpPasswordProblem,
+  storeDescriptionProblem,
+} from "@shared/accountForms";
+import { WordCount } from "@/components/seller/WordCount";
 import { ApiError, apiPost } from "@/lib/api";
 import {
   PaymentMethodsFields,
@@ -66,7 +74,7 @@ export const Route = createFileRoute("/sell/register")({
 });
 
 /** Must match the API's store schema (server/routes/seller.ts). */
-const STORE_DESC_MIN = 10;
+const STORE_DESC_MIN = STORE_DESC_MIN_CHARS;
 
 type Step = "account" | "store";
 
@@ -163,7 +171,7 @@ function AccountStep({
   existingUserId: string | null;
   onDone: () => Promise<void>;
 }) {
-  const { user: accountUser } = useAuth();
+  const { user: accountUser, refreshSession } = useAuth();
   // Signed-in users register with their verified account e-mail (locked).
   const accountEmail = existingUserId ? (accountUser?.email ?? "") : null;
   const [fullName, setFullName] = useState("");
@@ -174,6 +182,14 @@ function AccountStep({
   const [batch, setBatch] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  // Checked here and by the API; never stored.
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showConfirm, setShowConfirm] = useState(false);
+  const mismatch = confirmPassword !== "" && confirmPassword !== password;
+  // "Other" asks for the department in a text box; that text is what gets saved.
+  const [departmentOther, setDepartmentOther] = useState("");
+  const departmentValue =
+    department === DEPARTMENT_OTHER ? departmentOther.trim() : department.trim();
   const [photo, setPhoto] = useState<File | null>(null);
   const [idPhoto, setIdPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -184,13 +200,18 @@ function AccountStep({
     try {
       if (!existingUserId) {
         if (password.length < 8) throw new Error("Password must be at least 8 characters.");
-        const { data, error } = await authClient.signUp.email({
+        const passwordProblem = signUpPasswordProblem(password, confirmPassword);
+        if (passwordProblem) throw new Error(passwordProblem);
+        const { data, error } = await signUpWithConfirm({
           email: email.trim(),
           password,
+          confirmPassword,
+          // Seller registration does not create a Buyer profile.
+          signupAs: "seller",
           name: fullName.trim(),
           phone: phone.trim(),
           studentId: studentId.trim(),
-          department,
+          department: departmentValue,
           batch: batch.trim(),
           callbackURL: "/sell/register",
         });
@@ -202,6 +223,7 @@ function AccountStep({
           setBusy(false);
           return;
         }
+        await refreshSession();
       }
 
       let avatarUrl: string | null = null;
@@ -226,7 +248,7 @@ function AccountStep({
         university_slug: universitySlug,
         full_name: fullName.trim(),
         phone: phone.trim(),
-        department,
+        department: departmentValue,
         batch: batch.trim(),
         student_id: studentId.trim(),
         avatar_id: avatarUrl,
@@ -347,9 +369,9 @@ function AccountStep({
         </div>
 
         <div className="space-y-1.5">
-          <Label>Department</Label>
+          <Label htmlFor="s-department">Department</Label>
           <Select value={department} onValueChange={setDepartment} required>
-            <SelectTrigger>
+            <SelectTrigger id="s-department">
               <SelectValue placeholder="Select your department" />
             </SelectTrigger>
             <SelectContent>
@@ -360,6 +382,20 @@ function AccountStep({
               ))}
             </SelectContent>
           </Select>
+          {department === DEPARTMENT_OTHER && (
+            <div className="space-y-1.5 pt-1">
+              <Label htmlFor="s-department-other">Your department</Label>
+              <Input
+                id="s-department-other"
+                value={departmentOther}
+                onChange={(e) => setDepartmentOther(e.target.value)}
+                placeholder="Type your department"
+                maxLength={DEPARTMENT_MAX}
+                autoComplete="off"
+                required
+              />
+            </div>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -402,6 +438,42 @@ function AccountStep({
           </div>
         )}
 
+        {!existingUserId && (
+          <div className="space-y-1.5">
+            <Label htmlFor="s-confirm-password">Confirm Password</Label>
+            <div className="relative">
+              <Input
+                id="s-confirm-password"
+                type={showConfirm ? "text" : "password"}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter your password"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                aria-invalid={mismatch || undefined}
+                aria-describedby="s-confirm-error"
+                className="pr-10"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirm((s) => !s)}
+                aria-label={showConfirm ? "Hide confirm password" : "Show confirm password"}
+                className="absolute right-2 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-md text-muted-foreground"
+              >
+                {showConfirm ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
+            <p
+              id="s-confirm-error"
+              role="alert"
+              className={cn("text-xs text-destructive", !mismatch && "sr-only")}
+            >
+              {mismatch ? "Passwords do not match." : ""}
+            </p>
+          </div>
+        )}
+
         <div className="space-y-1.5">
           <Label htmlFor="s-photo">Profile Photo (Optional)</Label>
           <label
@@ -421,7 +493,11 @@ function AccountStep({
         </div>
 
         <div className="flex gap-2">
-          <Button type="submit" className="flex-1" disabled={busy || !department || !batch.trim()}>
+          <Button
+            type="submit"
+            className="flex-1"
+            disabled={busy || !departmentValue || !batch.trim()}
+          >
             {busy && <Loader2 className="mr-2 size-4 animate-spin" />}
             Create Account
           </Button>
@@ -483,6 +559,8 @@ function StoreStep({
       return void toast.error("Store name must be at least 2 characters.");
     if (description.trim().length < STORE_DESC_MIN)
       return void toast.error(`Store description must be at least ${STORE_DESC_MIN} characters.`);
+    const descProblem = storeDescriptionProblem(description);
+    if (descProblem) return void toast.error(descProblem);
     if (!category) return void toast.error("Select a store category.");
     if (category === OTHER_STORE_CATEGORY) {
       const named = checkCustomCategory(categoryOther, LISTED_STORE_CATEGORIES);
@@ -572,7 +650,7 @@ function StoreStep({
           <Textarea
             id="store-desc"
             value={description}
-            onChange={(e) => setDescription(e.target.value.slice(0, 200))}
+            onChange={(e) => setDescription(e.target.value)}
             placeholder="What do you sell? e.g. Home-cooked lunch boxes delivered on campus"
             rows={4}
             required
@@ -589,7 +667,7 @@ function StoreStep({
             >
               At least {STORE_DESC_MIN} characters
             </span>
-            <span>{description.length}/200</span>
+            <WordCount text={description} />
           </div>
         </div>
 

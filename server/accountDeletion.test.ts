@@ -40,7 +40,7 @@ describe.skipIf(!MONGO)("account deletion", () => {
     const r = await a
       .post("/api/auth/sign-up/email")
       .set("origin", ORIGIN)
-      .send({ email, password: "password123", name });
+      .send({ email, password: "password123", confirmPassword: "password123", name });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     return { agent: a, id: String(r.body.user.id) };
   }

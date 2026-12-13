@@ -30,6 +30,7 @@ import { DeleteAccount } from "@/components/auth/DeleteAccount";
 import { apiPatch } from "@/lib/api";
 import { useAuth, type BuyerProfile } from "@/lib/auth";
 import { useUnreadChatTotal } from "@/lib/chat";
+import { useCreateBuyerProfile } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { useImageFallback } from "@/lib/useImageFallback";
 
@@ -172,8 +173,17 @@ function AccountPage() {
                   <p className="truncate text-sm text-muted-foreground">
                     {profile?.email || user.email}
                   </p>
+                  {(profile?.role === "admin" || profile?.role === "moderator") && (
+                    <span
+                      data-testid="staff-role-badge"
+                      className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary"
+                    >
+                      {profile.role === "admin" ? "Admin" : "Moderator"} · CampusCart
+                    </span>
+                  )}
                 </div>
               </div>
+              {profile?.buyer_profile === false && <CreateBuyerProfile />}
 
               <dl className="mt-6 grid gap-4 sm:grid-cols-2">
                 <Field label="Phone number" value={profile?.phone || "—"} />
@@ -413,5 +423,29 @@ function EditProfile({
         </Button>
       </div>
     </form>
+  );
+}
+
+/** A seller-only account (made by Seller registration) creates its Buyer profile here. */
+function CreateBuyerProfile() {
+  const create = useCreateBuyerProfile();
+  return (
+    <div
+      className="mt-4 rounded-xl border border-border bg-muted/40 p-3 text-sm"
+      data-testid="create-buyer-profile"
+    >
+      <p className="font-semibold">You have a Seller account only</p>
+      <p className="mt-0.5 text-muted-foreground">
+        Create a Buyer profile with the same sign-in to place orders on CampusCart.
+      </p>
+      <Button
+        size="sm"
+        className="mt-2"
+        disabled={create.isPending}
+        onClick={() => create.mutate()}
+      >
+        Create Buyer profile
+      </Button>
+    </div>
   );
 }
