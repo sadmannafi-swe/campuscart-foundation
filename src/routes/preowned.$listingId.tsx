@@ -1,6 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { CalendarDays, MapPin, Pencil, ShieldCheck, ShoppingBag, Tag } from "lucide-react";
-import { PREOWNED_CONDITION_LABELS, preownedCategoryLabel } from "@shared/types";
+import {
+  PREOWNED_CONDITION_LABELS,
+  PREOWNED_PRICE_TYPE_LABELS,
+  preownedCategoryLabel,
+} from "@shared/types";
+import { toProductCategory } from "@shared/catalog";
+import { hierarchyLabel } from "@shared/categoryTree";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { BackButton } from "@/components/common/BackButton";
 import { EmptyState } from "@/components/common/StateBlocks";
@@ -60,6 +66,15 @@ function PreOwnedDetail() {
                   <ShoppingBag className="size-3.5" aria-hidden="true" /> Pre-Owned
                 </span>
                 <StatusPill status={l.status} />
+                <span
+                  className={
+                    l.price_type === "negotiable"
+                      ? "rounded-full bg-warning/15 px-2.5 py-1 text-xs font-medium text-warning-foreground"
+                      : "rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground"
+                  }
+                >
+                  {PREOWNED_PRICE_TYPE_LABELS[l.price_type ?? "fixed"]}
+                </span>
                 {l.moderation === "hidden" && <StatusPill status="hidden" tone="bad" />}
               </div>
               <h1 className="mt-3 font-display text-2xl font-semibold tracking-[-0.02em] sm:text-3xl">
@@ -78,6 +93,16 @@ function PreOwnedDetail() {
                   </>
                 )}
               </div>
+              {l.price_type === "negotiable" && l.status !== "sold" && (
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  Listed price. The seller is open to offers — message them to agree a price.
+                </p>
+              )}
+              {l.is_owner && l.status === "sold" && l.sold_price != null && (
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  Sold for {formatPrice(l.sold_price)} (listed at {formatPrice(l.price)}).
+                </p>
+              )}
 
               <dl className="mt-5 grid grid-cols-2 gap-2">
                 <Fact label="Condition">{PREOWNED_CONDITION_LABELS[l.condition]}</Fact>
@@ -87,6 +112,19 @@ function PreOwnedDetail() {
                     {preownedCategoryLabel(l)}
                   </span>
                 </Fact>
+                {hierarchyLabel(
+                  toProductCategory(l.category) ?? "",
+                  l.subcategory,
+                  l.item_type,
+                ) && (
+                  <Fact label="Type">
+                    {hierarchyLabel(
+                      toProductCategory(l.category) ?? "",
+                      l.subcategory,
+                      l.item_type,
+                    )}
+                  </Fact>
+                )}
                 <Fact label="Location">
                   <span className="inline-flex items-center gap-1">
                     <MapPin className="size-3.5" aria-hidden="true" />
@@ -131,7 +169,13 @@ function PreOwnedDetail() {
                   <ContactButton
                     kind="preowned"
                     id={l.id}
-                    label={l.status === "sold" ? "Sold" : "Message seller"}
+                    label={
+                      l.status === "sold"
+                        ? "Sold"
+                        : l.price_type === "negotiable"
+                          ? "Message to discuss price"
+                          : "Message seller"
+                    }
                     tone="preowned"
                     disabled={l.status === "sold"}
                     className="flex-1 sm:flex-none"

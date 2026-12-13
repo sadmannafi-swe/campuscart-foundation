@@ -5,12 +5,15 @@ import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { StaffRoleContext } from "@/lib/roles";
+import type { StaffRole } from "@shared/roles";
+import { StaffProfileForm } from "@/components/admin/StaffProfileForm";
 
 /** Where anyone who is not a signed-in admin is sent from a console page. */
 export const ADMIN_DENIED_REDIRECT = "/";
 
 /**
- * Renders its children only for a CampusCart admin (checked by the server on every
+ * Renders its children only for a CampusCart Admin or Moderator (checked by the server on every
  * request too — this only decides what to show). Used by every admin page.
  *
  * Visitors and signed-in buyers or sellers go to the home page: the console does not
@@ -26,7 +29,8 @@ export function AdminGate({ children }: { children: ReactNode }) {
     queryKey: ["admin-access", user?.id],
     enabled: !!user,
     retry: false,
-    queryFn: () => api<{ isAdmin: boolean }>("/admin/access"),
+    queryFn: () =>
+      api<{ isAdmin: boolean; role?: StaffRole; profile_required?: boolean }>("/admin/access"),
   });
 
   if (loading || (user && access.isLoading)) {
@@ -88,7 +92,14 @@ export function AdminGate({ children }: { children: ReactNode }) {
     );
   }
   if (!access.data?.isAdmin) return <Navigate to={ADMIN_DENIED_REDIRECT} replace />;
-  return <>{children}</>;
+  // A new Admin or Moderator completes their administrative profile first (no skip).
+  if (access.data.profile_required)
+    return <StaffProfileForm onDone={() => void access.refetch()} />;
+  return (
+    <StaffRoleContext.Provider value={access.data.role ?? "admin"}>
+      {children}
+    </StaffRoleContext.Provider>
+  );
 }
 
 function Notice({ title, body, action }: { title: string; body: string; action: ReactNode }) {

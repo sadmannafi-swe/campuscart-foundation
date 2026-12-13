@@ -19,6 +19,7 @@ import {
   type AdminUserRow,
 } from "@shared/types";
 import { AdminGate } from "@/components/admin/AdminGate";
+import { useStaffRole } from "@/lib/roles";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -49,7 +50,7 @@ export const Route = createFileRoute("/ccadmingo_/users")({
   ),
 });
 
-type RoleFilter = "" | "admin" | "user";
+type RoleFilter = "" | "admin" | "moderator" | "user";
 type StatusFilter = "" | "active" | "banned";
 
 const dateTime = (iso: string) =>
@@ -68,6 +69,11 @@ const ACTION_LABELS: Record<string, string> = {
   user_unban: "Ban lifted",
   user_role_admin: "Made admin",
   user_role_user: "Admin role removed",
+  staff_add_admin: "Made Admin",
+  staff_add_moderator: "Made Moderator",
+  staff_remove_moderator: "Moderator role removed",
+  staff_resign_admin: "Resigned as Admin",
+  staff_resign_moderator: "Resigned as Moderator",
 };
 
 function Pills<T extends string>({
@@ -106,9 +112,9 @@ function Pills<T extends string>({
 function UserBadges({ u }: { u: AdminUserRow }) {
   return (
     <div className="flex flex-wrap gap-1.5">
-      {u.role === "admin" && (
+      {(u.role === "admin" || u.role === "moderator") && (
         <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
-          Admin
+          {u.role === "admin" ? "Admin" : "Moderator"}
         </span>
       )}
       {u.banned && (
@@ -206,6 +212,7 @@ function AdminUsersPage() {
               options={[
                 { value: "", label: "All roles" },
                 { value: "admin", label: "Admins" },
+                { value: "moderator", label: "Moderators" },
                 { value: "user", label: "Users" },
               ]}
             />
@@ -356,11 +363,12 @@ function UserDialog({ id, onClose }: { id: string | null; onClose: () => void })
   });
   const setRole = useMutation({
     mutationFn: (role: "admin" | "user") => apiPost(`/admin/users/${id}/role`, { role }),
-    onSuccess: (_d, role) => done(role === "admin" ? "Now an admin." : "Admin role removed."),
+    onSuccess: (_d, role) => done(role === "admin" ? "Now an admin." : "Moderator role removed."),
     onError: fail,
   });
 
   const self = !!u && viewer?.id === u.id;
+  const viewerRole = useStaffRole();
   const busy = ban.isPending || unban.isPending || setRole.isPending;
 
   return (
@@ -405,20 +413,20 @@ function UserDialog({ id, onClose }: { id: string | null; onClose: () => void })
                   <Button
                     size="sm"
                     variant="destructive"
-                    disabled={busy || self || u.role === "admin"}
+                    disabled={busy || self || u.role !== "user"}
                     onClick={() => setMode("ban")}
                   >
                     <Ban className="mr-1.5 size-4" aria-hidden="true" /> Ban account
                   </Button>
                 )}
-                {u.role === "admin" ? (
+                {viewerRole !== "admin" || u.role === "admin" ? null : u.role === "moderator" ? (
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy || self || u.admin_by_config}
+                    disabled={busy || self}
                     onClick={() => setMode("role")}
                   >
-                    <ShieldOff className="mr-1.5 size-4" aria-hidden="true" /> Remove admin role
+                    <ShieldOff className="mr-1.5 size-4" aria-hidden="true" /> Remove Moderator
                   </Button>
                 ) : (
                   <Button
@@ -432,13 +440,15 @@ function UserDialog({ id, onClose }: { id: string | null; onClose: () => void })
                 )}
               </div>
             )}
-            {mode === "view" && (self || u.admin_by_config || u.role === "admin") && (
+            {mode === "view" && (self || u.admin_by_config || u.role !== "user") && (
               <p className="text-xs text-muted-foreground">
                 {self
                   ? "You can't ban yourself or change your own role."
                   : u.admin_by_config
                     ? "This address is listed in ADMIN_EMAILS, so its admin role is managed in Vercel."
-                    : "Admins can't be banned: remove the admin role first."}
+                    : u.role === "admin"
+                      ? "Admins can't be banned or removed by another Admin: an Admin stops being one only by resigning."
+                      : "Moderators can't be banned: remove the Moderator role first."}
               </p>
             )}
 
@@ -503,10 +513,12 @@ function UserDialog({ id, onClose }: { id: string | null; onClose: () => void })
             {mode === "role" && (
               <div className="space-y-3 rounded-xl border p-3">
                 <p className="text-sm font-semibold">
-                  {u.role === "admin" ? "Remove the admin role?" : "Make this account an admin?"}
+                  {u.role === "moderator"
+                    ? "Remove the Moderator role?"
+                    : "Make this account an admin?"}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {u.role === "admin"
+                  {u.role === "moderator"
                     ? "They lose access to the admin console straight away."
                     : "Admins can approve sellers, see student IDs, ban accounts and verify payments."}
                 </p>
@@ -514,7 +526,7 @@ function UserDialog({ id, onClose }: { id: string | null; onClose: () => void })
                   <Button
                     size="sm"
                     disabled={busy}
-                    onClick={() => setRole.mutate(u.role === "admin" ? "user" : "admin")}
+                    onClick={() => setRole.mutate(u.role === "moderator" ? "user" : "admin")}
                   >
                     {setRole.isPending && <Loader2 className="mr-1.5 size-4 animate-spin" />}
                     Confirm

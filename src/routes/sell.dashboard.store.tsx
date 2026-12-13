@@ -22,6 +22,9 @@ import {
   paymentPayload,
 } from "@/components/seller/ContactPaymentFields";
 import { DeliveryZonesEditor } from "@/components/seller/DeliveryZonesEditor";
+import { DeliveryTimeEditor } from "@/components/seller/DeliveryTimeEditor";
+import { deliveryTimeDraft, deliveryTimePayload } from "@/lib/deliveryTimeDraft";
+import { storeZones } from "@shared/delivery";
 import { deliveryDraft, deliveryPayload, deliveryProblems } from "@/lib/deliveryDraft";
 import { WHATSAPP_DIGITS } from "@shared/sellerPayments";
 import {
@@ -36,7 +39,13 @@ import { OTHER_STORE_CATEGORY, storeCategoryLabel } from "@shared/universities";
 import type { Store } from "@shared/types";
 import { useAuth } from "@/lib/auth";
 import { ImagePicker } from "@/components/common/ImagePicker";
-import { storeCategories, storeStatusMeta, useSellerAccount, useUniversities } from "@/lib/seller";
+import {
+  storeCategories,
+  storeStatusMeta,
+  useSellerAccount,
+  useSellerProducts,
+  useUniversities,
+} from "@/lib/seller";
 import { setupSteps } from "@/lib/storeSetup";
 import { cn } from "@/lib/utils";
 
@@ -194,6 +203,7 @@ function StoreSetup() {
       {store && <BasicsSection store={store} universityName={uni?.name ?? store.university_slug} />}
       {store && <ContactSection store={store} />}
       {store && <DeliverySection store={store} />}
+      {store && <DeliveryTimeSection store={store} />}
       {store && <PaymentSection store={store} />}
     </SellerShell>
   );
@@ -522,6 +532,36 @@ function DeliverySection({ store }: { store: Store }) {
       done={!!store.delivery}
     >
       <DeliveryZonesEditor value={draft} onChange={setDraft} />
+    </Section>
+  );
+}
+
+function DeliveryTimeSection({ store }: { store: Store }) {
+  const { busy, save } = useSave();
+  const { data: products = [] } = useSellerProducts(store.id);
+  const [draft, setDraft] = useState(() => deliveryTimeDraft(store.delivery_time));
+  useEffect(() => setDraft(deliveryTimeDraft(store.delivery_time)), [store.delivery_time]);
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    const payload = deliveryTimePayload(draft);
+    if (typeof payload === "string") return void toast.error(payload);
+    await save({ delivery_time: payload }, "Delivery time saved");
+  }
+  return (
+    <Section
+      id="delivery-time"
+      title="Delivery time & same-day delivery"
+      hint="Optional. Set how many days delivery takes at most, post a notice when there's an exceptional delay, and offer same-day delivery with a cutoff time."
+      onSubmit={onSubmit}
+      busy={busy}
+      done={!!store.delivery_time?.max_days}
+    >
+      <DeliveryTimeEditor
+        value={draft}
+        onChange={setDraft}
+        zones={storeZones(store.delivery)}
+        products={products.map((p) => ({ id: p.id, name: p.name }))}
+      />
     </Section>
   );
 }

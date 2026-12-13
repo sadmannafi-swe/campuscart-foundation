@@ -51,6 +51,9 @@ export interface Product {
   categorySlug: string;
   /** Live listings in "Others": the seller's own category name. */
   categoryOther?: string | undefined;
+  /** Subcategory / item type slugs (Home & Living). */
+  subcategory?: string | undefined;
+  itemType?: string | undefined;
   storeId: string;
   /** live listings carry their own store name (seeded catalogue looks it up) */
   storeName?: string | undefined;

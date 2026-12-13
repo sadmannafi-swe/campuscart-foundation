@@ -21,7 +21,7 @@ import {
   type ComplaintUpdate,
 } from "../lib/complaints";
 import { col, type ComplaintDoc } from "../lib/db";
-import { HttpError, me, notFound, parse, requireAdmin, uuid } from "../lib/http";
+import { HttpError, me, notFound, parse, requireStaff, uuid } from "../lib/http";
 import { publicOwners, userKey } from "../lib/modules";
 
 /**
@@ -30,7 +30,7 @@ import { publicOwners, userKey } from "../lib/modules";
  * Every change is in the complaint's own history and the admin audit log.
  */
 export const adminComplaintsRouter = Router();
-adminComplaintsRouter.use(requireAdmin);
+adminComplaintsRouter.use(requireStaff);
 
 export const COMPLAINTS_PAGE_SIZE = 25;
 const ACTIVE: ComplaintStatus[] = ["open", "in_review"];

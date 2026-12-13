@@ -9,6 +9,7 @@ import { PageBreadcrumb } from "@/components/common/PageBreadcrumb";
 import { CatalogResults } from "@/components/commerce/CatalogResults";
 import { EmptyState } from "@/components/common/StateBlocks";
 import { CategoryIcon } from "@/components/common/CategoryIcon";
+import { SubcategoryChips } from "@/components/common/SubcategoryChips";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -48,6 +49,8 @@ interface ProductSearch {
   q?: string | undefined;
   category?: string | undefined;
   cats?: string[] | undefined;
+  sub?: string | undefined;
+  item?: string | undefined;
   stores?: string[] | undefined;
   min?: number | undefined;
   max?: number | undefined;
@@ -79,6 +82,8 @@ export const Route = createFileRoute("/products/")({
     q: typeof search["q"] === "string" && search["q"] ? search["q"] : undefined,
     category: typeof search["category"] === "string" ? search["category"] : undefined,
     cats: toStringArray(search["cats"]),
+    sub: typeof search["sub"] === "string" && search["sub"] ? search["sub"] : undefined,
+    item: typeof search["item"] === "string" && search["item"] ? search["item"] : undefined,
     stores: toStringArray(search["stores"]),
     min: toNumber(search["min"]),
     max: toNumber(search["max"]),
@@ -135,7 +140,13 @@ function ProductsPage() {
       ? selectedCats.filter((s) => s !== slug)
       : [...selectedCats, slug];
     navigate({
-      search: (prev) => ({ ...prev, category: undefined, cats: next.length ? next : undefined }),
+      search: (prev) => ({
+        ...prev,
+        category: undefined,
+        cats: next.length ? next : undefined,
+        sub: undefined,
+        item: undefined,
+      }),
     });
   };
 
@@ -309,6 +320,17 @@ function ProductsPage() {
           <AllResults q={search.q ?? ""} sort={search.sort} />
         ) : (
           <>
+            {selectedCats.length === 1 && (
+              <SubcategoryChips
+                className="mt-3"
+                category={selectedCats[0]!}
+                sub={search.sub}
+                item={search.item}
+                onChange={(next) =>
+                  void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true })
+                }
+              />
+            )}
             {activeCount > 0 && (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {selectedCats.map((slug) => (

@@ -32,7 +32,9 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { discountPercent, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { loadLiveProduct, useLiveProduct, useStoreCard } from "@/lib/liveCatalog";
+import { loadLiveProduct, useLiveProduct, useLiveStore, useStoreCard } from "@/lib/liveCatalog";
+import { DeliveryEstimate } from "@/components/commerce/DeliveryEstimate";
+import { hierarchyLabel } from "@shared/categoryTree";
 import { liveProductHead } from "@/lib/listingSeo";
 import { SITE_ORIGIN } from "@/lib/seo";
 import { cart } from "@/lib/cart";
@@ -287,6 +289,11 @@ function LiveProductInfo({
     <div>
       <div className="flex flex-wrap items-center gap-2">
         {categoryName && <Badge variant="secondary">{categoryName}</Badge>}
+        {hierarchyLabel(product.categorySlug, product.subcategory, product.itemType) && (
+          <Badge variant="secondary">
+            {hierarchyLabel(product.categorySlug, product.subcategory, product.itemType)}
+          </Badge>
+        )}
         <Badge variant="secondary" className="capitalize">
           {product.condition.replace("-", " ")}
         </Badge>
@@ -317,6 +324,7 @@ function LiveProductInfo({
           )}
       </div>
       <StoreLink storeId={product.storeId} fallbackName={product.storeName ?? "Campus seller"} />
+      <ProductDelivery storeId={product.storeId} productId={product.id} />
       {product.description && (
         <p className="mt-4 whitespace-pre-line text-sm leading-relaxed">{product.description}</p>
       )}
@@ -652,6 +660,19 @@ function VisitStoreLabel() {
       Visit Store
       <ChevronRight className="size-3.5" aria-hidden="true" />
     </span>
+  );
+}
+
+/** The store's delivery promise for this product (guaranteed days, delay, same-day). */
+function ProductDelivery({ storeId, productId }: { storeId: string; productId: string }) {
+  const { data } = useLiveStore(storeId);
+  if (!data?.delivery_time) return null;
+  return (
+    <DeliveryEstimate
+      className="card-surface mt-3 p-3"
+      settings={data.delivery_time}
+      productIds={[productId]}
+    />
   );
 }
 

@@ -4,9 +4,12 @@ import {
   OTHER_PREOWNED_CATEGORY,
   PREOWNED_CATEGORIES,
   PREOWNED_CONDITIONS,
+  PREOWNED_PRICE_TYPES,
   type PreOwnedListing,
 } from "../../shared/types";
 import { customCategoryName } from "../lib/categories";
+import { toProductCategory } from "../../shared/catalog";
+import { checkHierarchy, hierarchyWords } from "../../shared/categoryTree";
 import { col, toApi, type PreOwnedDoc } from "../lib/db";
 import { buildSearchIndex, DESCRIPTION_CHARS, rankListings } from "../lib/search";
 import { parseSearch } from "../../shared/search";
@@ -48,7 +51,12 @@ const listingSchema = z.object({
   category: z.enum(PREOWNED_CATEGORIES),
   /** The owner's own category name: required when the category is "Other". */
   category_other: z.string().max(100).nullable().optional(),
+  /** Home & Living and other categories with subcategories: both are required there. */
+  subcategory: z.string().max(60).nullable().optional(),
+  item_type: z.string().max(60).nullable().optional(),
   price: money,
+  /** "fixed": the price is final; "negotiable": buyers may message to discuss it. */
+  price_type: z.enum(PREOWNED_PRICE_TYPES).optional(),
   original_price: money.nullable().optional(),
   condition: z.enum(PREOWNED_CONDITIONS),
   images: z.array(z.string().url()).min(1, "Add at least one photo").max(8),
@@ -72,6 +80,20 @@ function preownedCategoryName(
   return customCategoryName(category, name, OTHER_PREOWNED_CATEGORY, LISTED_PREOWNED);
 }
 
+/** A Pre-Owned category name's main category slug ("Home & Living" → "home-living"). */
+const mainSlug = (category: string) => toProductCategory(category) ?? "";
+
+/** The subcategory and item type a listing keeps, checked against its category. */
+function preownedHierarchy(category: string, sub: unknown, item: unknown) {
+  const check = checkHierarchy(
+    mainSlug(category),
+    typeof sub === "string" ? sub : null,
+    typeof item === "string" ? item : null,
+  );
+  if ("error" in check) throw badRequest(check.error);
+  return check;
+}
+
 function checkPrices(price: number, original: number | null | undefined) {
   if (original != null && original <= price)
     throw badRequest("Original price must be higher than the selling price.");
@@ -83,10 +105,17 @@ export async function preownedToApi(
 ): Promise<PreOwnedListing[]> {
   const owners = await publicOwners(docs.map((d) => d.owner_id));
   return docs.map((d) => {
-    const { sold_at: _s, ...rest } = toApi(d);
+    const { sold_at: _s, sold_price, ...rest } = toApi(d);
+    const isOwner = !!viewer && viewer.id === d.owner_id;
     return {
       ...rest,
       original_price: d.original_price ?? null,
+      subcategory: d.subcategory ?? null,
+      item_type: d.item_type ?? null,
+      // Listings from before the choice existed were shown without a label: fixed.
+      price_type: d.price_type ?? "fixed",
+      // The agreed price is between the owner and the buyer: only the owner sees it.
+      sold_price: isOwner ? ((sold_price as number | null | undefined) ?? null) : null,
       ...ownerFields(d.owner_id, owners, viewer?.id),
     } as PreOwnedListing;
   });
@@ -101,6 +130,13 @@ export function preownedFilter(req: Request, university: string) {
   const category = strParam(req.query["category"]);
   if (category && (PREOWNED_CATEGORIES as readonly string[]).includes(category))
     filter["category"] = category;
+  const sub = strParam(req.query["sub"]);
+  if (sub && category) filter["subcategory"] = sub;
+  const item = strParam(req.query["item"]);
+  if (item && sub && category) filter["item_type"] = item;
+  const priceType = strParam(req.query["price_type"]);
+  if (priceType === "negotiable") filter["price_type"] = "negotiable";
+  if (priceType === "fixed") filter["price_type"] = { $ne: "negotiable" };
   const condition = strParam(req.query["condition"]);
   if (condition && (PREOWNED_CONDITIONS as readonly string[]).includes(condition))
     filter["condition"] = condition;
@@ -149,6 +185,8 @@ export async function findPreowned(
         title: 1,
         category: 1,
         category_other: 1,
+        subcategory: 1,
+        item_type: 1,
         description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
         created_at: 1,
       },
@@ -161,7 +199,11 @@ export async function findPreowned(
       candidates.map((d) => ({
         id: d._id,
         name: d.title ?? "",
-        category: `${d.category ?? ""} ${d.category_other ?? ""}`,
+        category: `${d.category ?? ""} ${d.category_other ?? ""} ${hierarchyWords(
+          mainSlug(d.category ?? ""),
+          d.subcategory,
+          d.item_type,
+        )}`,
         description: d.description ?? "",
         storeName: "",
         createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,
@@ -217,7 +259,9 @@ preownedRouter.post("/preowned", requireUser, async (req, res) => {
     description: body.description,
     category: body.category,
     category_other: preownedCategoryName(body.category, body.category_other),
+    ...preownedHierarchy(body.category, body.subcategory, body.item_type),
     price: body.price,
+    price_type: body.price_type ?? "fixed",
     original_price: body.original_price ?? null,
     condition: body.condition,
     images: ownImages("preowned", u.id, body.images),
@@ -250,6 +294,7 @@ preownedRouter.patch("/preowned/:id", requireUser, async (req, res) => {
     "price",
     "condition",
     "location",
+    "price_type",
   ] as const) {
     if (body[key] !== undefined) (set as Record<string, unknown>)[key] = body[key];
   }
@@ -259,23 +304,62 @@ preownedRouter.patch("/preowned/:id", requireUser, async (req, res) => {
       body.category_other !== undefined ? body.category_other : doc!.category_other,
       doc!,
     );
+  if (
+    body.category !== undefined ||
+    body.subcategory !== undefined ||
+    body.item_type !== undefined
+  ) {
+    const h = preownedHierarchy(
+      body.category ?? doc!.category,
+      body.subcategory !== undefined ? body.subcategory : doc!.subcategory,
+      body.item_type !== undefined ? body.item_type : doc!.item_type,
+    );
+    set.subcategory = h.subcategory;
+    set.item_type = h.item_type;
+  }
   if (body.original_price !== undefined) set.original_price = body.original_price;
   if (body.images !== undefined) set.images = ownImages("preowned", u.id, body.images);
   await col.preowned().updateOne({ _id: doc!._id, owner_id: u.id }, { $set: set });
   res.json({ ok: true });
 });
 
+/**
+ * Available / sold. Marking a listing sold may record the price the owner and buyer
+ * agreed: a fixed-price listing sells at its listed price; a negotiable one at the
+ * agreed price (never above the listed price). The listed price itself never changes.
+ */
 preownedRouter.patch("/preowned/:id/status", requireUser, async (req, res) => {
   const u = me(req);
-  const { status } = parse(z.object({ status: z.enum(["available", "sold"]) }), req.body);
+  const body = parse(
+    z.object({ status: z.enum(["available", "sold"]), sold_price: money.nullable().optional() }),
+    req.body,
+  );
   const doc = await col.preowned().findOne({ _id: req.params["id"] });
   assertOwner(doc, u.id, "Listing");
-  await col
-    .preowned()
-    .updateOne(
-      { _id: doc!._id, owner_id: u.id },
-      { $set: { status, sold_at: status === "sold" ? new Date() : null, updated_at: new Date() } },
-    );
+  let soldPrice: number | null = null;
+  if (body.status === "sold") {
+    const negotiable = doc!.price_type === "negotiable";
+    if (!negotiable) {
+      if (body.sold_price != null && body.sold_price !== doc!.price)
+        throw badRequest("This listing has a fixed price, so it sells at the listed price.");
+      soldPrice = doc!.price;
+    } else {
+      soldPrice = body.sold_price ?? doc!.price;
+      if (soldPrice > doc!.price)
+        throw badRequest("The agreed price can't be higher than the listed price.");
+    }
+  }
+  await col.preowned().updateOne(
+    { _id: doc!._id, owner_id: u.id },
+    {
+      $set: {
+        status: body.status,
+        sold_at: body.status === "sold" ? new Date() : null,
+        sold_price: soldPrice,
+        updated_at: new Date(),
+      },
+    },
+  );
   res.json({ ok: true });
 });
 

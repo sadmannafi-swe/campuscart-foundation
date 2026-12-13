@@ -140,3 +140,28 @@ export async function notifyUser(
     created_at: new Date(),
   });
 }
+
+/** Same-day delivery asked for, confirmed or declined: tell the other side of the order. */
+export async function notifySameDay(
+  order: OrderDoc,
+  to: "buyer" | "seller",
+  action: "request" | "confirm" | "decline",
+) {
+  const userId = to === "buyer" ? order.buyer_id : order.seller_user_id;
+  const who = to === "buyer" ? "The seller" : "The buyer";
+  const text = {
+    request: [
+      "Same-day delivery requested",
+      `${who} asked for same-day delivery of order ${ref(order._id)}. Confirm or decline it on the order.`,
+    ],
+    confirm: [
+      "Same-day delivery confirmed",
+      `${who} confirmed same-day delivery of order ${ref(order._id)}.`,
+    ],
+    decline: [
+      "Same-day delivery declined",
+      `${who} declined same-day delivery of order ${ref(order._id)}. Normal delivery applies.`,
+    ],
+  }[action];
+  await add(userId, to, `same_day_${action}`, text[0]!, text[1]!, order._id);
+}

@@ -31,6 +31,7 @@ import type {
   DonorAvailability,
   Moderation,
   PreOwnedCondition,
+  PreOwnedPriceType,
   PreOwnedStatus,
   ReportReason,
   ReportStatus,
@@ -41,7 +42,13 @@ import type {
 import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, COMPLAINT_TARGETS } from "../../shared/types";
 import { errorMessage } from "./log";
 import type { DeliverySettings, FulfillmentMethod } from "../../shared/delivery";
+import type {
+  DeliveryTimeSettings,
+  OrderDeliveryPromise,
+  SameDayArrangement,
+} from "../../shared/deliveryTime";
 import type { StoreContactLinks } from "../../shared/storeContact";
+import type { AccountRole, StaffProfile, StaffRole } from "../../shared/roles";
 
 /**
  * One MongoClient per process. On Vercel the module is reused across warm
@@ -186,6 +193,8 @@ export interface StoreDoc {
   contact_links?: StoreContactLinks | null;
   /** Delivery zones, charges and pickup (absent = every default zone, free; pickup on). */
   delivery?: DeliverySettings | null;
+  /** Guaranteed delivery days, delay notice and same-day delivery (shared/deliveryTime.ts). */
+  delivery_time?: DeliveryTimeSettings | null;
   /** When the seller answered the one-time "Set Up Your Store" prompt. */
   setup_prompt_seen_at?: Date | null;
   created_at: Date;
@@ -201,6 +210,9 @@ export interface ProductDoc {
   category: string;
   /** The seller's own category name when `category` is "others" (absent on older listings). */
   category_other?: string | null;
+  /** Subcategory and item type slugs (shared/categoryTree.ts); Home & Living only. */
+  subcategory?: string | null;
+  item_type?: string | null;
   price: number;
   /** Optional "was" price; when set it is always greater than `price`. */
   original_price?: number | null;
@@ -274,6 +286,13 @@ export interface OrderDoc {
   total: number;
   /** Delivery or pickup and the zone chosen; absent on older orders (delivery). */
   fulfillment?: OrderFulfillment;
+  /** The delivery promise when it was placed; absent on older orders. */
+  delivery_promise?: OrderDeliveryPromise;
+  /** Same-day delivery agreed by buyer and seller after the order was placed. */
+  same_day?: Omit<SameDayArrangement, "requested_at" | "answered_at"> & {
+    requested_at: Date;
+    answered_at: Date | null;
+  };
   status: OrderStatus;
   /** Set when the seller marks the order delivered (earnings date). */
   delivered_at?: Date | null;
@@ -390,7 +409,14 @@ export interface PreOwnedDoc {
   category: string;
   /** The owner's own category name when `category` is "Other" (absent on older listings). */
   category_other?: string | null;
+  /** Subcategory and item type slugs (shared/categoryTree.ts); absent on older listings. */
+  subcategory?: string | null;
+  item_type?: string | null;
   price: number;
+  /** Absent on older listings, which count as "fixed". */
+  price_type?: PreOwnedPriceType;
+  /** The price agreed when it was marked sold (owner only). */
+  sold_price?: number | null;
   original_price: number | null;
   condition: PreOwnedCondition;
   images: string[];
@@ -656,7 +682,42 @@ export interface ComplaintDoc {
   updated_at: Date;
 }
 
+/**
+ * An Admin or Moderator role given to an existing account, with its history: one
+ * document per assignment. `active_key` (the user id) is set only while the role is
+ * active, so a unique index allows one active role per account.
+ */
+export interface StaffRoleDoc {
+  _id: string;
+  user_id: string;
+  email: string;
+  role: StaffRole;
+  status: "active" | "removed" | "resigned" | "replaced";
+  active_key?: string;
+  /** The admin who gave the role, or "system:…" for roles from before this history. */
+  assigned_by: string;
+  assigned_at: Date | null;
+  ended_at: Date | null;
+  ended_by: string | null;
+  end_note: string | null;
+  profile: StaffProfile | null;
+  profile_completed_at: Date | null;
+  updated_at: Date;
+}
+
+/** The account type a signed-in session is using (Buyer, Seller, Admin, Moderator). */
+export interface SessionRoleDoc {
+  /** Better Auth session id */
+  _id: string;
+  user_id: string;
+  role: AccountRole;
+  expires_at: Date;
+  updated_at: Date;
+}
+
 export const col = {
+  staffRoles: () => getDb().collection<StaffRoleDoc>("staff_roles"),
+  sessionRoles: () => getDb().collection<SessionRoleDoc>("session_roles"),
   sellers: () => getDb().collection<SellerDoc>("sellers"),
   sellerIdentities: () => getDb().collection<SellerIdentityDoc>("seller_identities"),
   stores: () => getDb().collection<StoreDoc>("stores"),
@@ -947,6 +1008,13 @@ export const INDEX_SPECS: IndexSpec[] = [
   // otherwise scans the whole `account` collection. Not unique on purpose: it only speeds
   // up the lookup and can never fail on existing data or change sign-in behaviour.
   ix("account", { providerId: 1, accountId: 1 }),
+  // Administrative roles: at most one active Admin/Moderator role per account (the lock
+  // field is set only while active), the role lists, and an account's role history.
+  lockIx("staff_roles", "active_key"),
+  ix("staff_roles", { status: 1, role: 1, assigned_at: -1 }),
+  ix("staff_roles", { user_id: 1, assigned_at: -1 }),
+  // The account type a signed-in session is using expires with the session.
+  { collection: "session_roles", key: { expires_at: 1 }, expireAfterSeconds: 0 },
 ];
 
 const keyOf = (key: unknown) => JSON.stringify(key);

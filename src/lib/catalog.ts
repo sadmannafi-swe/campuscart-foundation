@@ -27,6 +27,9 @@ export interface CatalogQuery {
   category?: string | undefined;
   /** multi-select category slugs */
   cats?: string[] | undefined;
+  /** Subcategory / item type: they narrow a single-category view (e.g. Home & Living). */
+  sub?: string | undefined;
+  item?: string | undefined;
   stores?: string[] | undefined;
   min?: number | undefined;
   max?: number | undefined;
@@ -89,6 +92,8 @@ export function countActiveFilters(query: CatalogQuery): number {
   let n = 0;
   n += (query.cats?.length ?? 0) + (query.category ? 1 : 0);
   n += query.stores?.length ?? 0;
+  if (query.sub) n += 1;
+  if (query.item) n += 1;
   if (query.min !== undefined && query.min > PRICE_MIN) n += 1;
   if (query.max !== undefined && query.max < PRICE_MAX) n += 1;
   if (query.rating) n += 1;

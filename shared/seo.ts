@@ -306,6 +306,8 @@ export const CATEGORY_INTROS: Readonly<Record<string, string>> = {
   hostel: "Bedding, kitchenware, storage and everyday essentials for hostel and mess life.",
   sports: "Sports gear, gym and fitness equipment and jerseys from DIU student stores.",
   services: "Printing, design, tutoring and other services offered by DIU students.",
+  "home-living":
+    "Bedding, mattresses, curtains, kitchen and dining, storage, lighting and home decor from student stores.",
   [OTHER_PRODUCT_CATEGORY]: "Products that don't fit the other categories.",
 };
 

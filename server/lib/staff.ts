@@ -1,0 +1,338 @@
+/**
+ * Account types and administrative roles (shared/roles.ts).
+ *
+ * - Buyer: every account. Seller: the account has a store. Admin / Moderator: the
+ *   user's `role` field, the single source the API checks on every request.
+ * - Administrative roles given on the Administrative Roles page have a `staff_roles`
+ *   record (who gave it, when, the administrative profile, and how it ended). Admins
+ *   from before that page have none until their role changes.
+ * - The account type a session is using is kept on the server (`session_roles`); a
+ *   switch is only ever to a type the account really has.
+ */
+import { ObjectId } from "mongodb";
+import type { ClientSession } from "mongodb";
+import {
+  ACCOUNT_ROLES,
+  isStaffRole,
+  type AccountRole,
+  type AccountRoles,
+  type StaffRole,
+} from "../../shared/roles";
+import { col, getClient, type StaffRoleDoc } from "./db";
+import { adminEmails, HttpError, newId, staffProfileRequired, staffRoleOf } from "./http";
+
+const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
+
+/** Every account type an account has, Buyer first. */
+export async function accountRolesOf(userId: string): Promise<AccountRole[]> {
+  const [store, staff] = await Promise.all([
+    col.stores().findOne({ user_id: userId }, { projection: { _id: 1 } }),
+    staffRoleOf(userId),
+  ]);
+  const roles: AccountRole[] = ["buyer"];
+  if (store) roles.push("seller");
+  if (staff) roles.push(staff);
+  return roles;
+}
+
+/** The account type a session uses: its saved choice while still allowed, else Buyer. */
+export async function accountRoles(userId: string, sessionId: string): Promise<AccountRoles> {
+  const roles = await accountRolesOf(userId);
+  const saved = await col.sessionRoles().findOne({ _id: sessionId, user_id: userId });
+  const active = saved && roles.includes(saved.role) ? saved.role : "buyer";
+  const staffRole = roles.find(isStaffRole) ?? null;
+  return {
+    roles,
+    active,
+    staff: staffRole
+      ? { role: staffRole, profile_required: await staffProfileRequired(userId) }
+      : null,
+  };
+}
+
+/**
+ * Switches the session to another account type of the same identity. No new sign-in:
+ * the Better Auth session stays as it is. Refused for a type the account doesn't have.
+ */
+export async function switchAccount(
+  userId: string,
+  session: { id: string; expiresAt: Date },
+  role: AccountRole,
+): Promise<AccountRoles> {
+  if (!ACCOUNT_ROLES.includes(role)) throw new HttpError(400, "Unknown account type.");
+  const roles = await accountRolesOf(userId);
+  if (!roles.includes(role))
+    throw new HttpError(403, "Your account doesn't have that account type.", "ROLE_NOT_ASSIGNED");
+  await col.sessionRoles().updateOne(
+    { _id: session.id },
+    {
+      $set: { user_id: userId, role, expires_at: session.expiresAt, updated_at: new Date() },
+    },
+    { upsert: true },
+  );
+  return accountRoles(userId, session.id);
+}
+
+/** Sessions using a role the account just lost go back to Buyer. */
+async function resetSessions(userId: string, role: StaffRole, session?: ClientSession) {
+  await col
+    .sessionRoles()
+    .updateMany(
+      { user_id: userId, role },
+      { $set: { role: "buyer", updated_at: new Date() } },
+      session ? { session } : {},
+    );
+}
+
+async function audit(
+  actorId: string,
+  action: string,
+  targetId: string,
+  note: string | null,
+  session?: ClientSession,
+) {
+  await col.adminAudit().insertOne(
+    {
+      _id: newId(),
+      actor_id: actorId,
+      action,
+      target_type: "user",
+      target_id: targetId,
+      note,
+      created_at: new Date(),
+    },
+    session ? { session } : {},
+  );
+}
+
+const isBannedNow = (doc: Record<string, unknown>) => {
+  if (doc["banned"] !== true) return false;
+  const exp = doc["banExpires"];
+  return !(exp instanceof Date) || exp.getTime() > Date.now();
+};
+
+/**
+ * Gives an existing Buyer account the Admin or Moderator role, by its registered e-mail
+ * address. The account must exist (no new identity is ever created), have a confirmed
+ * address and no ban. A Moderator can be made an Admin; nothing else is changed by it.
+ */
+export async function assignStaffRole(
+  actorId: string,
+  rawEmail: string,
+  role: StaffRole,
+): Promise<{ user_id: string }> {
+  const email = rawEmail.trim().toLowerCase();
+  const user = (await col.users().findOne({ email } as never)) as Record<string, unknown> | null;
+  if (!user)
+    throw new HttpError(
+      404,
+      "No CampusCart account uses this e-mail address. Ask the person to sign up as a buyer first.",
+      "NO_BUYER_ACCOUNT",
+    );
+  const userId = String(user["_id"]);
+  if (user["emailVerified"] !== true)
+    throw new HttpError(
+      400,
+      "This account hasn't confirmed its e-mail address yet. Only confirmed accounts can get administrative access.",
+    );
+  if (isBannedNow(user)) throw new HttpError(400, "This account is banned. Lift the ban first.");
+  const current = user["role"] === "admin" || user["role"] === "moderator" ? user["role"] : null;
+  if (current === role)
+    throw new HttpError(
+      409,
+      `This account is already ${role === "admin" ? "an Admin" : "a Moderator"}.`,
+    );
+  if (current === "admin")
+    throw new HttpError(409, "This account is an Admin. Admins can't be changed to Moderators.");
+
+  const now = new Date();
+  const session = getClient().startSession();
+  try {
+    await session.withTransaction(async () => {
+      if (current === "moderator") {
+        await col.staffRoles().updateOne(
+          { active_key: userId },
+          {
+            $set: {
+              status: "replaced",
+              ended_at: now,
+              ended_by: actorId,
+              end_note: "Made an Admin",
+              updated_at: now,
+            },
+            $unset: { active_key: "" },
+          },
+          { session },
+        );
+      }
+      const doc: StaffRoleDoc = {
+        _id: newId(),
+        user_id: userId,
+        email,
+        role,
+        status: "active",
+        active_key: userId,
+        assigned_by: actorId,
+        assigned_at: now,
+        ended_at: null,
+        ended_by: null,
+        end_note: null,
+        profile: null,
+        profile_completed_at: null,
+        updated_at: now,
+      };
+      await col.staffRoles().insertOne(doc, { session });
+      await col
+        .users()
+        .updateOne(
+          { _id: userKey(userId) } as never,
+          { $set: { role, updatedAt: now } },
+          { session },
+        );
+      await audit(
+        actorId,
+        role === "admin" ? "staff_add_admin" : "staff_add_moderator",
+        userId,
+        email,
+        session,
+      );
+    });
+  } catch (err) {
+    if ((err as { code?: number }).code === 11000)
+      throw new HttpError(409, "This account already has an administrative role.");
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+  return { user_id: userId };
+}
+
+/** Ends an active role: marks its record (or writes one for a role from before records). */
+async function endRole(
+  userId: string,
+  role: StaffRole,
+  status: "removed" | "resigned",
+  actorId: string,
+  note: string | null,
+  session: ClientSession,
+) {
+  const now = new Date();
+  const ended = await col.staffRoles().updateOne(
+    { active_key: userId },
+    {
+      $set: { status, ended_at: now, ended_by: actorId, end_note: note, updated_at: now },
+      $unset: { active_key: "" },
+    },
+    { session },
+  );
+  if (ended.matchedCount === 0) {
+    const user = (await col
+      .users()
+      .findOne({ _id: userKey(userId) } as never, { session })) as Record<string, unknown> | null;
+    await col.staffRoles().insertOne(
+      {
+        _id: newId(),
+        user_id: userId,
+        email: String(user?.["email"] ?? ""),
+        role,
+        status,
+        assigned_by: "system:before-role-history",
+        assigned_at: null,
+        ended_at: now,
+        ended_by: actorId,
+        end_note: note,
+        profile: null,
+        profile_completed_at: null,
+        updated_at: now,
+      },
+      { session },
+    );
+  }
+  // Only this role is taken away, and only if the account still has it.
+  await col
+    .users()
+    .updateOne(
+      { _id: userKey(userId), role } as never,
+      { $set: { role: "user", updatedAt: now } },
+      { session },
+    );
+  await resetSessions(userId, role, session);
+}
+
+/**
+ * An Admin removes a Moderator. Admins can never be removed by anyone: an Admin only
+ * stops being one by resigning.
+ */
+export async function removeModerator(actorId: string, targetId: string, note: string | null) {
+  if (actorId === targetId) throw new HttpError(400, "Use “Resign” to give up your own role.");
+  const role = await staffRoleOf(targetId);
+  if (role === "admin")
+    throw new HttpError(403, "Admins can't remove other Admins.", "ADMIN_NOT_REMOVABLE");
+  if (role !== "moderator") throw new HttpError(404, "This account isn't a Moderator.");
+  const session = getClient().startSession();
+  try {
+    await session.withTransaction(async () => {
+      await endRole(targetId, "moderator", "removed", actorId, note, session);
+      await audit(actorId, "staff_remove_moderator", targetId, note, session);
+    });
+  } finally {
+    await session.endSession();
+  }
+}
+
+/**
+ * Gives up one's own Admin or Moderator role. The last active Admin can't resign (the
+ * platform always keeps one), and neither can an address listed in ADMIN_EMAILS, which
+ * would be made an Admin again on its next visit.
+ */
+export async function resignStaffRole(userId: string): Promise<StaffRole> {
+  const role = await staffRoleOf(userId);
+  if (!role) throw new HttpError(404, "You don't have an administrative role.");
+  if (role === "admin") {
+    const user = (await col.users().findOne({ _id: userKey(userId) } as never, {
+      projection: { email: 1 },
+    })) as Record<string, unknown> | null;
+    const email = String(user?.["email"] ?? "").toLowerCase();
+    if (email && adminEmails().includes(email))
+      throw new HttpError(
+        409,
+        "Your address is listed in ADMIN_EMAILS, so you would become an Admin again on your next visit. Remove it from ADMIN_EMAILS (Vercel → Environment Variables) first.",
+      );
+  }
+  const session = getClient().startSession();
+  try {
+    await session.withTransaction(async () => {
+      if (role === "admin") {
+        // Every Admin resignation writes this one document, so two Admins resigning at
+        // once conflict and one retries (and then sees the other's resignation).
+        await col
+          .siteConfig()
+          .updateOne(
+            { _id: "admin_resign_lock" },
+            { $inc: { seq: 1 }, $set: { updated_at: new Date() } } as never,
+            { upsert: true, session },
+          );
+        const others = await col
+          .users()
+          .countDocuments({ role: "admin", _id: { $ne: userKey(userId) } } as never, { session });
+        if (others === 0)
+          throw new HttpError(
+            409,
+            "You're the only Admin. Add another Admin first, so CampusCart always has one.",
+            "LAST_ADMIN",
+          );
+      }
+      await endRole(userId, role, "resigned", userId, null, session);
+      await audit(
+        userId,
+        role === "admin" ? "staff_resign_admin" : "staff_resign_moderator",
+        userId,
+        null,
+        session,
+      );
+    });
+  } finally {
+    await session.endSession();
+  }
+  return role;
+}

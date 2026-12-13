@@ -7,10 +7,16 @@ import {
   PREOWNED_CATEGORIES,
   PREOWNED_CONDITION_LABELS,
   PREOWNED_CONDITIONS,
+  PREOWNED_PRICE_TYPE_LABELS,
+  PREOWNED_PRICE_TYPES,
   type PreOwnedCondition,
+  type PreOwnedPriceType,
   type PreOwnedListing,
 } from "@shared/types";
 import { checkCustomCategory } from "@shared/categories";
+import { toProductCategory } from "@shared/catalog";
+import { HierarchyPicker } from "@/components/common/HierarchyPicker";
+import { hierarchyProblem } from "@/lib/hierarchy";
 import { OtherCategoryField } from "@/components/common/OtherCategoryField";
 import { ImagesField, accent } from "@/components/modules/ModuleKit";
 import { Button } from "@/components/ui/button";
@@ -37,6 +43,12 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
   const [description, setDescription] = useState(existing?.description ?? "");
   const [category, setCategory] = useState(existing?.category ?? "");
   const [categoryOther, setCategoryOther] = useState(existing?.category_other ?? "");
+  const [hier, setHier] = useState({
+    subcategory: existing?.subcategory ?? "",
+    item_type: existing?.item_type ?? "",
+  });
+  const [priceType, setPriceType] = useState<PreOwnedPriceType>(existing?.price_type ?? "fixed");
+  const categorySlug = toProductCategory(category) ?? "";
   // Listings saved as "Other" before custom names existed may stay unnamed.
   const unnamedBefore = existing?.category === OTHER_PREOWNED_CATEGORY && !existing.category_other;
   const [price, setPrice] = useState(existing ? String(existing.price) : "");
@@ -55,6 +67,8 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
       const named = checkCustomCategory(categoryOther, LISTED_PREOWNED);
       if ("error" in named) return void toast.error(named.error);
     }
+    const h = hierarchyProblem(categorySlug, hier);
+    if (h) return void toast.error(h);
     if (images.length === 0) return void toast.error("Add at least one photo");
     const body = {
       university_slug: existing?.university_slug ?? marketplace,
@@ -62,6 +76,9 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
       description: description.trim(),
       category,
       category_other: category === OTHER_PREOWNED_CATEGORY ? categoryOther.trim() || null : null,
+      subcategory: hier.subcategory || null,
+      item_type: hier.item_type || null,
+      price_type: priceType,
       price: Number(price),
       original_price: original ? Number(original) : null,
       condition,
@@ -105,7 +122,10 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
           <select
             id="po-category"
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setHier({ subcategory: "", item_type: "" });
+            }}
             className={selectClass}
             required
           >
@@ -136,6 +156,13 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
             />
           )}
         </div>
+        <HierarchyPicker
+          className="sm:col-span-2"
+          idPrefix="po-cat"
+          category={categorySlug}
+          value={hier}
+          onChange={setHier}
+        />
         <fieldset className="space-y-1.5">
           <legend className="mb-1.5 text-sm font-medium">Condition</legend>
           <div className="grid grid-cols-4 gap-1.5">
@@ -169,6 +196,33 @@ export function PreOwnedForm({ existing }: { existing?: PreOwnedListing }) {
             required
           />
         </div>
+        <fieldset className="space-y-1.5 sm:col-span-2">
+          <legend className="mb-1.5 text-sm font-medium">Price type</legend>
+          <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Price type">
+            {PREOWNED_PRICE_TYPES.map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="radio"
+                aria-checked={priceType === t}
+                onClick={() => setPriceType(t)}
+                className={cn(
+                  "h-9 cursor-pointer rounded-[10px] border text-xs font-medium transition-colors",
+                  priceType === t
+                    ? cn(accent.preowned.soft, accent.preowned.text, accent.preowned.border)
+                    : "border-input bg-surface hover:bg-muted",
+                )}
+              >
+                {PREOWNED_PRICE_TYPE_LABELS[t]}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {priceType === "negotiable"
+              ? "Buyers can message you to discuss the price. Your listed price stays as it is."
+              : "Buyers pay the listed price."}
+          </p>
+        </fieldset>
         <div className="space-y-1.5">
           <Label htmlFor="po-original">Original price (৳, optional)</Label>
           <Input

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { SwitchAccount } from "@/components/layout/SwitchAccount";
 import { authClient } from "@/lib/authClient";
 import { useSellerAccount, useSignedUrl } from "@/lib/seller";
 import { useAuth } from "@/lib/auth";
@@ -166,6 +167,7 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
           )}
         </Link>
       ))}
+      <SwitchAccount />
       <button
         type="button"
         onClick={signOut}

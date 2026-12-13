@@ -5,7 +5,7 @@
  * own price, stock and optional SKU. Products without variants keep working unchanged.
  */
 
-export const VARIANT_KINDS = ["size", "volume", "color", "custom"] as const;
+export const VARIANT_KINDS = ["size", "volume", "color", "custom", "weight"] as const;
 export type VariantKind = (typeof VARIANT_KINDS)[number];
 
 /** One option dimension, e.g. { name: "Size", kind: "size", values: ["M", "L"] }. */
@@ -25,6 +25,8 @@ export interface ProductVariant {
   sku?: string | null;
   /** Volume products: the numeric amount and unit, stored separately. */
   volume?: { amount: number; unit: string } | null;
+  /** Cotton-weight products: the cotton in kilograms this variant's price is for. */
+  weight?: { kg: number } | null;
 }
 
 export interface SizeChartColumn {
@@ -75,6 +77,27 @@ const COLOR: DimensionTemplate = {
   suggestions: ["Black", "White", "Navy", "Grey", "Red", "Blue", "Green", "Maroon"],
 };
 const CLOTH_SIZE: DimensionTemplate = { name: "Size", kind: "size", suggestions: STANDARD_SIZES };
+
+/**
+ * Cotton-filled items (mattress, pillow, bolster…) priced by the cotton in them: one
+ * "Cotton weight" option in kilograms, and every weight has its own price. Offered only
+ * for the item types in COTTON_WEIGHT_ITEMS (shared/categoryTree.ts).
+ */
+export const COTTON_TYPE = "cotton";
+export const COTTON_WEIGHT_OPTION = "Cotton weight";
+export const MIN_COTTON_KG = 0.1;
+export const MAX_COTTON_KG = 100;
+
+/** "2 kg" / "2.5kg" / "2" → { kg }; null when it isn't a weight in range. */
+export function parseWeight(value: string): { kg: number } | null {
+  const m = /^\s*(\d+(?:\.\d{1,2})?)\s*(kg|kgs|kilo|kilos)?\s*$/i.exec(value);
+  if (!m) return null;
+  const kg = Number(m[1]);
+  if (!(kg >= MIN_COTTON_KG) || kg > MAX_COTTON_KG) return null;
+  return { kg };
+}
+
+export const formatWeight = (w: { kg: number }) => `${w.kg} kg`;
 
 /** Smart fields per product type. Types refine an existing category; they are not new categories. */
 export const PRODUCT_TYPES: ProductTypeTemplate[] = [
@@ -141,6 +164,17 @@ export const PRODUCT_TYPES: ProductTypeTemplate[] = [
     ],
     sizeChart: { columns: [{ label: "Foot length", unit: "cm" }] },
   },
+  {
+    id: COTTON_TYPE,
+    label: "Cotton-filled (priced by weight)",
+    dimensions: [
+      {
+        name: COTTON_WEIGHT_OPTION,
+        kind: "weight",
+        suggestions: ["1 kg", "2 kg", "3 kg", "4 kg", "5 kg", "6 kg", "8 kg", "10 kg"],
+      },
+    ],
+  },
   { id: "attar", label: "Attar", dimensions: [{ name: "Volume", kind: "volume" }] },
   { id: "perfume", label: "Perfume", dimensions: [{ name: "Volume", kind: "volume" }] },
   {
@@ -179,11 +213,15 @@ export const formatVolume = (v: { amount: number; unit: string }) =>
 
 /** Human label of a variant in dimension order, e.g. "M / Black". */
 export function variantLabel(
-  dimensions: Pick<VariantDimension, "name">[],
+  dimensions: (Pick<VariantDimension, "name"> & { kind?: VariantKind })[],
   options: Record<string, string>,
 ): string {
   return dimensions
-    .map((d) => options[d.name])
+    .map((d) => {
+      const v = options[d.name];
+      // A bare "3 kg" says little in a cart: weights keep their option name.
+      return v && d.kind === "weight" ? `${d.name}: ${v}` : v;
+    })
     .filter(Boolean)
     .join(" / ");
 }

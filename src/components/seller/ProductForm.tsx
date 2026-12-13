@@ -26,7 +26,10 @@ import {
   type VariantState,
 } from "@/components/seller/VariantEditor";
 import { ACCOUNT_TYPE_LABEL, WALLETS, WALLET_LABEL } from "@shared/sellerPayments";
-import { productTypeById } from "@shared/variants";
+import { COTTON_TYPE, productTypeById } from "@shared/variants";
+import { allowsCottonWeight } from "@shared/categoryTree";
+import { HierarchyPicker } from "@/components/common/HierarchyPicker";
+import { hierarchyProblem } from "@/lib/hierarchy";
 import {
   LISTED_PRODUCT_CATEGORIES,
   OTHER_PRODUCT_CATEGORY,
@@ -34,6 +37,13 @@ import {
 } from "@shared/catalog";
 import { checkCustomCategory } from "@shared/categories";
 import { OtherCategoryField } from "@/components/common/OtherCategoryField";
+
+/** The lowest cotton-weight price, for a product priced by weight. */
+function cottonFrom(v: { product_type: string; variants: { price: number | null }[] }) {
+  if (v.product_type !== COTTON_TYPE) return null;
+  const prices = v.variants.map((x) => x.price).filter((p): p is number => p != null);
+  return prices.length ? Math.min(...prices) : null;
+}
 
 const STEPS = ["Basics", "Options", "Price & stock", "Publish"] as const;
 const MAX_IMAGES = 6;
@@ -47,6 +57,7 @@ const SHORT_CATEGORY: Record<string, string> = {
   hostel: "Hostel",
   sports: "Sports",
   services: "Services",
+  "home-living": "Home",
   others: "Others",
 };
 
@@ -95,6 +106,10 @@ function Wizard({
   const [name, setName] = useState(product?.name ?? "");
   const [category, setCategory] = useState(() => initialCategory(product).category);
   const [categoryOther, setCategoryOther] = useState(() => initialCategory(product).other);
+  const [hier, setHier] = useState({
+    subcategory: product?.subcategory ?? "",
+    item_type: product?.item_type ?? "",
+  });
   const otherInput = useRef<HTMLInputElement>(null);
   const [price, setPrice] = useState(product ? String(product.price) : "");
   const [originalPrice, setOriginalPrice] = useState(
@@ -128,11 +143,19 @@ function Wizard({
         const named = checkCustomCategory(categoryOther, LISTED_PRODUCT_CATEGORIES);
         if ("error" in named) return named.error;
       }
+      const h = hierarchyProblem(category, hier);
+      if (h) return h;
       if (price.trim() === "" || !(Number(price) >= 0)) return "Enter a price.";
       if (originalPrice.trim() && !(Number(originalPrice) > Number(price)))
         return "The “was” price must be higher than the price.";
     }
     if (at === 1) {
+      if (
+        hasOptions &&
+        variants.typeId === COTTON_TYPE &&
+        !allowsCottonWeight(category, hier.item_type)
+      )
+        return "Pricing by cotton weight is for cotton-filled Home & Living items (mattresses, pillows, quilts…).";
       if (hasOptions === null) return "Choose whether it comes in different options.";
       if (hasOptions) {
         if (variants.dims.length === 0) return "Add at least one option, or choose “No, just one”.";
@@ -214,7 +237,10 @@ function Wizard({
         name: name.trim(),
         category,
         category_other: category === OTHER_PRODUCT_CATEGORY ? categoryOther.trim() : null,
-        price: Number(price),
+        subcategory: hier.subcategory || null,
+        item_type: hier.item_type || null,
+        // Priced by cotton weight: the listing shows "from" the lightest weight's price.
+        price: cottonFrom(v) ?? Number(price),
         original_price: originalPrice.trim() ? Number(originalPrice) : null,
         condition,
         description: description.trim(),
@@ -400,6 +426,7 @@ function Wizard({
                     aria-checked={category === c.slug}
                     aria-label={c.name}
                     onClick={() => {
+                      if (c.slug !== category) setHier({ subcategory: "", item_type: "" });
                       setCategory(c.slug);
                       if (c.slug === OTHER_PRODUCT_CATEGORY)
                         requestAnimationFrame(() => otherInput.current?.focus());
@@ -416,6 +443,13 @@ function Wizard({
                   </button>
                 ))}
               </div>
+              <HierarchyPicker
+                className="wiz-rise mt-3"
+                idPrefix="p-cat"
+                category={category}
+                value={hier}
+                onChange={setHier}
+              />
               {category === OTHER_PRODUCT_CATEGORY && (
                 <OtherCategoryField
                   className="mt-3"
@@ -486,7 +520,11 @@ function Wizard({
             </div>
             {hasOptions && (
               <div className="wiz-rise">
-                <OptionsEditor value={variants} onChange={setVariants} />
+                <OptionsEditor
+                  value={variants}
+                  onChange={setVariants}
+                  allowCotton={allowsCottonWeight(category, hier.item_type)}
+                />
               </div>
             )}
           </div>

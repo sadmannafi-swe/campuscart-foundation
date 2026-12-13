@@ -32,7 +32,7 @@ import {
   parse,
   requireUser,
 } from "../lib/http";
-import { notifyNewOrder, notifyStatusChange } from "../lib/notify";
+import { notifyNewOrder, notifySameDay, notifyStatusChange } from "../lib/notify";
 import {
   FULFILLMENT_METHODS,
   pickupOffered,
@@ -41,6 +41,7 @@ import {
   type DeliveryQuote,
 } from "../../shared/delivery";
 import { processEmailOutbox } from "../lib/outbox";
+import { orderPromise } from "../../shared/deliveryTime";
 import { logError } from "../lib/log";
 
 export const ordersRouter = Router();
@@ -124,6 +125,7 @@ ordersRouter.post("/orders/payment-options", async (req, res) => {
       products.filter((p) => p.store_id === st._id),
     ),
     delivery: { zones: storeZones(st.delivery), pickup: pickupOffered(st.delivery) },
+    delivery_time: st.delivery_time ?? null,
   }));
   res.json(out);
 });
@@ -327,6 +329,12 @@ ordersRouter.post("/orders", async (req, res) => {
           subtotal,
           shipping_fee: shipping,
           total,
+          delivery_promise: orderPromise(store.delivery_time, {
+            at: now,
+            method: quote?.method ?? "delivery",
+            zone: quote?.zone_key ?? null,
+            productIds: items.map((i) => i.product_id).filter((id): id is string => !!id),
+          }),
           ...(quote
             ? {
                 fulfillment: {
@@ -459,6 +467,72 @@ ordersRouter.post("/orders/:id/cancel", async (req, res) => {
   await restockOrder(order);
   await notifyStatusChange(order, "cancelled");
   res.json(orderToApi(order));
+});
+
+/**
+ * Same-day delivery for an order that didn't qualify by itself (e.g. placed after the
+ * cutoff): one side asks, the other confirms or declines, after talking it over in the
+ * order's chat. Never automatic; only on delivery orders still in progress.
+ */
+ordersRouter.post("/orders/:id/same-day", async (req, res) => {
+  const u = me(req);
+  const body = parse(
+    z.object({
+      action: z.enum(["request", "confirm", "decline"]),
+      note: z.string().trim().max(200).optional(),
+    }),
+    req.body,
+  );
+  const order = await col.orders().findOne({ _id: String(req.params["id"] ?? "") });
+  const role =
+    order?.buyer_id === u.id ? "buyer" : order?.seller_user_id === u.id ? "seller" : null;
+  if (!order || !role) throw new HttpError(404, "Order not found");
+  if (order.status !== "confirmed")
+    throw new HttpError(409, "Same-day delivery can only be arranged for orders in progress.");
+  if (order.fulfillment?.method === "pickup")
+    throw new HttpError(409, "This order is collected at the pickup point.");
+  if (order.delivery_promise?.same_day)
+    throw new HttpError(409, "This order already qualifies for same-day delivery.");
+  const current = order.same_day ?? null;
+  const now = new Date();
+  const other = role === "buyer" ? "seller" : "buyer";
+  let next: NonNullable<OrderDoc["same_day"]>;
+  if (body.action === "request") {
+    if (current?.status === "requested")
+      throw new HttpError(409, "Same-day delivery has already been requested.");
+    if (current?.status === "confirmed")
+      throw new HttpError(409, "Same-day delivery is already confirmed.");
+    next = {
+      status: "requested",
+      requested_by: role,
+      requested_at: now,
+      answered_at: null,
+      note: body.note || null,
+    };
+  } else {
+    if (current?.status !== "requested")
+      throw new HttpError(409, "There is no same-day request to answer.");
+    if (current.requested_by === role)
+      throw new HttpError(403, "The other side of the order answers your request.");
+    next = {
+      ...current,
+      status: body.action === "confirm" ? "confirmed" : "declined",
+      answered_at: now,
+    };
+  }
+  // Only changes the arrangement it read: two answers at once can't both win.
+  const updated = await col.orders().findOneAndUpdate(
+    {
+      _id: order._id,
+      status: "confirmed",
+      ...(current ? { "same_day.status": current.status } : { same_day: { $exists: false } }),
+    },
+    { $set: { same_day: next, updated_at: now } },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new HttpError(409, "The order changed meanwhile. Reload and try again.");
+  await notifySameDay(updated, other, body.action);
+  res.json(orderToApi(updated));
 });
 
 const reviewSchema = z.object({

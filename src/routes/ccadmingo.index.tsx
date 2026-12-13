@@ -17,6 +17,8 @@ import { CampusModeration } from "@/components/admin/CampusModeration";
 import { EventManager } from "@/components/admin/EventManager";
 import { PopularSearchesManager } from "@/components/admin/PopularSearchesManager";
 import { AdminGate } from "@/components/admin/AdminGate";
+import { ConsoleAccount } from "@/components/admin/ConsoleAccount";
+import { useStaffRole } from "@/lib/roles";
 import { RefundButton } from "@/components/admin/RefundButton";
 import { formatPrice } from "@/lib/format";
 import { orderStatusMeta, shortOrderId } from "@/lib/orders";
@@ -67,6 +69,7 @@ function AdminPage() {
 }
 
 function AdminConsole() {
+  const role = useStaffRole();
   const [tab, setTab] = useState<StoreStatus>("pending");
   const queryClient = useQueryClient();
   const { data: universities = [] } = useUniversities();
@@ -139,18 +142,34 @@ function AdminConsole() {
           </span>
           <span className="text-sm font-medium text-primary">Open →</span>
         </Link>
-        <Link
-          to="/ccadmingo/payments"
-          className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
-        >
-          <span>
-            <span className="block text-sm font-semibold">Payment Management</span>
-            <span className="block text-xs text-muted-foreground">
-              Platform fees, featured promotions, bKash/Nagad verification
+        {role === "admin" && (
+          <Link
+            to="/ccadmingo/payments"
+            className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+          >
+            <span>
+              <span className="block text-sm font-semibold">Payment Management</span>
+              <span className="block text-xs text-muted-foreground">
+                Platform fees, featured promotions, bKash/Nagad verification
+              </span>
             </span>
-          </span>
-          <span className="text-sm font-medium text-primary">Open →</span>
-        </Link>
+            <span className="text-sm font-medium text-primary">Open →</span>
+          </Link>
+        )}
+        {role === "admin" && (
+          <Link
+            to="/ccadmingo/roles"
+            className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
+          >
+            <span>
+              <span className="block text-sm font-semibold">Administrative Roles</span>
+              <span className="block text-xs text-muted-foreground">
+                Admins, Moderators and Sellers: add, remove and review
+              </span>
+            </span>
+            <span className="text-sm font-medium text-primary">Open →</span>
+          </Link>
+        )}
         <Link
           to="/ccadmingo/users"
           className="card-surface mb-3 flex items-center justify-between gap-3 p-4 transition-shadow hover:shadow-[var(--shadow-card-hover)]"
@@ -158,7 +177,9 @@ function AdminConsole() {
           <span>
             <span className="block text-sm font-semibold">Users</span>
             <span className="block text-xs text-muted-foreground">
-              Search accounts, ban or lift bans, manage admins
+              {role === "admin"
+                ? "Search accounts, ban or lift bans, manage admins"
+                : "Search accounts, ban or lift bans"}
             </span>
           </span>
           <span className="text-sm font-medium text-primary">Open →</span>
@@ -194,6 +215,7 @@ function AdminConsole() {
           </span>
           <span className="text-sm font-medium text-primary">Open →</span>
         </Link>
+        <ConsoleAccount />
         <EventManager />
         <PopularSearchesManager />
 
@@ -284,7 +306,9 @@ function AdminConsole() {
                         minute: "2-digit",
                       })}
                     />
-                    <Detail label="Student ID (admin only)" value={studentId ?? "—"} />
+                    {role === "admin" && (
+                      <Detail label="Student ID (admin only)" value={studentId ?? "—"} />
+                    )}
                     <Detail label="Department" value={seller?.department ?? "—"} />
                     <Detail label="Batch" value={seller?.batch ?? "—"} />
                   </dl>
@@ -317,14 +341,16 @@ function AdminConsole() {
                     </p>
                   )}
 
-                  <div className="mt-3">
-                    <p className="text-xs text-muted-foreground">Student ID photo (admin only)</p>
-                    {hasStudentIdImage ? (
-                      <StudentIdPhoto storeId={store.id} />
-                    ) : (
-                      <p className="text-xs font-semibold">Not submitted</p>
-                    )}
-                  </div>
+                  {role === "admin" && (
+                    <div className="mt-3">
+                      <p className="text-xs text-muted-foreground">Student ID photo (admin only)</p>
+                      {hasStudentIdImage ? (
+                        <StudentIdPhoto storeId={store.id} />
+                      ) : (
+                        <p className="text-xs font-semibold">Not submitted</p>
+                      )}
+                    </div>
+                  )}
 
                   <div className="mt-3 flex flex-wrap gap-2">
                     {store.status !== "approved" && (

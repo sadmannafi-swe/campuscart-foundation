@@ -11,7 +11,7 @@ import { errorHandler, STATIC_CDN_CACHE } from "./lib/http";
 import { UNIVERSITIES } from "../shared/universities";
 import { processEmailOutbox } from "./lib/outbox";
 import { accountRouter } from "./routes/account";
-import { adminRouter } from "./routes/admin";
+import { adminAccessRouter, adminRouter } from "./routes/admin";
 import { adminUsersRouter } from "./routes/adminUsers";
 import { adminProductsRouter } from "./routes/adminProducts";
 import { adminComplaintsRouter } from "./routes/adminComplaints";
@@ -28,6 +28,7 @@ import { reportsRouter } from "./routes/reports";
 import { searchRouter } from "./routes/search";
 import { adminPaymentsRouter, sellerPaymentsRouter } from "./routes/payments";
 import { followsRouter } from "./routes/follows";
+import { adminRolesRouter, rolesRouter } from "./routes/roles";
 import { sitemap, sitemapPart } from "./routes/sitemap";
 import { seoPagesRouter } from "./routes/seoPages";
 import { runBillingSweep } from "./lib/billing";
@@ -178,6 +179,8 @@ export function createApp() {
   app.use("/api", bashaRouter);
   app.use("/api", reportsRouter);
   app.use("/api", complaintsRouter);
+  app.use("/api/admin/access", adminAccessRouter);
+  app.use("/api/admin/roles", adminRolesRouter);
   app.use("/api/admin/payments", adminPaymentsRouter);
   app.use("/api/admin/users", adminUsersRouter);
   app.use("/api/admin/products", adminProductsRouter);
@@ -189,6 +192,7 @@ export function createApp() {
   app.use("/api/seller", sellerRouter);
   app.use("/api", ordersRouter);
   app.use("/api", chatRouter);
+  app.use("/api", rolesRouter);
   app.use("/api", accountRouter);
 
   app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));

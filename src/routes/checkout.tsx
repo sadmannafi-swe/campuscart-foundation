@@ -23,6 +23,7 @@ import {
 import { variantLabel } from "@shared/variants";
 import { TRX_ID, WALLET_NUMBER, cashoutQuote, normalizeTrxId } from "@shared/sellerPayments";
 import { commonZones } from "@shared/delivery";
+import { CheckoutDeliveryTimes } from "@/components/commerce/CheckoutDeliveryTimes";
 import { CheckoutDelivery } from "@/components/commerce/CheckoutDelivery";
 import {
   chargeText,
@@ -402,6 +403,13 @@ function CheckoutPage() {
                 value={fulfillment}
                 onChange={setDelivery}
                 zoneCharges={zoneCharges}
+              />
+
+              <CheckoutDeliveryTimes
+                stores={storeOpts.filter((o): o is NonNullable<typeof o> => !!o)}
+                items={orderable}
+                method={fulfillment.method}
+                zone={fulfillment.method === "delivery" ? fulfillment.zone || null : null}
               />
 
               <CheckoutPayment

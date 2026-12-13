@@ -38,6 +38,8 @@ export function liveProductFromApi(row: PublicProduct, now = Date.now()): Produc
     name: row.name,
     categorySlug: row.category,
     categoryOther: row.category_other ?? undefined,
+    subcategory: row.subcategory ?? undefined,
+    itemType: row.item_type ?? undefined,
     storeId: row.store_id,
     storeName: row.store_name,
     image: thumbUrl(image, 800) ?? undefined,
@@ -117,6 +119,10 @@ export function catalogParams(
   if (q) p.set("q", q);
   const cats = [...new Set([...(f.cats ?? []), ...(f.category ? [f.category] : [])])];
   if (cats.length) p.set("cats", cats.join(","));
+  if (cats.length === 1 && f.sub) {
+    p.set("sub", f.sub);
+    if (f.item) p.set("item", f.item);
+  }
   if (f.stores?.length) p.set("stores", f.stores.join(","));
   if (f.min !== undefined) p.set("min", String(f.min));
   if (f.max !== undefined) p.set("max", String(f.max));

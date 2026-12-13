@@ -63,7 +63,8 @@ export async function isAdmin(userId: string): Promise<boolean> {
   const doc = await col.users().findOne({ _id: userKey(userId) } as never, {
     projection: { role: 1 },
   });
-  return doc?.["role"] === "admin";
+  // Moderators review hidden listings too (the moderation queue is theirs as well).
+  return doc?.["role"] === "admin" || doc?.["role"] === "moderator";
 }
 
 /** Literal text match: user input never becomes a regular expression. */

@@ -12,7 +12,17 @@ import {
 import { getAuth } from "../lib/auth";
 import { auditFor, logAdmin } from "../lib/adminAudit";
 import { col } from "../lib/db";
-import { adminEmails, badRequest, HttpError, me, notFound, parse, requireAdmin } from "../lib/http";
+import {
+  adminEmails,
+  badRequest,
+  HttpError,
+  me,
+  notFound,
+  parse,
+  requireAdmin,
+  requireStaff,
+} from "../lib/http";
+import { assignStaffRole, removeModerator } from "../lib/staff";
 
 /**
  * User management for admins: search, ban / unban and role changes. Better Auth's
@@ -20,7 +30,7 @@ import { adminEmails, badRequest, HttpError, me, notFound, parse, requireAdmin }
  * checked against the rules below and written to the admin audit log.
  */
 export const adminUsersRouter = Router();
-adminUsersRouter.use(requireAdmin);
+adminUsersRouter.use(requireStaff);
 
 export const USERS_PAGE_SIZE = 25;
 const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
@@ -38,6 +48,9 @@ const LIST_PROJECTION = {
   banExpires: 1,
   createdAt: 1,
 } as const;
+
+const staffRoleIn = (d: Document): "admin" | "moderator" | null =>
+  d["role"] === "admin" || d["role"] === "moderator" ? d["role"] : null;
 
 const isBannedNow = (d: Document) => {
   if (d["banned"] !== true) return false;
@@ -79,7 +92,7 @@ function toRow(d: Document, stores: Map<string, StoreRef>): AdminUserRow {
     name: String(d["name"] ?? ""),
     email,
     email_verified: d["emailVerified"] === true,
-    role: d["role"] === "admin" ? "admin" : "user",
+    role: staffRoleIn(d) ?? "user",
     banned,
     ban_reason: banned ? String(d["banReason"] ?? "") || null : null,
     ban_expires: banned && until instanceof Date ? until.toISOString() : null,
@@ -105,7 +118,7 @@ adminUsersRouter.get("/", async (req, res) => {
   const query = parse(
     z.object({
       q: z.string().trim().max(100).optional(),
-      role: z.enum(["admin", "user"]).optional(),
+      role: z.enum(["admin", "moderator", "user"]).optional(),
       status: z.enum(["active", "banned"]).optional(),
       page: z.coerce.number().int().min(1).max(10_000).default(1),
     }),
@@ -120,7 +133,8 @@ adminUsersRouter.get("/", async (req, res) => {
     and.push({ $or: or });
   }
   if (query.role === "admin") and.push({ role: "admin" });
-  if (query.role === "user") and.push({ role: { $ne: "admin" } });
+  if (query.role === "moderator") and.push({ role: "moderator" });
+  if (query.role === "user") and.push({ role: { $nin: ["admin", "moderator"] } });
   if (query.status === "banned")
     and.push({
       banned: true,
@@ -201,8 +215,8 @@ adminUsersRouter.post("/:id/ban", async (req, res) => {
   );
   if (id === me(req).id) throw badRequest("You can't ban your own account.");
   const doc = await findUser(id);
-  if (doc["role"] === "admin")
-    throw new HttpError(409, "Admins can't be banned. Remove the admin role first.");
+  if (staffRoleIn(doc))
+    throw new HttpError(409, "Admins and Moderators can't be banned. Their role has to end first.");
   const banExpires = body.duration_days
     ? new Date(Date.now() + body.duration_days * 24 * 60 * 60 * 1000)
     : null;
@@ -234,35 +248,30 @@ adminUsersRouter.post("/:id/unban", async (req, res) => {
 });
 
 /**
- * Make an account an admin, or remove the role. Never your own role (no accidental
- * lock-out); new admins need a confirmed e-mail and no ban; an address listed in
- * ADMIN_EMAILS would be promoted again on its next visit, so it's refused here.
+ * Legacy role switch on the Users page, now routed through the Administrative Roles
+ * rules: making someone an Admin attaches the role to their existing account (with the
+ * same checks as the roles page), "user" can only take the Moderator role away, and
+ * no Admin can ever remove another Admin (an Admin stops being one only by resigning).
  */
-adminUsersRouter.post("/:id/role", async (req, res) => {
+adminUsersRouter.post("/:id/role", requireAdmin, async (req, res) => {
   const id = String(req.params["id"]);
-  const { role } = parse(z.object({ role: z.enum(["admin", "user"]) }), req.body);
+  const { role } = parse(z.object({ role: z.enum(["admin", "moderator", "user"]) }), req.body);
   if (id === me(req).id) throw badRequest("You can't change your own role.");
   const doc = await findUser(id);
-  const current = doc["role"] === "admin" ? "admin" : "user";
-  if (current === role) return res.json(toRow(doc, await storesByUser([id])));
+  const current = staffRoleIn(doc);
+  if (current === role || (role === "user" && !current))
+    return res.json(toRow(doc, await storesByUser([id])));
 
-  if (role === "admin") {
-    if (doc["emailVerified"] !== true)
-      throw badRequest("Only accounts with a confirmed e-mail address can become admins.");
-    if (isBannedNow(doc)) throw badRequest("Lift the ban before making this account an admin.");
-  } else {
-    const email = String(doc["email"] ?? "").toLowerCase();
-    if (email && adminEmails().includes(email))
+  if (role === "user") {
+    if (current === "admin")
       throw new HttpError(
-        409,
-        "This address is listed in ADMIN_EMAILS, so it would become an admin again on its next visit. Remove it from ADMIN_EMAILS (Vercel → Environment Variables) first.",
+        403,
+        "Admins can't remove other Admins. An Admin stops being one only by resigning.",
+        "ADMIN_NOT_REMOVABLE",
       );
-    const others = await col.users().countDocuments({ role: "admin", _id: { $ne: doc["_id"] } });
-    if (others === 0) throw new HttpError(409, "CampusCart needs at least one admin.");
+    await removeModerator(me(req).id, id, null);
+  } else {
+    await assignStaffRole(me(req).id, String(doc["email"] ?? ""), role);
   }
-
-  const ctx = await authContext();
-  await ctx.internalAdapter.updateUser(id, { role });
-  await logAdmin(req, role === "admin" ? "user_role_admin" : "user_role_user", "user", id);
   return res.json(await rowFor(id));
 });

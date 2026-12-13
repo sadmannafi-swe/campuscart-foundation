@@ -47,6 +47,7 @@ import { Route as CcadmingoAnalyticsRouteImport } from './routes/ccadmingo_.anal
 import { Route as CcadmingoComplaintsRouteImport } from './routes/ccadmingo_.complaints'
 import { Route as CcadmingoPaymentsRouteImport } from './routes/ccadmingo_.payments'
 import { Route as CcadmingoProductsRouteImport } from './routes/ccadmingo_.products'
+import { Route as CcadmingoRolesRouteImport } from './routes/ccadmingo_.roles'
 import { Route as CcadmingoUsersRouteImport } from './routes/ccadmingo_.users'
 import { Route as ChatConversationIdRouteImport } from './routes/chat_.$conversationId'
 import { Route as EventsEventIdRouteImport } from './routes/events.$eventId'
@@ -275,6 +276,11 @@ const CcadmingoPaymentsRoute = CcadmingoPaymentsRouteImport.update({
 const CcadmingoProductsRoute = CcadmingoProductsRouteImport.update({
   id: '/ccadmingo_/products',
   path: '/ccadmingo/products',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcadmingoRolesRoute = CcadmingoRolesRouteImport.update({
+  id: '/ccadmingo_/roles',
+  path: '/ccadmingo/roles',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CcadmingoUsersRoute = CcadmingoUsersRouteImport.update({
@@ -517,6 +523,7 @@ export interface FileRoutesByFullPath {
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo/products': typeof CcadmingoProductsRoute
+  '/ccadmingo/roles': typeof CcadmingoRolesRoute
   '/ccadmingo/users': typeof CcadmingoUsersRoute
   '/chat/$conversationId': typeof ChatConversationIdRoute
   '/events/$eventId': typeof EventsEventIdRoute
@@ -596,6 +603,7 @@ export interface FileRoutesByTo {
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo/products': typeof CcadmingoProductsRoute
+  '/ccadmingo/roles': typeof CcadmingoRolesRoute
   '/ccadmingo/users': typeof CcadmingoUsersRoute
   '/chat/$conversationId': typeof ChatConversationIdRoute
   '/events/$eventId': typeof EventsEventIdRoute
@@ -675,6 +683,7 @@ export interface FileRoutesById {
   '/ccadmingo_/complaints': typeof CcadmingoComplaintsRoute
   '/ccadmingo_/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo_/products': typeof CcadmingoProductsRoute
+  '/ccadmingo_/roles': typeof CcadmingoRolesRoute
   '/ccadmingo_/users': typeof CcadmingoUsersRoute
   '/chat_/$conversationId': typeof ChatConversationIdRoute
   '/events/$eventId': typeof EventsEventIdRoute
@@ -756,6 +765,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/complaints'
     | '/ccadmingo/payments'
     | '/ccadmingo/products'
+    | '/ccadmingo/roles'
     | '/ccadmingo/users'
     | '/chat/$conversationId'
     | '/events/$eventId'
@@ -835,6 +845,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/complaints'
     | '/ccadmingo/payments'
     | '/ccadmingo/products'
+    | '/ccadmingo/roles'
     | '/ccadmingo/users'
     | '/chat/$conversationId'
     | '/events/$eventId'
@@ -913,6 +924,7 @@ export interface FileRouteTypes {
     | '/ccadmingo_/complaints'
     | '/ccadmingo_/payments'
     | '/ccadmingo_/products'
+    | '/ccadmingo_/roles'
     | '/ccadmingo_/users'
     | '/chat_/$conversationId'
     | '/events/$eventId'
@@ -992,6 +1004,7 @@ export interface RootRouteChildren {
   CcadmingoComplaintsRoute: typeof CcadmingoComplaintsRoute
   CcadmingoPaymentsRoute: typeof CcadmingoPaymentsRoute
   CcadmingoProductsRoute: typeof CcadmingoProductsRoute
+  CcadmingoRolesRoute: typeof CcadmingoRolesRoute
   CcadmingoUsersRoute: typeof CcadmingoUsersRoute
   ChatConversationIdRoute: typeof ChatConversationIdRoute
   EventsEventIdRoute: typeof EventsEventIdRoute
@@ -1286,6 +1299,13 @@ declare module '@tanstack/react-router' {
       path: '/ccadmingo/products'
       fullPath: '/ccadmingo/products'
       preLoaderRoute: typeof CcadmingoProductsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/roles': {
+      id: '/ccadmingo_/roles'
+      path: '/ccadmingo/roles'
+      fullPath: '/ccadmingo/roles'
+      preLoaderRoute: typeof CcadmingoRolesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/ccadmingo_/users': {
@@ -1652,6 +1672,7 @@ const rootRouteChildren: RootRouteChildren = {
   CcadmingoComplaintsRoute: CcadmingoComplaintsRoute,
   CcadmingoPaymentsRoute: CcadmingoPaymentsRoute,
   CcadmingoProductsRoute: CcadmingoProductsRoute,
+  CcadmingoRolesRoute: CcadmingoRolesRoute,
   CcadmingoUsersRoute: CcadmingoUsersRoute,
   ChatConversationIdRoute: ChatConversationIdRoute,
   EventsEventIdRoute: EventsEventIdRoute,

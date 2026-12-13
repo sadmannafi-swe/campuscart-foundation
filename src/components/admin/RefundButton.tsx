@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useStaffRole } from "@/lib/roles";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HandCoins, Loader2 } from "lucide-react";
@@ -45,7 +46,12 @@ const when = (iso: string) =>
  * the money), or correct an earlier entry. Buyer and seller are notified; the notes and
  * history stay with the admins.
  */
-export function RefundButton({ orderId, className }: { orderId: string; className?: string }) {
+/** Recording refunds is for Admins only (the API refuses Moderators too). */
+export function RefundButton(props: { orderId: string; className?: string }) {
+  return useStaffRole() === "admin" ? <AdminRefundButton {...props} /> : null;
+}
+
+function AdminRefundButton({ orderId, className }: { orderId: string; className?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>

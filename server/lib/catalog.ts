@@ -31,6 +31,7 @@ import {
   type SearchHit,
 } from "./search";
 import { parseSearch, textScore, TEXT_MATCH_MIN } from "../../shared/search";
+import { hierarchyWords } from "../../shared/categoryTree";
 
 // ---- Query parsing (pure) -----------------------------------------------------------
 
@@ -67,6 +68,9 @@ export interface CatalogQuery {
   q?: string | undefined;
   /** Category slugs (any of). */
   cats: string[];
+  /** Subcategory and item type within the one category in `cats` (Home & Living). */
+  sub?: string | undefined;
+  item?: string | undefined;
   /** Store ids (any of). */
   stores: string[];
   min?: number | undefined;
@@ -92,6 +96,8 @@ export function parseCatalogQuery(query: Record<string, unknown>): CatalogQuery 
   return {
     q: strParam(query["q"]),
     cats: listParam(query["cats"], CATEGORY_RE, 10),
+    sub: listParam(query["sub"], CATEGORY_RE, 1)[0],
+    item: listParam(query["item"], CATEGORY_RE, 1)[0],
     stores: listParam(query["stores"], UUID_RE, 20),
     min: priceParam(query["min"]),
     max: priceParam(query["max"]),
@@ -138,6 +144,11 @@ export function catalogFilter(
   const filter: Record<string, unknown> = listingBase(university, storeIds);
   const and: Record<string, unknown>[] = [];
   if (q.cats.length) filter["category"] = { $in: q.cats };
+  // A subcategory belongs to one category: it narrows only a one-category query.
+  if (q.cats.length === 1 && q.sub) {
+    filter["subcategory"] = q.sub;
+    if (q.item) filter["item_type"] = q.item;
+  }
   if (q.min !== undefined || q.max !== undefined) {
     filter["price"] = {
       ...(q.min !== undefined ? { $gte: q.min } : {}),
@@ -393,8 +404,13 @@ async function relevancePage(
 }
 
 /** Category words a listing is found by: its slug, display name and the seller's own name. */
-const categoryWords = (slug: string, custom: string | null | undefined) =>
-  `${slug} ${productCategoryName(slug) ?? ""} ${custom ?? ""}`;
+const categoryWords = (
+  slug: string,
+  custom: string | null | undefined,
+  sub?: string | null,
+  item?: string | null,
+) =>
+  `${slug} ${productCategoryName(slug) ?? ""} ${custom ?? ""} ${hierarchyWords(slug, sub, item)}`;
 
 const searchKey = (university: string) => `products:${university}`;
 
@@ -420,6 +436,8 @@ export function searchMarketplace(
           name: 1,
           category: 1,
           category_other: 1,
+          subcategory: 1,
+          item_type: 1,
           // Only the start of a description is searched: read no more of it.
           description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
           store_id: 1,
@@ -432,7 +450,7 @@ export function searchMarketplace(
     return docs.map((d) => ({
       id: d._id,
       name: d.name ?? "",
-      category: categoryWords(d.category ?? "", d.category_other),
+      category: categoryWords(d.category ?? "", d.category_other, d.subcategory, d.item_type),
       description: d.description ?? "",
       storeName: stores.get(d.store_id)?.name ?? "",
       createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,

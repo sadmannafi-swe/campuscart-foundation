@@ -18,7 +18,17 @@ import {
 } from "../../shared/popularSearches";
 import { assertOwnImageUrl, signedPrivateUrl, signUpload } from "../lib/cloudinary";
 import { col, toApi, type EventDoc } from "../lib/db";
-import { badRequest, me, newId, notFound, parse, requireAdmin } from "../lib/http";
+import {
+  badRequest,
+  me,
+  newId,
+  notFound,
+  parse,
+  requireAdmin,
+  requireStaff,
+  requireStaffAnyProfile,
+  staffProfileRequired,
+} from "../lib/http";
 import { adminAnalytics } from "../lib/analytics";
 import { ANALYTICS_RANGES } from "../../shared/analytics";
 import { marketplaceProducts } from "../lib/catalog";
@@ -30,11 +40,26 @@ import { configStatus, dbStatus } from "../lib/health";
 import { logAdmin } from "../lib/adminAudit";
 import { NOT_HIDDEN } from "../lib/productVisibility";
 
+/**
+ * GET /api/admin/access, on its own router: it answers before the administrative
+ * profile is completed, so the console can show the mandatory profile form instead of
+ * a dead end. Everything else under /api/admin needs the completed profile.
+ */
+export const adminAccessRouter = Router();
+adminAccessRouter.use(requireStaffAnyProfile);
+adminAccessRouter.get("/", async (req, res) => {
+  res.set("cache-control", "no-store").json({
+    isAdmin: true,
+    role: req.staffRole ?? "admin",
+    profile_required: await staffProfileRequired(me(req).id),
+  });
+});
+
 export const adminRouter = Router();
-adminRouter.use(requireAdmin);
+adminRouter.use(requireStaff);
 
 /** The latest admin actions, newest first. */
-adminRouter.get("/audit", async (req, res) => {
+adminRouter.get("/audit", requireAdmin, async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query["limit"]) || 100, 1), 500);
   const rows = await col.adminAudit().find().sort({ created_at: -1 }).limit(limit).toArray();
   res.json(rows.map((r) => toApi(r)));
@@ -46,17 +71,15 @@ adminRouter.get("/analytics", async (req, res) => {
   res.json(await adminAnalytics(range));
 });
 
-adminRouter.get("/access", (_req, res) => {
-  res.json({ isAdmin: true });
-});
-
 /** Database and integration status as yes/no flags (never values). */
-adminRouter.get("/health", async (_req, res) => {
+adminRouter.get("/health", requireAdmin, async (_req, res) => {
   const db = await dbStatus();
   res.set("cache-control", "no-store").json({ ok: db === "ok", db, ...configStatus() });
 });
 
-adminRouter.get("/applications", async (_req, res) => {
+adminRouter.get("/applications", async (req, res) => {
+  // Student IDs are private to the owner and Admins: Moderators review stores without them.
+  const showIds = req.staffRole === "admin";
   const stores = await col.stores().find().sort({ created_at: -1 }).limit(1000).toArray();
   const sellerIds = [...new Set(stores.map((s) => s.seller_id))];
   const [sellers, identities] = await Promise.all([
@@ -75,8 +98,8 @@ adminRouter.get("/applications", async (_req, res) => {
     return {
       store: toApi(store),
       seller: seller ? toApi(seller) : null,
-      studentId: identity?.student_id ?? null,
-      hasStudentIdImage: Boolean(identity?.student_id_image),
+      studentId: showIds ? (identity?.student_id ?? null) : null,
+      hasStudentIdImage: showIds && Boolean(identity?.student_id_image),
       logoUrl: store.logo_path,
       universityName: universityBySlug(store.university_slug)?.name ?? null,
     } as AdminApplication;
@@ -88,7 +111,7 @@ adminRouter.get("/applications", async (_req, res) => {
  * One applicant's student ID photo, signed when an admin asks to see it (and
  * logged), instead of a signed link for every applicant in the list.
  */
-adminRouter.get("/applications/:storeId/student-id-photo", async (req, res) => {
+adminRouter.get("/applications/:storeId/student-id-photo", requireAdmin, async (req, res) => {
   const store = await col.stores().findOne({ _id: String(req.params["storeId"] ?? "") });
   if (!store) throw notFound("Store not found");
   const identity = await col.sellerIdentities().findOne({ _id: store.seller_id });

@@ -7,6 +7,7 @@ import {
   PenTool,
   Shapes,
   Shirt,
+  Sofa,
   Sparkles,
   Tag,
   type LucideIcon,
@@ -23,6 +24,7 @@ const icons: Record<string, LucideIcon> = {
   Dumbbell,
   Sparkles,
   Shapes,
+  Sofa,
 };
 
 export function CategoryIcon({ name, className }: { name: string; className?: string }) {

@@ -83,6 +83,8 @@ export interface StorePaymentOptions {
     zones: import("./delivery").DeliveryZoneOption[];
     pickup: boolean;
   };
+  /** Guaranteed delivery days, delay notice and same-day delivery, when the store set them. */
+  delivery_time?: import("./deliveryTime").DeliveryTimeSettings | null;
 }
 
 export type PaymentStatus = "cod" | "pending_verification" | "verified" | "rejected";

@@ -24,7 +24,9 @@ export async function accountDeletionBlocker(userId: string): Promise<string | n
   const _id = ObjectId.isValid(userId) ? new ObjectId(userId) : userId;
   const user = await col.users().findOne({ _id } as never, { projection: { role: 1 } });
   if (user?.["role"] === "admin")
-    return "Admin accounts can't be deleted here. Ask another admin to remove your admin role first.";
+    return "Admin accounts can't be deleted here. Resign from your Admin role first (Admin console → Administrative Roles).";
+  if (user?.["role"] === "moderator")
+    return "Moderator accounts can't be deleted here. Resign from your Moderator role first.";
   if (await col.sellers().findOne({ user_id: userId }, { projection: { _id: 1 } }))
     return "This account has a seller store. Contact CampusCart support to close the store before deleting your account.";
   const open = await col

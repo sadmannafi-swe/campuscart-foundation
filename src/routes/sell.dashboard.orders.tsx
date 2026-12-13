@@ -1,4 +1,5 @@
 import { OrderFulfillment, OrderTotals } from "@/components/commerce/OrderFulfillment";
+import { OrderSameDay } from "@/components/commerce/OrderSameDay";
 import { ComplaintButton } from "@/components/complaints/ComplaintButton";
 import { OrderPaymentInfo } from "@/components/commerce/OrderPaymentInfo";
 import { useEffect, useState } from "react";
@@ -194,6 +195,7 @@ function SellerOrders() {
                     <dt className="text-muted-foreground">Delivery</dt>
                     <dd>
                       <OrderFulfillment order={order} />
+                      <OrderSameDay order={order} as="seller" />
                     </dd>
                   </div>
                   {order.note && (

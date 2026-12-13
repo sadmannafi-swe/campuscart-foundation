@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
+  COTTON_TYPE,
   CUSTOM_VARIANT_SUGGESTIONS,
   MAX_DIMENSIONS,
   MAX_STOCK,
@@ -11,7 +12,9 @@ import {
   PRODUCT_TYPES,
   VOLUME_UNITS,
   formatVolume,
+  formatWeight,
   parseVolume,
+  parseWeight,
   productTypeById,
   type ProductVariant,
   type SizeChart,
@@ -113,7 +116,10 @@ export function variantPayload(s: VariantState): VariantPayload | string {
     const stock = Number(row?.stock ?? "");
     if (!row || row.stock.trim() === "" || !Number.isInteger(stock) || stock < 0)
       return `Enter the stock for ${label} (0 or more).`;
-    const price = s.pricing === "same" || row.price.trim() === "" ? null : Number(row.price);
+    const cotton = s.typeId === COTTON_TYPE;
+    const price =
+      !cotton && (s.pricing === "same" || row.price.trim() === "") ? null : Number(row.price);
+    if (cotton && !(price !== null && price > 0)) return `Set a price for ${label} of cotton.`;
     if (price !== null && !(price >= 0)) return `The price for ${label} isn't valid.`;
     variants.push({
       id: row.id,
@@ -132,7 +138,7 @@ export function variantPayload(s: VariantState): VariantPayload | string {
   }
   return {
     product_type: s.typeId,
-    variant_pricing: s.pricing,
+    variant_pricing: s.typeId === COTTON_TYPE ? "per_variant" : s.pricing,
     variant_options: dims,
     variants,
     size_chart: chart,
@@ -204,10 +210,15 @@ function Chip({
 export function OptionsEditor({
   value: s,
   onChange,
+  allowCotton = false,
 }: {
   value: VariantState;
   onChange: (next: VariantState) => void;
+  /** Cotton-weight pricing is offered only for cotton-filled Home & Living items. */
+  allowCotton?: boolean;
 }) {
+  const cotton = s.typeId === COTTON_TYPE;
+  const types = PRODUCT_TYPES.filter((t) => t.id !== COTTON_TYPE || allowCotton || cotton);
   const template = productTypeById(s.typeId);
   const setDims = (dims: VariantDimension[]) => onChange({ ...s, dims });
   const setDim = (i: number, d: Partial<VariantDimension>) =>
@@ -224,6 +235,8 @@ export function OptionsEditor({
       typeId,
       dims: t.dimensions.map((d) => ({ name: d.name, kind: d.kind, values: [] })),
       chart: t.sizeChart ? s.chart : null,
+      // Each cotton weight has its own price.
+      pricing: typeId === COTTON_TYPE ? "per_variant" : s.pricing,
     });
   }
 
@@ -232,7 +245,7 @@ export function OptionsEditor({
       <div>
         <p className="mb-2 text-sm font-semibold">What is it?</p>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Product type">
-          {PRODUCT_TYPES.map((t) => (
+          {types.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -259,11 +272,17 @@ export function OptionsEditor({
           dim={d}
           suggestions={template.dimensions.find((t) => t.name === d.name)?.suggestions ?? []}
           onChange={(patch) => setDim(i, patch)}
-          onRemove={() => setDims(s.dims.filter((_, j) => j !== i))}
+          onRemove={cotton ? null : () => setDims(s.dims.filter((_, j) => j !== i))}
         />
       ))}
 
-      {s.dims.length < MAX_DIMENSIONS && (
+      {cotton && (
+        <p className="rounded-xl bg-primary-soft p-3 text-xs text-primary">
+          Pick the cotton weights you sell (kg). You set a separate price for each weight in the
+          next step, and buyers see the price change as they choose a weight.
+        </p>
+      )}
+      {!cotton && s.dims.length < MAX_DIMENSIONS && (
         <AddOption
           existing={s.dims.map((d) => d.name.toLowerCase())}
           onAdd={(name, kind) => setDims([...s.dims, { name, kind, values: [] }])}
@@ -284,12 +303,13 @@ function DimensionChips({
   dim: VariantDimension;
   suggestions: readonly string[];
   onChange: (patch: Partial<VariantDimension>) => void;
-  onRemove: () => void;
+  onRemove: (() => void) | null;
 }) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const [unit, setUnit] = useState<string>("ml");
   const isVolume = dim.kind === "volume";
+  const isWeight = dim.kind === "weight";
   const has = (v: string) => dim.values.some((x) => x.toLowerCase() === v.toLowerCase());
   const toggle = (v: string) =>
     onChange({
@@ -311,6 +331,11 @@ function DimensionChips({
       if (!parsed) return;
       v = formatVolume(parsed);
     }
+    if (isWeight) {
+      const parsed = parseWeight(v);
+      if (!parsed) return;
+      v = formatWeight(parsed);
+    }
     if (!has(v)) onChange({ values: [...dim.values, v] });
     setDraft("");
   }
@@ -326,14 +351,16 @@ function DimensionChips({
         <span className="text-[11px] text-muted-foreground">
           {dim.values.length ? `${dim.values.length} selected` : "tap the ones you have"}
         </span>
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label={`Remove ${dim.name}`}
-          className="ml-auto grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive"
-        >
-          <Trash2 className="size-4" aria-hidden="true" />
-        </button>
+        {onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            aria-label={`Remove ${dim.name}`}
+            className="ml-auto grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-destructive"
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         {pool.map((v) => (
@@ -351,7 +378,7 @@ function DimensionChips({
         {!adding && (
           <Chip dashed onClick={() => setAdding(true)} label={`Add another ${dim.name}`}>
             <Plus className="size-3.5" aria-hidden="true" />
-            {isVolume ? "Add volume" : "Other"}
+            {isVolume ? "Add volume" : isWeight ? "Add weight" : "Other"}
           </Chip>
         )}
       </div>
@@ -360,10 +387,16 @@ function DimensionChips({
           <Input
             autoComplete="off"
             autoFocus
-            aria-label={isVolume ? "Volume amount" : `New ${dim.name}`}
+            aria-label={isVolume ? "Volume amount" : isWeight ? "Weight in kg" : `New ${dim.name}`}
             value={draft}
-            inputMode={isVolume ? "decimal" : "text"}
-            placeholder={isVolume ? "Amount, e.g. 6" : `Type a ${dim.name.toLowerCase()}`}
+            inputMode={isVolume || isWeight ? "decimal" : "text"}
+            placeholder={
+              isVolume
+                ? "Amount, e.g. 6"
+                : isWeight
+                  ? "Kilograms, e.g. 2.5"
+                  : `Type a ${dim.name.toLowerCase()}`
+            }
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -548,7 +581,8 @@ export function PriceStockEditor({
   const [fill, setFill] = useState("");
   const template = productTypeById(s.typeId);
   const combos = combinations(s.dims);
-  const perVariant = s.pricing === "per_variant";
+  const cotton = s.typeId === COTTON_TYPE;
+  const perVariant = cotton || s.pricing === "per_variant";
   const empty: RowState = { price: "", stock: "", sku: "" };
   const setRow = (k: string, row: RowState) => onChange({ ...s, rows: { ...s.rows, [k]: row } });
   const fillAll = () => {
@@ -563,45 +597,51 @@ export function PriceStockEditor({
 
   return (
     <div className="space-y-4">
-      <div>
-        <p className="mb-2 text-sm font-semibold">Price for each variant</p>
-        <div
-          role="radiogroup"
-          aria-label="Variant pricing"
-          className="relative grid grid-cols-2 rounded-xl bg-muted p-1"
-        >
-          <span
-            aria-hidden="true"
-            className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-surface shadow-sm transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)]"
-            style={{ transform: perVariant ? "translateX(100%)" : "none" }}
-          />
-          {(
-            [
-              ["same", `Same price for all${basePrice ? ` · ৳${basePrice}` : ""}`],
-              ["per_variant", "Different price per variant"],
-            ] as const
-          ).map(([v, text]) => (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={s.pricing === v}
-              onClick={() => onChange({ ...s, pricing: v })}
-              className={cn(
-                "relative z-10 rounded-lg px-2 py-2 text-xs font-semibold transition-colors",
-                s.pricing === v ? "text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
-        <p className="mt-1.5 text-[11px] text-muted-foreground">
-          {perVariant
-            ? `An empty price uses the product price${basePrice ? ` (৳${basePrice})` : ""}.`
-            : "Every variant sells at the product price."}
+      {cotton ? (
+        <p className="rounded-xl bg-primary-soft p-3 text-xs text-primary">
+          Set the price of each cotton weight. Buyers pay the price of the weight they choose.
         </p>
-      </div>
+      ) : (
+        <div>
+          <p className="mb-2 text-sm font-semibold">Price for each variant</p>
+          <div
+            role="radiogroup"
+            aria-label="Variant pricing"
+            className="relative grid grid-cols-2 rounded-xl bg-muted p-1"
+          >
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-lg bg-surface shadow-sm transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)]"
+              style={{ transform: perVariant ? "translateX(100%)" : "none" }}
+            />
+            {(
+              [
+                ["same", `Same price for all${basePrice ? ` · ৳${basePrice}` : ""}`],
+                ["per_variant", "Different price per variant"],
+              ] as const
+            ).map(([v, text]) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={s.pricing === v}
+                onClick={() => onChange({ ...s, pricing: v })}
+                className={cn(
+                  "relative z-10 rounded-lg px-2 py-2 text-xs font-semibold transition-colors",
+                  s.pricing === v ? "text-foreground" : "text-muted-foreground",
+                )}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
+            {perVariant
+              ? `An empty price uses the product price${basePrice ? ` (৳${basePrice})` : ""}.`
+              : "Every variant sells at the product price."}
+          </p>
+        </div>
+      )}
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-semibold">

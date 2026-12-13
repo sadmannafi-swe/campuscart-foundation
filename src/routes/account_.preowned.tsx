@@ -13,6 +13,7 @@ import {
   formatDay,
 } from "@/components/modules/ModuleKit";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiDelete, apiPatch } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -99,6 +100,9 @@ function MyPreOwned() {
 function MyRow({ l }: { l: PreOwnedListing }) {
   const refresh = useRefreshModules();
   const [busy, setBusy] = useState(false);
+  // Negotiable items: the seller records the agreed price when marking them sold.
+  const [agreeing, setAgreeing] = useState(false);
+  const [agreed, setAgreed] = useState(String(l.price));
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true);
     try {
@@ -121,7 +125,15 @@ function MyRow({ l }: { l: PreOwnedListing }) {
         <img src={l.images[0]} alt="" className="size-16 shrink-0 rounded-[12px] object-cover" />
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium">{l.title}</span>
-          <span className="block text-sm tabular-nums">{formatPrice(l.price)}</span>
+          <span className="block text-sm tabular-nums">
+            {formatPrice(l.price)}
+            {l.status === "sold" && l.sold_price != null && l.sold_price !== l.price && (
+              <span className="text-xs text-muted-foreground">
+                {" "}
+                · sold for {formatPrice(l.sold_price)}
+              </span>
+            )}
+          </span>
           <span className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
             <StatusPill status={l.status} />
             {l.moderation === "hidden" && <StatusPill status="hidden" tone="bad" />}
@@ -134,15 +146,19 @@ function MyRow({ l }: { l: PreOwnedListing }) {
           size="sm"
           variant="outline"
           disabled={busy}
-          onClick={() =>
-            act(
+          onClick={() => {
+            if (l.status !== "sold" && l.price_type === "negotiable") {
+              setAgreed(String(l.price));
+              return setAgreeing(true);
+            }
+            void act(
               () =>
                 apiPatch(`/preowned/${l.id}/status`, {
                   status: l.status === "sold" ? "available" : "sold",
                 }),
               l.status === "sold" ? "Marked available" : "Marked as sold",
-            )
-          }
+            );
+          }}
         >
           {l.status === "sold" ? "Mark available" : "Mark sold"}
         </Button>
@@ -165,6 +181,45 @@ function MyRow({ l }: { l: PreOwnedListing }) {
           <Trash2 />
         </Button>
       </div>
+      {agreeing && (
+        <form
+          className="flex w-full flex-wrap items-end gap-2 rounded-[12px] bg-muted/60 p-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const price = Number(agreed);
+            if (!(price >= 0) || agreed.trim() === "")
+              return void toast.error("Enter the price you agreed on.");
+            if (price > l.price)
+              return void toast.error("The agreed price can't be more than the listed price.");
+            void act(
+              () => apiPatch(`/preowned/${l.id}/status`, { status: "sold", sold_price: price }),
+              "Marked as sold",
+            ).then(() => setAgreeing(false));
+          }}
+        >
+          <label className="min-w-40 flex-1 space-y-1 text-xs text-muted-foreground">
+            Final agreed price (৳)
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={l.price}
+              value={agreed}
+              onChange={(e) => setAgreed(e.target.value)}
+              autoFocus
+            />
+          </label>
+          <Button type="submit" size="sm" disabled={busy}>
+            Confirm sold
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAgreeing(false)}>
+            Cancel
+          </Button>
+          <p className="w-full text-[11px] text-muted-foreground">
+            Your listed price ({formatPrice(l.price)}) stays on record.
+          </p>
+        </form>
+      )}
     </li>
   );
 }

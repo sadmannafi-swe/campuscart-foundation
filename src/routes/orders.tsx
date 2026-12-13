@@ -1,4 +1,5 @@
 import { OrderFulfillment, OrderTotals } from "@/components/commerce/OrderFulfillment";
+import { OrderSameDay } from "@/components/commerce/OrderSameDay";
 import { OrderPaymentInfo } from "@/components/commerce/OrderPaymentInfo";
 import { useEffect } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -177,6 +178,7 @@ function OrdersPage() {
                   </ul>
                   <div className="mt-3 space-y-1 border-t border-border pt-3 text-xs">
                     <OrderFulfillment order={order} />
+                    <OrderSameDay order={order} as="buyer" />
                     <OrderTotals order={order} />
                     {order.refunded_amount > 0 && (
                       <div className="flex justify-between">

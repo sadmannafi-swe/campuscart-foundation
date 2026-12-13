@@ -166,7 +166,7 @@ describe.skipIf(!MONGO)("admin surface", () => {
     const mounted = [...appSource.matchAll(/app\.use\("(\/api\/admin[^"]*)",\s*(\w+)\)/g)].map(
       (m) => `${m[1]} ${m[2]}`,
     );
-    const { requireAdmin } = await import("./lib/http");
+    const { requireAdmin, requireStaff, requireStaffAnyProfile } = await import("./lib/http");
     const routers = {
       adminPaymentsRouter: (await import("./routes/payments")).adminPaymentsRouter,
       adminUsersRouter: (await import("./routes/adminUsers")).adminUsersRouter,
@@ -174,6 +174,8 @@ describe.skipIf(!MONGO)("admin surface", () => {
       adminComplaintsRouter: (await import("./routes/adminComplaints")).adminComplaintsRouter,
       adminRefundsRouter: (await import("./routes/adminRefunds")).adminRefundsRouter,
       adminRouter: (await import("./routes/admin")).adminRouter,
+      adminAccessRouter: (await import("./routes/admin")).adminAccessRouter,
+      adminRolesRouter: (await import("./routes/roles")).adminRolesRouter,
     };
     expect(mounted.map((m) => m.split(" ")[1]).sort()).toEqual(Object.keys(routers).sort());
 
@@ -182,10 +184,12 @@ describe.skipIf(!MONGO)("admin surface", () => {
     for (const entry of mounted) {
       const [mount, name] = entry.split(" ") as [string, keyof typeof routers];
       const stack = (routers[name] as unknown as { stack: Layer[] }).stack;
-      // requireAdmin runs before anything else the router does.
-      expect(stack[0]?.handle, name).toBe(requireAdmin);
+      // An admin guard (Admins, or Admins and Moderators) runs before anything else.
+      expect([requireAdmin, requireStaff, requireStaffAnyProfile], name).toContain(
+        stack[0]?.handle,
+      );
       for (const layer of stack.slice(1)) {
-        expect(layer.route, `${name}: only routes after requireAdmin`).toBeDefined();
+        expect(layer.route, `${name}: only routes after the guard`).toBeDefined();
         const path = layer.route!.path.replace(/:(\w+)/g, "00000000-0000-4000-8000-000000000000");
         expect(path, `${name} ${layer.route!.path}`).not.toMatch(/[*{}]/);
         for (const method of Object.keys(layer.route!.methods).filter((m) => m !== "_all"))

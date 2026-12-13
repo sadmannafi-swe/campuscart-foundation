@@ -157,7 +157,11 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       .db(dbName)
       .collection("user")
       .updateOne({ email: "admin@diu.edu.bd" }, { $set: { emailVerified: true } });
-    expect((await adminAgent.get("/api/admin/access")).body).toEqual({ isAdmin: true });
+    expect((await adminAgent.get("/api/admin/access")).body).toEqual({
+      isAdmin: true,
+      role: "admin",
+      profile_required: false,
+    });
     const apps = await adminAgent.get("/api/admin/applications");
     expect(apps.body).toHaveLength(2);
     expect(apps.body[0].studentId).toBe("221-15-0001");

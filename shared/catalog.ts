@@ -16,6 +16,7 @@ export const PRODUCT_CATEGORY_NAMES: Readonly<Record<string, string>> = {
   hostel: "Hostel Essentials",
   sports: "Sports & Fitness",
   services: "Student Services",
+  "home-living": "Home & Living",
   [OTHER_PRODUCT_CATEGORY]: "Others",
 };
 

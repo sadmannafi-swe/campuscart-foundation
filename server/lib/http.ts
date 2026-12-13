@@ -6,6 +6,7 @@ import { getAuth } from "./auth";
 import { isUniversitySlug } from "../../shared/universities";
 import { col } from "./db";
 import { logError } from "./log";
+import type { StaffRole } from "../../shared/roles";
 
 export class HttpError extends Error {
   constructor(
@@ -37,11 +38,16 @@ export interface SessionUser {
 declare module "express-serve-static-core" {
   interface Request {
     user?: SessionUser;
+    /** Set by requireStaffRole: the caller's administrative role. */
+    staffRole?: StaffRole;
   }
 }
 
 export interface AuthState {
   user: SessionUser;
+  /** Better Auth session id (the account type in use is kept per session). */
+  sessionId: string;
+  sessionExpiresAt: Date;
   /** When this sign-in happened (Better Auth never moves it on refresh). */
   signedInAt: Date;
 }
@@ -60,7 +66,14 @@ export function loadAuth(req: Request): Promise<AuthState | null> {
         query: { disableCookieCache: true },
       })
       .then((s) =>
-        s?.user ? { user: s.user as SessionUser, signedInAt: new Date(s.session.createdAt) } : null,
+        s?.user
+          ? {
+              user: s.user as SessionUser,
+              sessionId: String(s.session.id),
+              sessionExpiresAt: new Date(s.session.expiresAt),
+              signedInAt: new Date(s.session.createdAt),
+            }
+          : null,
       );
     authByRequest.set(req, pending);
   }
@@ -100,23 +113,20 @@ export function adminEmails(): string[] {
 export const ADMIN_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 /**
- * Admin = role "admin" in the database. E-mails listed in ADMIN_EMAILS are
- * promoted on first visit, but only once their e-mail address is verified.
+ * The administrative role of an account: "admin" or "moderator" from the database
+ * (never from the client), or null. E-mails listed in ADMIN_EMAILS are promoted to
+ * Admin on their first visit, but only once their e-mail address is verified.
  */
-export async function requireAdmin(req: Request, _res: Response, next: NextFunction) {
-  const auth = await loadAuth(req);
-  if (!auth) throw new HttpError(401, "Please log in to continue");
-  const user = auth.user;
-  req.user = user;
-  const _id = ObjectId.isValid(user.id) ? new ObjectId(user.id) : user.id;
+export async function staffRoleOf(userId: string): Promise<StaffRole | null> {
+  const _id = ObjectId.isValid(userId) ? new ObjectId(userId) : userId;
   const record = await col
     .users()
     .findOne({ _id } as never, { projection: { role: 1, email: 1, emailVerified: 1 } });
-  let isAdmin = record?.["role"] === "admin";
+  const role = record?.["role"];
+  if (role === "admin" || role === "moderator") return role;
   const email = String(record?.["email"] ?? "").toLowerCase();
-  if (!isAdmin && record?.["emailVerified"] === true && email && adminEmails().includes(email)) {
+  if (record?.["emailVerified"] === true && email && adminEmails().includes(email)) {
     await col.users().updateOne({ _id } as never, { $set: { role: "admin" } });
-    isAdmin = true;
     // Role changes are always audited, including this automatic one.
     await col
       .adminAudit()
@@ -125,21 +135,73 @@ export async function requireAdmin(req: Request, _res: Response, next: NextFunct
         actor_id: "system:ADMIN_EMAILS",
         action: "user_role_admin",
         target_type: "user",
-        target_id: user.id,
+        target_id: userId,
         note: "Promoted automatically: the address is listed in ADMIN_EMAILS",
         created_at: new Date(),
       })
       .catch((err: unknown) => logError("admin-audit", err, "write failed:"));
+    return "admin";
   }
-  if (!isAdmin) throw forbidden("Admin access only");
-  if (Date.now() - auth.signedInAt.getTime() > ADMIN_SESSION_MAX_AGE_MS)
-    throw new HttpError(
-      401,
-      "For security, please sign in again to use the admin console.",
-      "ADMIN_REAUTH_REQUIRED",
-    );
-  return next();
+  return null;
 }
+
+/**
+ * An Admin or Moderator given the role on the Administrative Roles page completes an
+ * administrative profile before the panel opens (roles from before that page had none).
+ */
+export async function staffProfileRequired(userId: string): Promise<boolean> {
+  const record = await col
+    .staffRoles()
+    .findOne({ active_key: userId }, { projection: { profile_completed_at: 1 } });
+  return !!record && !record.profile_completed_at;
+}
+
+interface StaffCheck {
+  /** Roles allowed through. */
+  roles: readonly StaffRole[];
+  /** Also require the administrative profile (default true). */
+  profile?: boolean;
+}
+
+/**
+ * Middleware for the administrative panel. Checks, on every request and from the
+ * database: a sign-in, an allowed role, a sign-in from the last 12 hours, and (unless
+ * `profile: false`) a completed administrative profile.
+ */
+export function requireStaffRole({ roles, profile = true }: StaffCheck) {
+  return async (req: Request, _res: Response, next: NextFunction) => {
+    const auth = await loadAuth(req);
+    if (!auth) throw new HttpError(401, "Please log in to continue");
+    req.user = auth.user;
+    const role = await staffRoleOf(auth.user.id);
+    if (!role) throw forbidden("Admin access only");
+    if (!roles.includes(role)) throw new HttpError(403, "Only Admins can do this.", "ADMIN_ONLY");
+    if (Date.now() - auth.signedInAt.getTime() > ADMIN_SESSION_MAX_AGE_MS)
+      throw new HttpError(
+        401,
+        "For security, please sign in again to use the admin console.",
+        "ADMIN_REAUTH_REQUIRED",
+      );
+    if (profile && (await staffProfileRequired(auth.user.id)))
+      throw new HttpError(
+        403,
+        "Complete your administrative profile first.",
+        "STAFF_PROFILE_REQUIRED",
+      );
+    req.staffRole = role;
+    return next();
+  };
+}
+
+/** Admins only (never Moderators). */
+export const requireAdmin = requireStaffRole({ roles: ["admin"] });
+/** Admins and Moderators: the normal administrative panel. */
+export const requireStaff = requireStaffRole({ roles: ["admin", "moderator"] });
+/** Admins and Moderators, before they've completed the administrative profile. */
+export const requireStaffAnyProfile = requireStaffRole({
+  roles: ["admin", "moderator"],
+  profile: false,
+});
 
 export function parse<T extends ZodTypeAny>(schema: T, value: unknown): z.infer<T> {
   return schema.parse(value);

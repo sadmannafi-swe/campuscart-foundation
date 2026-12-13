@@ -21,6 +21,18 @@ import {
   toProductCategory,
 } from "../../shared/catalog";
 import { customCategoryName } from "../lib/categories";
+import { allowsCottonWeight, checkHierarchy } from "../../shared/categoryTree";
+import {
+  addDays,
+  CUTOFF_RE,
+  DELAY_MESSAGE_MAX,
+  dhakaDate,
+  MAX_DELAY_DAYS,
+  MAX_DELIVERY_DAYS,
+  MIN_DELIVERY_DAYS,
+  type DeliveryTimeSettings,
+} from "../../shared/deliveryTime";
+import { COTTON_TYPE } from "../../shared/variants";
 import { forgetMarketplaceSearch } from "../lib/catalog";
 import { isValidEmail } from "../../shared/email/mime";
 import {
@@ -40,6 +52,7 @@ import {
   MAX_CUSTOM_ZONES,
   MAX_DELIVERY_CHARGE,
   normalizeZoneName,
+  storeZones,
   ZONE_NAME_MAX,
   type DeliverySettings,
 } from "../../shared/delivery";
@@ -307,6 +320,76 @@ const deliverySchema = z
     }
   });
 
+const deliveryTimeSchema = z.object({
+  max_days: z
+    .number()
+    .int("Use whole days.")
+    .min(MIN_DELIVERY_DAYS, `Delivery takes at least ${MIN_DELIVERY_DAYS} day.`)
+    .max(MAX_DELIVERY_DAYS, `Use at most ${MAX_DELIVERY_DAYS} days.`)
+    .nullable()
+    .optional(),
+  delay: z
+    .object({
+      message: z
+        .string()
+        .trim()
+        .min(5, "Say briefly why delivery is delayed.")
+        .max(DELAY_MESSAGE_MAX),
+      until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the last day of the delay."),
+    })
+    .nullable()
+    .optional(),
+  same_day: z
+    .object({
+      enabled: z.boolean(),
+      cutoff: z.string().regex(CUTOFF_RE, "Use a cutoff time like 15:00."),
+      zones: z.array(z.string().max(60)).max(60).default([]),
+      products: z.union([z.literal("all"), z.array(z.string().uuid()).max(200)]).default("all"),
+    })
+    .nullable()
+    .optional(),
+});
+
+/**
+ * The delivery time a store saves. A delay notice must end within MAX_DELAY_DAYS and
+ * not in the past; same-day zones must be zones the store delivers to, and same-day
+ * products must be the store's own.
+ */
+async function cleanDeliveryTime(
+  input: z.infer<typeof deliveryTimeSchema>,
+  store: StoreDoc,
+  delivery: DeliverySettings | null | undefined,
+): Promise<DeliveryTimeSettings> {
+  const before = store.delivery_time ?? {};
+  const out: DeliveryTimeSettings = {
+    max_days: input.max_days !== undefined ? input.max_days : (before.max_days ?? null),
+    delay: input.delay !== undefined ? input.delay : (before.delay ?? null),
+    same_day: input.same_day !== undefined ? input.same_day : (before.same_day ?? null),
+  };
+  if (input.delay) {
+    const today = dhakaDate(new Date());
+    if (input.delay.until < today) throw badRequest("The delay can't end in the past.");
+    if (input.delay.until > addDays(today, MAX_DELAY_DAYS))
+      throw badRequest(`A delay notice can run for at most ${MAX_DELAY_DAYS} days.`);
+  }
+  if (input.same_day) {
+    const offered = new Set(storeZones(delivery).map((z) => z.key));
+    const zones = [...new Set(input.same_day.zones)];
+    if (zones.some((z) => !offered.has(z)))
+      throw badRequest("Same-day zones must be zones you deliver to.");
+    let products: "all" | string[] = "all";
+    if (input.same_day.products !== "all") {
+      const ids = [...new Set(input.same_day.products)];
+      if (ids.length === 0) throw badRequest("Pick at least one product for same-day delivery.");
+      const own = await col.products().countDocuments({ _id: { $in: ids }, store_id: store._id });
+      if (own !== ids.length) throw badRequest("Same-day products must be your own products.");
+      products = ids;
+    }
+    out.same_day = { ...input.same_day, zones, products };
+  }
+  return out;
+}
+
 function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
   const fix = (s: { charge: number; free: boolean; active: boolean }) => ({
     charge: s.free ? 0 : s.charge,
@@ -404,6 +487,7 @@ sellerRouter.patch("/store", async (req, res) => {
       payment_methods: paymentMethodsSchema.optional(),
       contact_links: contactLinksSchema.optional(),
       delivery: deliverySchema.optional(),
+      delivery_time: deliveryTimeSchema.optional(),
     }),
     req.body,
   );
@@ -428,6 +512,12 @@ sellerRouter.patch("/store", async (req, res) => {
   if (body.contact_links !== undefined)
     set.contact_links = cleanContactLinks(body.contact_links, store.contact_links);
   if (body.delivery !== undefined) set.delivery = cleanDelivery(body.delivery);
+  if (body.delivery_time !== undefined)
+    set.delivery_time = await cleanDeliveryTime(
+      body.delivery_time,
+      store,
+      set.delivery !== undefined ? set.delivery : store.delivery,
+    );
   if (body.whatsapp !== undefined) set.whatsapp = body.whatsapp;
   if (body.payment_methods !== undefined)
     set.payment_methods = cleanPaymentMethods(body.payment_methods);
@@ -509,6 +599,9 @@ const productSchema = z
     category: productCategory,
     /** Required when the category is "others": the seller's own category name. */
     category_other: z.string().max(100).nullable().optional(),
+    /** Subcategory and item type (shared/categoryTree.ts): required for Home & Living. */
+    subcategory: z.string().max(60).nullable().optional(),
+    item_type: z.string().max(60).nullable().optional(),
     price: z.number().min(0).max(10_000_000),
     original_price: z.number().min(0).max(10_000_000).nullable().optional(),
     condition: z.enum(PRODUCT_CONDITIONS),
@@ -529,6 +622,29 @@ const VARIANT_KEYS = [
 ] as const;
 
 const roundMoney = (n: number) => Math.round(n * 100) / 100;
+
+/** The subcategory / item type a product keeps; 400 when they don't fit its category. */
+function productHierarchy(category: string, sub: unknown, item: unknown) {
+  const check = checkHierarchy(
+    category,
+    typeof sub === "string" ? sub : null,
+    typeof item === "string" ? item : null,
+  );
+  if ("error" in check) throw badRequest(check.error);
+  return check;
+}
+
+/** Weight pricing is for cotton-filled items only (never forced on anything else). */
+function checkCottonPricing(
+  productType: string | undefined,
+  category: string,
+  item: string | null,
+) {
+  if (productType === COTTON_TYPE && !allowsCottonWeight(category, item))
+    throw badRequest(
+      "Pricing by cotton weight is for cotton-filled items, e.g. a cotton mattress or pillow.",
+    );
+}
 
 /** An original price is optional, but when present it must exceed the selling price. */
 export function checkOriginalPrice(
@@ -556,6 +672,8 @@ sellerRouter.post("/products", async (req, res) => {
   const u = me(req);
   const store = await requireStore(u.id);
   const body = parse(productSchema, req.body);
+  const hierarchy = productHierarchy(body.category, body.subcategory, body.item_type);
+  checkCottonPricing(body.product_type, body.category, hierarchy.item_type);
   const now = new Date();
   const product: ProductDoc = {
     _id: newId(),
@@ -570,6 +688,7 @@ sellerRouter.post("/products", async (req, res) => {
       OTHER_PRODUCT_CATEGORY,
       LISTED_PRODUCT_CATEGORIES,
     ),
+    ...hierarchy,
     price: roundMoney(body.price),
     original_price: checkOriginalPrice(roundMoney(body.price), body.original_price),
     condition: body.condition,
@@ -609,7 +728,10 @@ sellerRouter.patch("/products/:id", async (req, res) => {
   const touchesVariants = VARIANT_KEYS.some((k) => body[k] !== undefined);
   // A category or its custom name alone is checked against the other one already saved.
   const oneCategoryField = (body.category === undefined) !== (body.category_other === undefined);
+  const touchesHierarchy =
+    body.category !== undefined || body.subcategory !== undefined || body.item_type !== undefined;
   const current =
+    touchesHierarchy ||
     body.price !== undefined ||
     body.original_price !== undefined ||
     touchesVariants ||
@@ -626,6 +748,18 @@ sellerRouter.patch("/products/:id", async (req, res) => {
       OTHER_PRODUCT_CATEGORY,
       LISTED_PRODUCT_CATEGORIES,
     );
+  }
+  if (touchesHierarchy || touchesVariants) {
+    if (!current) throw notFound("Product not found");
+    const category = body.category ?? current.category;
+    const h = productHierarchy(
+      category,
+      body.subcategory !== undefined ? body.subcategory : current.subcategory,
+      body.item_type !== undefined ? body.item_type : current.item_type,
+    );
+    set.subcategory = h.subcategory;
+    set.item_type = h.item_type;
+    checkCottonPricing(body.product_type ?? current.product_type, category, h.item_type);
   }
   if (touchesVariants && current) {
     const v = normalizeVariants(

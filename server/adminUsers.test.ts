@@ -194,25 +194,34 @@ describe.skipIf(!MONGO)("admin user management", () => {
     // Never your own role.
     expect((await role(admin.id, "user")).status).toBe(400);
 
-    // An ADMIN_EMAILS address would be promoted again: refused.
-    process.env["ADMIN_EMAILS"] = "gina@diu.edu.bd";
-    const listed = await role(gina.id, "user");
-    expect(listed.status).toBe(409);
-    expect(listed.body.error).toContain("ADMIN_EMAILS");
-    delete process.env["ADMIN_EMAILS"];
+    // Admins can't remove other Admins: an Admin stops being one only by resigning.
+    const notRemovable = await role(gina.id, "user");
+    expect(notRemovable.status).toBe(403);
+    expect(notRemovable.body.code).toBe("ADMIN_NOT_REMOVABLE");
+    expect((await users().findOne({ email: "gina@diu.edu.bd" }))?.["role"]).toBe("admin");
+    // …and an Admin can't be turned into a Moderator either.
+    expect((await role(gina.id, "moderator")).status).toBe(409);
 
-    const demoted = await role(gina.id, "user");
-    expect(demoted.status).toBe(200);
-    expect(demoted.body.role).toBe("user");
-    expect((await gina.agent.get("/api/admin/access")).status).toBe(403);
+    // Moderators can be added and removed here too.
+    const hank = await signUp("hank@diu.edu.bd", "Hank");
+    await users().updateOne({ email: "hank@diu.edu.bd" }, { $set: { emailVerified: true } });
+    const made = await role(hank.id, "moderator");
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    expect(made.body.role).toBe("moderator");
+    expect((await hank.agent.get("/api/admin/access")).body).toMatchObject({ role: "moderator" });
+    const removed = await role(hank.id, "user");
+    expect(removed.status).toBe(200);
+    expect(removed.body.role).toBe("user");
+    expect((await hank.agent.get("/api/admin/access")).status).toBe(403);
 
-    const actions = await audit()
-      .find({ target_type: "user", target_id: gina.id })
-      .sort({ created_at: 1 })
-      .toArray();
-    expect(actions.map((a) => [a["action"], a["actor_id"]])).toEqual([
-      ["user_role_admin", admin.id],
-      ["user_role_user", admin.id],
+    const actions = async (id: string) =>
+      (
+        await audit().find({ target_type: "user", target_id: id }).sort({ created_at: 1 }).toArray()
+      ).map((a) => [a["action"], a["actor_id"]]);
+    expect(await actions(gina.id)).toEqual([["staff_add_admin", admin.id]]);
+    expect(await actions(hank.id)).toEqual([
+      ["staff_add_moderator", admin.id],
+      ["staff_remove_moderator", admin.id],
     ]);
   });
 

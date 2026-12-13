@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AdminProductList, AdminProductRow, StoreStatus } from "../../shared/types";
 import { auditFor, logAdmin } from "../lib/adminAudit";
 import { col, type ProductDoc } from "../lib/db";
-import { notFound, parse, requireAdmin, uuid } from "../lib/http";
+import { notFound, parse, requireStaff, uuid } from "../lib/http";
 import { notifyUser } from "../lib/notify";
 
 /**
@@ -13,7 +13,7 @@ import { notifyUser } from "../lib/notify";
  * seller can still see and edit it, sees the reason, and is notified either way.
  */
 export const adminProductsRouter = Router();
-adminProductsRouter.use(requireAdmin);
+adminProductsRouter.use(requireStaff);
 
 export const PRODUCTS_PAGE_SIZE = 25;
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

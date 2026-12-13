@@ -42,6 +42,7 @@ export const STORE_CATEGORIES = [
   "Hostel Essentials",
   "Sports & Fitness",
   "Student Services",
+  "Home & Living",
   "Others",
 ] as const;
 

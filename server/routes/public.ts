@@ -46,6 +46,7 @@ export const publicStore = (s: StoreDoc): PublicStore => ({
   // stays with the seller and admins.
   contact_links: publicLinks(s.contact_links),
   whatsapp: s.whatsapp ?? null,
+  delivery_time: s.delivery_time ?? null,
 });
 
 function publicLinks(l: StoreDoc["contact_links"]): PublicStore["contact_links"] {

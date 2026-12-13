@@ -1,6 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { MapPin, ShoppingBag } from "lucide-react";
-import { PREOWNED_CONDITION_LABELS, type PreOwnedListing } from "@shared/types";
+import {
+  PREOWNED_CONDITION_LABELS,
+  PREOWNED_PRICE_TYPE_LABELS,
+  type PreOwnedListing,
+} from "@shared/types";
 import { formatPrice } from "@/lib/format";
 import { useTilt } from "@/lib/motion";
 import { cn } from "@/lib/utils";
@@ -73,6 +77,16 @@ export function PreOwnedCard({
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="rounded-full bg-preowned-soft px-2 py-0.5 font-medium text-preowned">
             {PREOWNED_CONDITION_LABELS[listing.condition]}
+          </span>
+          <span
+            className={cn(
+              "rounded-full px-2 py-0.5 font-medium",
+              listing.price_type === "negotiable"
+                ? "bg-warning/15 text-warning-foreground"
+                : "bg-muted text-muted-foreground",
+            )}
+          >
+            {PREOWNED_PRICE_TYPE_LABELS[listing.price_type ?? "fixed"]}
           </span>
           <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground">
             <MapPin className="size-3.5 shrink-0" aria-hidden="true" />

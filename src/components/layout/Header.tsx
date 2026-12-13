@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/Logo";
 import { SearchBar } from "@/components/layout/SearchBar";
+import { SwitchAccount } from "@/components/layout/SwitchAccount";
 import { CategoryIcon } from "@/components/common/CategoryIcon";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -246,6 +247,7 @@ export function Header() {
                   </MenuSection>
 
                   <MenuSection title="You">
+                    {user && <SwitchAccount />}
                     <Link
                       to="/followed-stores"
                       className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted"

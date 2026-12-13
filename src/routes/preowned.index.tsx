@@ -2,7 +2,15 @@ import { staticHead } from "@/lib/seo";
 import { useEffect, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Plus, Search, ShoppingBag, SlidersHorizontal, X } from "lucide-react";
-import { PREOWNED_CATEGORIES, PREOWNED_CONDITION_LABELS, PREOWNED_CONDITIONS } from "@shared/types";
+import {
+  PREOWNED_CATEGORIES,
+  PREOWNED_CONDITION_LABELS,
+  PREOWNED_CONDITIONS,
+  PREOWNED_PRICE_TYPE_LABELS,
+  PREOWNED_PRICE_TYPES,
+} from "@shared/types";
+import { toProductCategory } from "@shared/catalog";
+import { SubcategoryChips } from "@/components/common/SubcategoryChips";
 import { SiteLayout } from "@/components/layout/SiteLayout";
 import { ModuleHeader, accent } from "@/components/modules/ModuleKit";
 import { PreOwnedCard } from "@/components/modules/preowned/PreOwnedCard";
@@ -20,6 +28,10 @@ export const Route = createFileRoute("/preowned/")({
   validateSearch: (s: Record<string, unknown>): PreOwnedFilters => ({
     q: str(s["q"]),
     category: str(s["category"]),
+    sub: str(s["sub"]),
+    item: str(s["item"]),
+    price_type:
+      s["price_type"] === "fixed" || s["price_type"] === "negotiable" ? s["price_type"] : undefined,
     condition: str(s["condition"]),
     location: str(s["location"]),
     min: str(s["min"]),
@@ -61,6 +73,9 @@ function PreOwnedBrowse() {
 
   const active = [
     filters.category,
+    filters.sub,
+    filters.item,
+    filters.price_type,
     filters.condition,
     filters.location,
     filters.min,
@@ -132,7 +147,7 @@ function PreOwnedBrowse() {
             <button
               key={c ?? "all"}
               type="button"
-              onClick={() => set({ category: c })}
+              onClick={() => set({ category: c, sub: undefined, item: undefined })}
               className={cn(
                 "shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
                 filters.category === c
@@ -145,10 +160,20 @@ function PreOwnedBrowse() {
           ))}
         </div>
 
+        {filters.category && (
+          <SubcategoryChips
+            className="mt-3"
+            category={toProductCategory(filters.category) ?? ""}
+            sub={filters.sub}
+            item={filters.item}
+            onChange={(next) => set(next)}
+          />
+        )}
+
         {showFilters && (
           <form
             onSubmit={applyText}
-            className="card-surface mt-3 grid gap-3 p-4 animate-rise sm:grid-cols-2 lg:grid-cols-5"
+            className="card-surface mt-3 grid gap-3 p-4 animate-rise sm:grid-cols-2 lg:grid-cols-6"
           >
             <label className="space-y-1 text-xs text-muted-foreground">
               Condition
@@ -161,6 +186,21 @@ function PreOwnedBrowse() {
                 {PREOWNED_CONDITIONS.map((c) => (
                   <option key={c} value={c}>
                     {PREOWNED_CONDITION_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-xs text-muted-foreground">
+              Price
+              <select
+                className={cn(field, "w-full text-foreground")}
+                value={filters.price_type ?? ""}
+                onChange={(e) => set({ price_type: e.target.value || undefined })}
+              >
+                <option value="">Any</option>
+                {PREOWNED_PRICE_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {PREOWNED_PRICE_TYPE_LABELS[t]}
                   </option>
                 ))}
               </select>
@@ -193,7 +233,7 @@ function PreOwnedBrowse() {
                 <option value="all">All</option>
               </select>
             </label>
-            <div className="flex gap-2 sm:col-span-2 lg:col-span-5">
+            <div className="flex gap-2 sm:col-span-2 lg:col-span-6">
               <Button type="submit" size="sm">
                 Apply
               </Button>

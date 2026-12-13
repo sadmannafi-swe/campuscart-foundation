@@ -1,5 +1,6 @@
 import type { ProductVariant, SizeChart, VariantDimension } from "./variants";
 import type { OrderPayment, PaymentMethods } from "./sellerPayments";
+import { LISTED_PRODUCT_CATEGORIES } from "./catalog";
 /** API data shapes shared by the Express server and the React client. Dates are ISO strings. */
 
 export type StoreStatus = "pending" | "approved" | "rejected" | "suspended";
@@ -74,6 +75,8 @@ export interface Store {
   contact_links?: import("./storeContact").StoreContactLinks | null;
   /** Delivery zones and charges (absent = every default zone, free; pickup on). */
   delivery?: import("./delivery").DeliverySettings | null;
+  /** Guaranteed delivery days, delay notice and same-day delivery. */
+  delivery_time?: import("./deliveryTime").DeliveryTimeSettings | null;
   /** When the one-time "Set Up Your Store" prompt was answered (null = not yet). */
   setup_prompt_seen_at?: string | null;
   created_at: string;
@@ -96,6 +99,9 @@ export interface SellerProduct {
   category: string;
   /** The seller's own category name when `category` is "others". */
   category_other?: string | null;
+  /** Subcategory / item type slugs (shared/categoryTree.ts) — Home & Living listings. */
+  subcategory?: string | null;
+  item_type?: string | null;
   price: number;
   /** Optional "was" price (always greater than `price`) — marks the listing as an offer. */
   original_price?: number | null;
@@ -173,6 +179,8 @@ export interface PublicStore {
   contact_links?: import("./storeContact").StoreContactLinks | null;
   /** WhatsApp: the 10 digits after +880, when the seller added one. */
   whatsapp?: string | null;
+  /** Guaranteed delivery days, a delay notice and same-day delivery, when set. */
+  delivery_time?: import("./deliveryTime").DeliveryTimeSettings | null;
 }
 
 /** Approved store in the public directory, with listing and rating aggregates. */
@@ -229,6 +237,10 @@ export interface Order {
     zone_name: string | null;
     hall: string | null;
   } | null;
+  /** The delivery promise when it was placed (absent on older orders). */
+  delivery_promise?: import("./deliveryTime").OrderDeliveryPromise | null;
+  /** Same-day delivery agreed by buyer and seller after placing it. */
+  same_day?: import("./deliveryTime").SameDayArrangement | null;
   order_items: OrderItem[];
 }
 
@@ -371,7 +383,7 @@ export interface AdminAuditEntry {
 
 // ---- Admin: user management ---------------------------------------------------------
 
-export type UserRole = "user" | "admin";
+export type UserRole = "user" | "admin" | "moderator";
 export const BAN_DURATIONS_DAYS = [1, 3, 7, 30] as const;
 
 /** A user account in the admin list. Never the student ID or the password. */
@@ -507,7 +519,13 @@ export interface PreOwnedListing {
   category: string;
   /** The owner's own category name when `category` is "Other". */
   category_other?: string | null;
+  /** Subcategory / item type slugs (shared/categoryTree.ts), for Home & Living. */
+  subcategory: string | null;
+  item_type: string | null;
   price: number;
+  price_type: PreOwnedPriceType;
+  /** The agreed sale price, shown to the owner only (null for everyone else). */
+  sold_price: number | null;
   original_price: number | null;
   condition: PreOwnedCondition;
   images: string[];
@@ -696,15 +714,21 @@ export interface ScopedSearchResult {
 export type SearchMixItem =
   { kind: "product"; product: PublicProduct } | { kind: "preowned"; listing: PreOwnedListing };
 
-export const PREOWNED_CATEGORIES = [
-  "Textbooks & Notes",
-  "Electronics",
-  "Stationery",
-  "Campus Fashion",
-  "Hostel Essentials",
-  "Sports & Fitness",
+/**
+ * Pre-Owned categories: the Marketplace's main categories (same names, same order), and
+ * "Other" for an owner's own name. Derived, so a new main category appears in both.
+ */
+export const PREOWNED_PRICE_TYPES = ["fixed", "negotiable"] as const;
+export type PreOwnedPriceType = (typeof PREOWNED_PRICE_TYPES)[number];
+export const PREOWNED_PRICE_TYPE_LABELS: Record<PreOwnedPriceType, string> = {
+  fixed: "Fixed Price",
+  negotiable: "Negotiable",
+};
+
+export const PREOWNED_CATEGORIES: [string, ...string[]] = [
+  ...(LISTED_PRODUCT_CATEGORIES as [string, ...string[]]),
   "Other",
-] as const;
+];
 
 /** The Pre-Owned category whose name the owner writes themselves (`category_other`). */
 export const OTHER_PREOWNED_CATEGORY = "Other";

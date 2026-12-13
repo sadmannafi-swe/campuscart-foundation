@@ -7,6 +7,10 @@ import {
   PRODUCT_TYPE_IDS,
   VARIANT_KINDS,
   parseVolume,
+  parseWeight,
+  formatWeight,
+  COTTON_TYPE,
+  COTTON_WEIGHT_OPTION,
   type ProductVariant,
   type SizeChart,
   type VariantDimension,
@@ -93,7 +97,25 @@ export function normalizeVariants(
       seen.add(key(v));
       if (d.kind === "volume" && !parseVolume(v))
         throw badRequest(`"${v}" isn't a volume — use a number and unit, e.g. 6 ml`);
+      if (d.kind === "weight" && !parseWeight(v))
+        throw badRequest(`"${v}" isn't a cotton weight — use kilograms from 0.1 to 100, e.g. 3 kg`);
     }
+  }
+
+  // Cotton weight pricing: exactly one "Cotton weight" option (kg), one price per weight.
+  const cotton = (input.product_type ?? "general") === COTTON_TYPE;
+  const weightDims = dims.filter((d) => d.kind === "weight");
+  if (weightDims.length > 0 && !cotton)
+    throw badRequest("Cotton weights are only for cotton-filled products.");
+  if (cotton) {
+    if (dims.length !== 1 || weightDims.length !== 1)
+      throw badRequest("Weight pricing needs one option: the cotton weight in kg.");
+    const d = dims[0]!;
+    d.name = COTTON_WEIGHT_OPTION;
+    // Stored as "3 kg", whatever the seller typed ("3", "3kg", "3 KG").
+    d.values = d.values.map((v) => formatWeight(parseWeight(v)!));
+    const kgs = new Set(d.values);
+    if (kgs.size !== d.values.length) throw badRequest("The same cotton weight is listed twice.");
   }
 
   const rows = input.variants ?? [];
@@ -102,12 +124,17 @@ export function normalizeVariants(
   if (dims.length > 0 && rows.length === 0) throw badRequest("Add at least one variant");
 
   // Older products have no mode: they used per-variant prices if any variant had one.
-  const pricing =
-    input.variant_pricing ?? (rows.some((r) => r.price != null) ? "per_variant" : "same");
+  const pricing = cotton
+    ? "per_variant"
+    : (input.variant_pricing ?? (rows.some((r) => r.price != null) ? "per_variant" : "same"));
   const existingIds = new Set(existing.map((v) => v.id));
   const combos = new Set<string>();
   const usedIds = new Set<string>();
-  const variants: ProductVariant[] = rows.map((r) => {
+  const variants: ProductVariant[] = rows.map((row) => {
+    // Cotton products have one option, whatever the client named it.
+    const r = cotton
+      ? { ...row, options: { [COTTON_WEIGHT_OPTION]: Object.values(row.options)[0] ?? "" } }
+      : row;
     const names = Object.keys(r.options);
     if (names.length !== dims.length || dims.some((d) => !(d.name in r.options)))
       throw badRequest("Every variant needs one value for each option");
@@ -115,7 +142,9 @@ export function normalizeVariants(
     const options = Object.fromEntries(
       dims.map((d) => {
         const given = r.options[d.name]!;
-        const value = d.values.find((v) => key(v) === key(given));
+        const sameWeight = (v: string) =>
+          d.kind === "weight" && parseWeight(given)?.kg === parseWeight(v)?.kg;
+        const value = d.values.find((v) => key(v) === key(given) || sameWeight(v));
         if (!value) throw badRequest(`"${given}" is not one of the ${d.name} options`);
         return [d.name, value];
       }),
@@ -126,6 +155,9 @@ export function normalizeVariants(
     const id = r.id && existingIds.has(r.id) && !usedIds.has(r.id) ? r.id : newId();
     usedIds.add(id);
     const volDim = dims.find((d) => d.kind === "volume");
+    const weightDim = dims.find((d) => d.kind === "weight");
+    if (cotton && (r.price === null || r.price === undefined || !(r.price > 0)))
+      throw badRequest(`Set a price for ${options[COTTON_WEIGHT_OPTION]} of cotton.`);
     return {
       id,
       options,
@@ -135,6 +167,7 @@ export function normalizeVariants(
       stock: r.stock,
       sku: r.sku?.trim() || null,
       volume: volDim ? parseVolume(options[volDim.name]!) : null,
+      weight: weightDim ? parseWeight(options[weightDim.name]!) : null,
     };
   });
 

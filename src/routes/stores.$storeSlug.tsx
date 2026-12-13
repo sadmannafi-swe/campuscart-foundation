@@ -24,6 +24,8 @@ import { NOINDEX } from "@/lib/seo";
 import type { Product, Store } from "@/lib/types";
 import { getProductsByStore, getStoreBySlug } from "@/data/marketplace";
 import { storeCategoryLabel } from "@shared/universities";
+import type { DeliveryTimeSettings } from "@shared/deliveryTime";
+import { DeliveryEstimate } from "@/components/commerce/DeliveryEstimate";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -151,6 +153,7 @@ function LiveStorePage({ id }: { id: string }) {
       live
       contactLinks={row.contact_links ?? null}
       whatsapp={row.whatsapp ?? null}
+      deliveryTime={row.delivery_time ?? null}
       onRetryProducts={catalog.isError && catalog.products.length === 0 ? catalog.retry : undefined}
       more={
         <LoadMoreButton
@@ -227,7 +230,9 @@ function StoreView({
   onRetryProducts,
   contactLinks = null,
   whatsapp = null,
+  deliveryTime = null,
 }: {
+  deliveryTime?: DeliveryTimeSettings | null;
   contactLinks?: StoreContactLinks | null;
   whatsapp?: string | null;
   store: Store;
@@ -283,6 +288,7 @@ function StoreView({
             </div>
 
             <p className="mt-4 max-w-3xl text-sm text-muted-foreground">{store.description}</p>
+            <DeliveryEstimate className="mt-4 max-w-xl" settings={deliveryTime} />
 
             <div className="mt-5 flex flex-wrap gap-3">
               {live && <FollowButton storeId={store.id} />}

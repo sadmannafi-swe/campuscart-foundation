@@ -90,7 +90,8 @@ describe("product categories", () => {
     expect(productCategoryName("constructor")).toBeUndefined();
     expect(productCategoryName("__proto__")).toBeUndefined();
     expect(listed).not.toContain("Others");
-    expect(listed).toHaveLength(8);
+    expect(listed).toHaveLength(9);
+    expect(listed).toContain("Home & Living");
   });
 
   it("reads a slug or a display name in any case", () => {

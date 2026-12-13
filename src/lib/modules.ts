@@ -26,6 +26,11 @@ export function qs(params: Record<string, string | number | undefined | null>) {
 export interface PreOwnedFilters {
   q?: string | undefined;
   category?: string | undefined;
+  /** Subcategory / item type within the category (Home & Living), like the Marketplace. */
+  sub?: string | undefined;
+  item?: string | undefined;
+  /** "fixed" or "negotiable". */
+  price_type?: string | undefined;
   condition?: string | undefined;
   location?: string | undefined;
   min?: string | undefined;

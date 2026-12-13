@@ -23,6 +23,7 @@ import type {
 import { MonthPicker } from "@/components/payments/MonthPicker";
 import { FIRST_MONTH, addMonth, dhakaMonthKey } from "@/lib/months";
 import { AdminGate } from "@/components/admin/AdminGate";
+import { AdminOnly } from "@/components/admin/AdminOnly";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -70,7 +71,9 @@ export const Route = createFileRoute("/ccadmingo_/payments")({
   }),
   component: () => (
     <AdminGate>
-      <PaymentsAdmin />
+      <AdminOnly>
+        <PaymentsAdmin />
+      </AdminOnly>
     </AdminGate>
   ),
 });
