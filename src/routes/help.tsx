@@ -71,8 +71,8 @@ function HelpPage() {
           </li>
           <li>
             After you pay, enter the TrxID (and the number you sent from). The seller checks it
-            against their own bKash or Nagad statement and marks the payment as received or not
-            received. Until then your order shows "Payment pending verification".
+            against their own bKash or Nagad statement and marks the payment "Verified" or
+            "Rejected". Until then your order shows "Pending verification".
           </li>
           <li>
             If the seller can't find your payment, you get a notification with their reason. Check
@@ -92,8 +92,8 @@ function HelpPage() {
             checkout you only see the areas every store in your order delivers to, with the charge.
           </li>
           <li>
-            Until a seller sets delivery areas, their store offers pickup only. Pickup is free; the
-            seller's pickup point is shown at checkout.
+            Until a seller sets delivery areas, their store offers pickup only. Pickup is free, at
+            the campus pickup point shown at checkout (Knowledge Tower, AB4 Building).
           </li>
           <li>
             The delivery charge is fixed when you place the order. Delivery is arranged by the

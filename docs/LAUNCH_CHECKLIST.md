@@ -24,6 +24,25 @@ roles, payments, audit and health; `role` can't be set by a client; upload forma
 signed (no SVG/PDF) and land in the uploader's own folder; payment proofs and student-ID
 photos are private Cloudinary assets; sitemap and SEO pages list DIU only.
 
+Follow-up, 14 December 2026 (later the same day):
+
+- `CRON_SECRET` set in Production (Sensitive). Cron schedule is in the build output:
+  `/api/cron/billing` daily 18:05 UTC (00:05 Dhaka), `/api/cron/order-emails` daily
+  03:17 UTC. Both reject a missing or wrong `Authorization: Bearer` token.
+- Billing is idempotent (one invoice per store per month, unique index, compare-and-set
+  state changes); tests: "the billing cron is protected and idempotent", "running the
+  billing job again never duplicates or re-charges", "no invoice is ever generated for
+  December 2026". Production had 0 invoices and 0 billing runs before the change.
+- Backup scripts: an encrypted snapshot backup, verify and restore were run end to end on
+  an isolated local database (38 documents, counts matched); restore refused the name
+  `campuscart` and a non-empty database; a wrong passphrase could not decrypt. The real
+  production backup still has to be taken by the owner (this environment has no
+  production connection string, by design).
+- Help corrected: the order label is "Pending verification" and sellers mark payments
+  "Verified"/"Rejected"; pickup is the campus pickup point (Knowledge Tower, AB4
+  Building), not a seller-specific one. Live `POST /api/auth/request-password-reset`
+  returns 503 `PASSWORD_RESET_UNAVAILABLE` until Gmail is configured, as Help says.
+
 Known, not fixed here: the 8 MB upload limit is checked in the browser only (Cloudinary's
 own plan limit still applies).
 
@@ -31,18 +50,18 @@ own plan limit still applies).
 
 | #   | What                                                                                                                                                                   | Why it matters                                                                                                                                                                                                                                  | Where                                                                            |
 | --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| 1   | Add **`CRON_SECRET`** (any random text, 16+ characters) to **Production**, then redeploy                                                                               | The two daily jobs (`/api/cron/billing`, `/api/cron/order-emails`) refuse to run without it. Without billing, monthly 5% fee invoices are never created and overdue stores are never hidden. Vercel sends the secret to the jobs automatically. | Vercel → campuscart-foundation → Settings → Environment Variables                |
+| 1   | ~~Add `CRON_SECRET`~~ **Done 14 Dec 2026** (Sensitive, Production only)                                                                                                | Billing starts with January 2027, so the first invoices appear on 1 February 2027; the first scheduled run (18:05 UTC daily) also ends featured promotions that are past their end date.                                                        | —                                                                                |
 | 2   | Add the Gmail sender: **`GMAIL_CLIENT_ID`**, **`GMAIL_CLIENT_SECRET`**, **`GMAIL_REFRESH_TOKEN`**, **`GMAIL_SENDER`** (optional `GMAIL_SENDER_NAME`) to **Production** | Not set today. Without them: no password-reset e-mails (a user who forgets their password is stuck unless they use Google sign-in), no verification e-mails, no new-order e-mails to sellers. Steps: `docs/SETUP.md`.                           | Same page                                                                        |
 | 3   | Read the four policy pages and correct anything that isn't how you run CampusCart                                                                                      | `/privacy`, `/terms`, `/seller-rules`, `/help` were written from how the site actually works, but they are drafts, not legal advice. Check especially: the prohibited-items list, the 5% fee and due date, "laws of Bangladesh", data deletion. | Text is in `src/routes/privacy.tsx`, `terms.tsx`, `seller-rules.tsx`, `help.tsx` |
 | 4   | Google Search Console: add the Domain property `campuscart.com.bd`, verify, submit `https://www.campuscart.com.bd/sitemap.xml`                                         | Lets Google find every listing and shows real search data. Verification adds one DNS TXT record (a DNS change, so it's yours to make).                                                                                                          | https://search.google.com/search-console — steps in `docs/SEO.md` §12            |
 | 5   | Vercel plan                                                                                                                                                            | Vercel Hobby is for non-commercial use; CampusCart charges sellers a commission. Decide whether to move to Pro.                                                                                                                                 | https://vercel.com/docs/limits/fair-use-guidelines                               |
-| 6   | First database backup and a restore drill                                                                                                                              | Atlas Free has no automatic backups.                                                                                                                                                                                                            | `docs/BACKUP_AND_RECOVERY.md`                                                    |
+| 6   | First **production** backup (`npm run db:backup -- --yes`, then `db:verify-backup`), kept in two places                                                                | Atlas Free has no automatic backups. The scripts and the restore drill were verified on 14 Dec 2026 on an isolated local database (§0); only your copy of the real data is missing.                                                             | `docs/BACKUP_AND_RECOVERY.md`                                                    |
 | 7   | GitHub: branch protection on `main`, secret scanning, Dependabot                                                                                                       | Stops accidental pushes and leaked keys.                                                                                                                                                                                                        | `docs/GITHUB_SETUP.md`                                                           |
 | 8   | Optional: social profiles                                                                                                                                              | If CampusCart has a Facebook page or similar, send the links; they can be added to the site's structured data (`sameAs`) so Google ties them to the brand.                                                                                      | —                                                                                |
 
 Already set in Production (checked by name, values not read): `MONGODB_URI`,
 `MONGODB_DB`, `BETTER_AUTH_SECRET`, `SITE_URL` (www), `TRUSTED_ORIGINS`,
-`CLOUDINARY_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. `ADMIN_EMAILS` is not
+`CLOUDINARY_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CRON_SECRET`. `ADMIN_EMAILS` is not
 set; admins are recognised by their role in the database, which works without it.
 
 Preview deployments of the work branch use their own database (a branch-scoped
