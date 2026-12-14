@@ -45,3 +45,10 @@ test-results
 playwright-report
 e2e/test-results
 e2e/playwright-report
+
+# Marketing build caches (regenerable; see CampusCart-Marketing/README.md)
+marketing-build/fonts/
+marketing-build/ui/
+marketing-build/products/
+marketing-build/photos/
+marketing-build/demo-ids.json

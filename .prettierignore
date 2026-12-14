@@ -6,3 +6,6 @@ pnpm-lock.yaml
 package-lock.json
 bun.lock
 routeTree.gen.ts
+
+# Generated marketing pack (rendered by marketing-build/write-docs.cjs)
+CampusCart-Marketing/

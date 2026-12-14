@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="fonts.css" />
+    <style>
+      body {
+        margin: 0;
+      }
+    </style>
+    <script src="lib/props2.js"></script>
+  </head>
+  <body>
+    <div id="r"></div>
+    <script>
+      document.getElementById("r").innerHTML = PropArt2.photo(
+        new URLSearchParams(location.search).get("n"),
+      );
+    </script>
+  </body>
+</html>
