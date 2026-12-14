@@ -25,5 +25,5 @@ export const addMonth = (key: string, n: number) => {
 export const isMonthKey = (v: unknown): v is string =>
   typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
 
-/** CampusCart opened in December 2026 (the free launch month). */
+/** CampusCart opened in December 2026 (free, like January 2027; fees start February 2027). */
 export const FIRST_MONTH = "2026-12";

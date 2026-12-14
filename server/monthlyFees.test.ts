@@ -151,11 +151,11 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
 
   const EMAIL = {
     admin: "admin@diu.edu.bd",
-    a: "a@diu.edu.bd", // ৳10,000 in Jan (fee ৳500), ৳2,000 in Feb (৳100)
+    a: "a@diu.edu.bd", // ৳10,000 in Feb (fee ৳500), ৳2,000 in Mar (৳100)
     b: "b@diu.edu.bd", // no sales at all
-    c: "c@diu.edu.bd", // ৳3,000 in Jan, pays late; its payment waits for verification
-    d: "d@diu.edu.bd", // ৳1,000 in Jan; unpublished by an admin by hand
-    e: "e@diu.edu.bd", // ৳4,000 in Jan + ৳6,000 in Feb, pays nothing until March
+    c: "c@diu.edu.bd", // ৳3,000 in Feb, pays late; its payment waits for verification
+    d: "d@diu.edu.bd", // ৳1,000 in Feb; unpublished by an admin by hand
+    e: "e@diu.edu.bd", // ৳4,000 in Feb + ৳6,000 in Mar, pays nothing until April
   };
   const store: Record<string, string> = {};
 
@@ -173,7 +173,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       ).toBe(200);
       await db.col
         .stores()
-        .updateOne({ _id: store[k] }, { $set: { created_at: dhaka(2026, 12, 1) } });
+        .updateOne({ _id: store[k] }, { $set: { created_at: dhaka(2027, 1, 1) } });
     }
     const r = await admin.put("/api/admin/payments/config").set("origin", ORIGIN).send({
       bkash_number: "01811111111",
@@ -183,41 +183,42 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
 
-    await order(store["a"]!, 5000, "delivered", dhaka(2026, 12, 20)); // free launch month
-    await order(store["a"]!, 6000, "delivered", dhaka(2027, 1, 5), { shipping_fee: 120 });
-    await order(store["a"]!, 4500, "delivered", dhaka(2027, 1, 25), { refunded_amount: 500 });
-    await order(store["a"]!, 8000, "cancelled", dhaka(2027, 1, 26)); // never counts
-    await order(store["a"]!, 3000, "confirmed", dhaka(2027, 1, 27)); // not delivered
-    await order(store["a"]!, 2000, "delivered", dhaka(2027, 2, 14));
-    await order(store["c"]!, 3000, "delivered", dhaka(2027, 1, 9));
-    await order(store["d"]!, 1000, "delivered", dhaka(2027, 1, 12));
-    await order(store["e"]!, 4000, "delivered", dhaka(2027, 1, 18));
-    await order(store["e"]!, 6000, "delivered", dhaka(2027, 2, 18));
+    await order(store["a"]!, 5000, "delivered", dhaka(2027, 1, 20)); // free launch month
+    await order(store["a"]!, 6000, "delivered", dhaka(2027, 2, 5), { shipping_fee: 120 });
+    await order(store["a"]!, 4500, "delivered", dhaka(2027, 2, 25), { refunded_amount: 500 });
+    await order(store["a"]!, 8000, "cancelled", dhaka(2027, 2, 26)); // never counts
+    await order(store["a"]!, 3000, "confirmed", dhaka(2027, 2, 27)); // not delivered
+    await order(store["a"]!, 2000, "delivered", dhaka(2027, 3, 14));
+    await order(store["c"]!, 3000, "delivered", dhaka(2027, 2, 9));
+    await order(store["d"]!, 1000, "delivered", dhaka(2027, 2, 12));
+    await order(store["e"]!, 4000, "delivered", dhaka(2027, 2, 18));
+    await order(store["e"]!, 6000, "delivered", dhaka(2027, 3, 18));
   });
 
-  it("3. the running month is never payable; December 2026 is free (Jan 20, 2027)", async () => {
-    at(dhaka(2027, 1, 20, 12));
+  it("3. the running month is never payable; January 2027 is free (Feb 20, 2027)", async () => {
+    at(dhaka(2027, 2, 20, 12));
     const a = await signIn(EMAIL.a);
-    let r = await month(a, "2027-01");
+    let r = await month(a, "2027-02");
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({
-      month: "2027-01",
+      month: "2027-02",
       status: "upcoming",
       payable: false,
-      message: CANT_PAY,
       invoice: null,
       eligible_sales: 10000, // estimate so far
       fee: 500,
     });
-    r = await month(a, "2026-12");
+    // February 2027 is the first fee month: calculated now, payable 1–10 March.
+    expect(r.body.message).toMatch(/first month with a platform fee.*1–10 March 2027/);
+    r = await month(a, "2027-01");
     expect(r.body).toMatchObject({
       status: "no_fee",
       payable: false,
       fee: 0,
       eligible_sales: 5000,
     });
-    expect(r.body.message).toMatch(/free launch month/);
-    r = await month(a, "2027-03");
+    expect(r.body.message).toMatch(/January 2027 is free — no platform fee/);
+    r = await month(a, "2027-04");
     expect(r.body).toMatchObject({ status: "upcoming", payable: false });
     expect(r.body.message).toMatch(/hasn't started/);
     expect((await outstanding(a)).body).toEqual({ fees: [], total: 0 });
@@ -226,33 +227,33 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
   });
 
   let invA = "";
-  it("1 & 4. January's fee becomes payable on February 1 with the right amount and deadline", async () => {
-    at(dhaka(2027, 2, 1, 0, 10));
+  it("1 & 4. February's fee becomes payable on March 1 with the right amount and deadline", async () => {
+    at(dhaka(2027, 3, 1, 0, 10));
     const a = await signIn(EMAIL.a);
-    const r = await month(a, "2027-01");
+    const r = await month(a, "2027-02");
     expect(r.body).toMatchObject({
       status: "due",
       payable: true,
       eligible_sales: 10000, // 6,000 + (4,500 − 500); delivery, cancelled, unconfirmed excluded
       fee: 500,
       commission_percent: 5,
-      payable_from: dhaka(2027, 2, 1).toISOString(),
-      due_at: dhaka(2027, 2, 11).toISOString(), // the whole of Feb 10 (Dhaka)
+      payable_from: dhaka(2027, 3, 1).toISOString(),
+      due_at: dhaka(2027, 3, 11).toISOString(), // the whole of Mar 10 (Dhaka)
       message: null,
     });
     invA = r.body.invoice.id;
-    // 2. February is still running → not payable
-    expect((await month(a, "2027-02")).body).toMatchObject({ status: "upcoming", payable: false });
+    // 2. March is still running → not payable
+    expect((await month(a, "2027-03")).body).toMatchObject({ status: "upcoming", payable: false });
     // one bill per seller and month, however often the job runs
     expect(await billing.generateInvoices(new Date())).toBe(0);
     expect(
-      await db.col.invoices().countDocuments({ store_id: store["a"], billing_month: "2027-01" }),
+      await db.col.invoices().countDocuments({ store_id: store["a"], billing_month: "2027-02" }),
     ).toBe(1);
   });
 
   it("5. a month without sales shows No fee and offers no payment", async () => {
     const b = await signIn(EMAIL.b);
-    const r = await month(b, "2027-01");
+    const r = await month(b, "2027-02");
     expect(r.body).toMatchObject({ status: "no_fee", payable: false, fee: 0, eligible_sales: 0 });
     expect(r.body.message).toMatch(/nothing to pay/);
     expect((await outstanding(b)).body.fees).toEqual([]);
@@ -263,7 +264,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     const r = await outstanding(a);
     expect(r.body.fees).toHaveLength(1);
     expect(r.body.fees[0]).toMatchObject({
-      month: "2027-01",
+      month: "2027-02",
       fee: 500,
       eligible_sales: 10000,
       status: "due",
@@ -274,20 +275,20 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
   });
 
   it("7. a pending payment is not paid; 6. a verified one is Paid and can't be paid twice", async () => {
-    at(dhaka(2027, 2, 3, 10));
+    at(dhaka(2027, 3, 3, 10));
     const a = await signIn(EMAIL.a);
     const admin = await signIn(EMAIL.admin);
     let r = await pay(a, invA, "PAYA0001");
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body).toMatchObject({ status: "pending_verification", submitted_amount: 500 });
     const subId = r.body.id;
-    r = await month(a, "2027-01");
+    r = await month(a, "2027-02");
     expect(r.body).toMatchObject({ status: "pending_verification", payable: false });
     expect(r.body.submission).toMatchObject({ trx_id: "PAYA0001", status: "pending_verification" });
     expect((await outstanding(a)).body.fees).toEqual([]); // no popup while it's being checked
     expect((await pay(a, invA, "PAYA0002")).status).toBe(409);
     expect(
-      (await monthly(admin, "2027-01")).body.rows.find(
+      (await monthly(admin, "2027-02")).body.rows.find(
         (x: { store_id: string }) => x.store_id === store["a"],
       ),
     ).toMatchObject({ status: "pending_verification", paid_at: null });
@@ -301,7 +302,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       verified_amount: 500,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    r = await month(a, "2027-01");
+    r = await month(a, "2027-02");
     expect(r.body).toMatchObject({ status: "paid", payable: false });
     expect(r.body.invoice.paid_at).toBeTruthy();
     expect(r.body.submission).toMatchObject({ trx_id: "PAYA0001", status: "confirmed" });
@@ -312,32 +313,32 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
   it("a rejected payment leaves the bill unpaid and the seller can pay again", async () => {
     const c = await signIn(EMAIL.c);
     const admin = await signIn(EMAIL.admin);
-    const inv = (await month(c, "2027-01")).body.invoice.id;
+    const inv = (await month(c, "2027-02")).body.invoice.id;
     let r = await pay(c, inv, "PAYC0001");
     expect(r.status).toBe(201);
     r = await post(admin, `/api/admin/payments/submissions/${r.body.id}/reject`, {
       reason: "TrxID not found in the bKash statement",
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    r = await month(c, "2027-01");
+    r = await month(c, "2027-02");
     expect(r.body).toMatchObject({ status: "due", payable: true });
     expect(r.body.submission).toMatchObject({ status: "rejected" });
     expect((await outstanding(c)).body.fees).toHaveLength(1);
   });
 
-  it("11. admin: monthly table, filters' statuses and totals (Feb 5)", async () => {
-    at(dhaka(2027, 2, 5, 12));
+  it("11. admin: monthly table, filters' statuses and totals (Mar 5)", async () => {
+    at(dhaka(2027, 3, 5, 12));
     const admin = await signIn(EMAIL.admin);
     const c = await signIn(EMAIL.c);
-    const inv = (await month(c, "2027-01")).body.invoice.id;
+    const inv = (await month(c, "2027-02")).body.invoice.id;
     expect((await pay(c, inv, "PAYC0002")).status).toBe(201); // waits for verification
     // D is unpublished by an admin for another reason
     expect(
       (await post(admin, `/api/admin/stores/${store["d"]}/status`, { status: "suspended" })).status,
     ).toBe(200);
 
-    expect((await monthly(c, "2027-01")).status).toBe(403);
-    const r = await monthly(admin, "2027-01");
+    expect((await monthly(c, "2027-02")).status).toBe(403);
+    const r = await monthly(admin, "2027-02");
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     const by = Object.fromEntries(
       r.body.rows.map((x: { store_id: string; status: string }) => [x.store_id, x]),
@@ -349,7 +350,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     expect(by[store["c"]!].submission).toMatchObject({ trx_id: "PAYC0002" });
     expect(by[store["d"]!]).toMatchObject({ status: "due", fee: 50 });
     expect(by[store["e"]!]).toMatchObject({ status: "due", fee: 200 });
-    expect(r.body).toMatchObject({ month: "2027-01", closed: true });
+    expect(r.body).toMatchObject({ month: "2027-02", closed: true });
     expect(r.body.summary).toEqual({
       sellers_with_sales: 4,
       fees_generated: 900, // 500 + 150 + 50 + 200
@@ -363,24 +364,24 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       no_fee_count: 1,
     });
     // the running month: estimates only, nothing payable
-    const feb = await monthly(admin, "2027-02");
+    const feb = await monthly(admin, "2027-03");
     expect(feb.body.closed).toBe(false);
     expect(feb.body.rows.every((x: { status: string }) => x.status === "upcoming")).toBe(true);
     expect(feb.body.summary.fees_generated).toBe(0);
   });
 
   it("12. after the deadline unpaid stores are suspended but keep their dashboard and payments", async () => {
-    at(dhaka(2027, 2, 11, 0, 10));
+    at(dhaka(2027, 3, 11, 0, 10));
     const e = await signIn(EMAIL.e);
-    let r = await month(e, "2027-01"); // runs the billing sweep
+    let r = await month(e, "2027-02"); // runs the billing sweep
     expect(r.body).toMatchObject({ status: "overdue", payable: true });
-    expect(r.body.message).toMatch(/deadline \(10 Feb 2027\) has passed/);
+    expect(r.body.message).toMatch(/deadline \(10 Mar 2027\) has passed/);
     const storeE = await db.col.stores().findOne({ _id: store["e"] });
     expect(storeE).toMatchObject({ status: "suspended" });
     expect(storeE!.fee_suspension).toMatchObject({ previous_status: "approved" });
     expect((await e.get("/api/seller/payments")).status).toBe(200); // still reachable
     expect((await outstanding(e)).body.fees[0]).toMatchObject({
-      month: "2027-01",
+      month: "2027-02",
       status: "overdue",
     });
     // D was already unpublished by an admin: not taken over by the fee suspension
@@ -392,22 +393,28 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       .findOne({ store_id: store["e"], action: "auto_suspend_unpaid_fee" });
     expect(audit).toBeTruthy();
     const admin = await signIn(EMAIL.admin);
-    r = await monthly(admin, "2027-01");
+    r = await monthly(admin, "2027-02");
     expect(r.body.summary.overdue_count).toBe(2); // D and E
   });
 
-  it("2. several unpaid months: the oldest comes first (March 1)", async () => {
-    at(dhaka(2027, 3, 1, 9));
+  it("2. several unpaid months: the oldest comes first (April 1)", async () => {
+    at(dhaka(2027, 4, 1, 9));
     const e = await signIn(EMAIL.e);
     const r = await outstanding(e);
-    expect(r.body.fees.map((f: { month: string }) => f.month)).toEqual(["2027-01", "2027-02"]);
+    expect(r.body.fees.map((f: { month: string }) => f.month)).toEqual(["2027-02", "2027-03"]);
     expect(r.body.fees.map((f: { fee: number }) => f.fee)).toEqual([200, 300]);
     expect(r.body.total).toBe(500);
-    // February's fee is payable from March 1
-    expect((await month(e, "2027-02")).body).toMatchObject({
+    // March's fee is payable from April 1
+    expect((await month(e, "2027-03")).body).toMatchObject({
       status: "due",
       payable: true,
       fee: 300,
+    });
+    // Any later running month keeps the usual "not yet" message.
+    expect((await month(e, "2027-04")).body).toMatchObject({
+      status: "upcoming",
+      payable: false,
+      message: CANT_PAY,
     });
   });
 
@@ -417,8 +424,8 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     const d = await signIn(EMAIL.d);
     // E pays both months; the store comes back only when nothing overdue is left
     for (const [key, trx] of [
-      ["2027-01", "PAYE0001"],
-      ["2027-02", "PAYE0002"],
+      ["2027-02", "PAYE0001"],
+      ["2027-03", "PAYE0002"],
     ] as const) {
       const inv = (await month(e, key)).body.invoice.id;
       const s = await pay(e, inv, trx);
@@ -435,12 +442,12 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
         .findOne({ store_id: store["e"], action: "auto_republish_fee_paid" }),
     ).toBeTruthy();
     // D pays too, but stays unpublished: an admin hid it for another reason
-    const inv = (await month(d, "2027-01")).body.invoice.id;
+    const inv = (await month(d, "2027-02")).body.invoice.id;
     const s = await pay(d, inv, "PAYD0001");
     await post(admin, `/api/admin/payments/submissions/${s.body.id}/confirm`, {
       verified_amount: 50,
     });
-    expect((await month(d, "2027-01")).body.status).toBe("paid");
+    expect((await month(d, "2027-02")).body.status).toBe("paid");
     expect((await db.col.stores().findOne({ _id: store["d"] }))!.status).toBe("suspended");
   });
 });

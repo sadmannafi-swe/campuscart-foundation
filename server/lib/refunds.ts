@@ -7,7 +7,7 @@
  * never changes it; admins see which case applies and settle an issued bill by hand.
  */
 import {
-  BILLING_START_MONTH,
+  isFeeFreeMonth,
   normalizeOrderStatus,
   type AdminOrderRefunds,
   type RefundBillingInfo,
@@ -23,7 +23,7 @@ export const REFUND_ENTRY_LIMIT = 20;
 export async function refundBillingInfo(o: OrderDoc): Promise<RefundBillingInfo | null> {
   if (o.status !== "delivered") return null;
   const key = monthKeyOf(feeDateOf(o));
-  if (key < BILLING_START_MONTH) return { billing_month: key, fee_free: true, invoice: null };
+  if (isFeeFreeMonth(key)) return { billing_month: key, fee_free: true, invoice: null };
   const invoice = await col
     .invoices()
     .findOne(

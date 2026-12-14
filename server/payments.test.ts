@@ -1,6 +1,6 @@
 /**
  * Seller payments end to end against a real MongoDB (replica set, for transactions):
- * the 5% platform fee, the December 2026 launch month, overdue suspension and
+ * the 5% platform fee, the January 2027 launch month, overdue suspension and
  * restore, promotion packages and timing, bKash/Nagad submissions, admin
  * verification and access control. Time-dependent steps call the billing engine
  * with explicit dates in 2027; everything else goes through the HTTP API.
@@ -169,61 +169,61 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     // Store creation dates from the spec (Dhaka time); D opened in the free launch month.
     const setCreated = (id: string, d: Date) =>
       db.col.stores().updateOne({ _id: id }, { $set: { created_at: d } });
-    await setCreated(storeA, dhaka(2027, 1, 1));
-    await setCreated(storeB, dhaka(2027, 1, 15));
-    await setCreated(storeC, dhaka(2027, 1, 25));
-    await setCreated(storeD, dhaka(2026, 12, 5));
+    await setCreated(storeA, dhaka(2027, 2, 1));
+    await setCreated(storeB, dhaka(2027, 2, 15));
+    await setCreated(storeC, dhaka(2027, 2, 25));
+    await setCreated(storeD, dhaka(2027, 1, 5));
 
-    // A: ৳10,000 of January sales = 6,000 + (4,500 − 500 refunded). Delivery charge excluded.
-    await order(storeA, 6000, "delivered", dhaka(2027, 1, 3, 12), { shipping_fee: 120 });
-    await order(storeA, 4500, "delivered", dhaka(2027, 1, 31, 23, 59), { refunded_amount: 500 });
-    await order(storeA, 8000, "cancelled", dhaka(2027, 1, 20)); // excluded
-    await order(storeA, 3000, "confirmed", dhaka(2027, 1, 21)); // not completed: excluded
-    await order(storeA, 900, "delivered", dhaka(2027, 2, 1, 0, 5)); // February, not January
-    // B (created Jan 15): ৳5,000 counted; a sale dated before the store existed is never charged.
-    await order(storeB, 9999, "delivered", dhaka(2027, 1, 10));
-    await order(storeB, 5000, "delivered", dhaka(2027, 1, 20));
-    // C (created Jan 25): ৳2,000.
-    await order(storeC, 2000, "delivered", dhaka(2027, 1, 28));
-    await order(storeC, 7000, "cancelled", dhaka(2027, 1, 29));
-    // D: December 2026 is free (still recorded); ৳1,000 in January → ৳50.
-    await order(storeD, 5000, "delivered", dhaka(2026, 12, 20));
-    await order(storeD, 1000, "delivered", dhaka(2027, 1, 5));
+    // A: ৳10,000 of February sales = 6,000 + (4,500 − 500 refunded). Delivery charge excluded.
+    await order(storeA, 6000, "delivered", dhaka(2027, 2, 3, 12), { shipping_fee: 120 });
+    await order(storeA, 4500, "delivered", dhaka(2027, 2, 28, 23, 59), { refunded_amount: 500 });
+    await order(storeA, 8000, "cancelled", dhaka(2027, 2, 20)); // excluded
+    await order(storeA, 3000, "confirmed", dhaka(2027, 2, 21)); // not completed: excluded
+    await order(storeA, 900, "delivered", dhaka(2027, 3, 1, 0, 5)); // March, not February
+    // B (created Feb 15): ৳5,000 counted; a sale dated before the store existed is never charged.
+    await order(storeB, 9999, "delivered", dhaka(2027, 2, 10));
+    await order(storeB, 5000, "delivered", dhaka(2027, 2, 20));
+    // C (created Feb 25): ৳2,000.
+    await order(storeC, 2000, "delivered", dhaka(2027, 2, 28));
+    await order(storeC, 7000, "cancelled", dhaka(2027, 2, 28));
+    // D: January 2027 is free (still recorded); ৳1,000 in February → ৳50.
+    await order(storeD, 5000, "delivered", dhaka(2027, 1, 20));
+    await order(storeD, 1000, "delivered", dhaka(2027, 2, 5));
   });
 
   it("Dhaka calendar helpers: periods, deadlines and the launch month", () => {
-    expect(billing.monthKeyOf(new Date("2027-01-31T18:30:00Z"))).toBe("2027-02"); // 00:30 Feb 1 Dhaka
-    expect(billing.dueAt("2027-01").toISOString()).toBe("2027-02-10T18:00:00.000Z"); // end of Feb 10
-    expect(billing.deadlineLabel("2027-01")).toBe("10 Feb 2027");
-    expect(billing.billingPeriod(dhaka(2026, 12, 5), "2026-12")).toBeNull();
-    const p = billing.billingPeriod(dhaka(2027, 1, 20), "2027-01")!;
-    expect(p.start.toISOString()).toBe(dhaka(2027, 1, 20).toISOString());
-    expect(p.end.toISOString()).toBe(dhaka(2027, 2, 1).toISOString());
+    expect(billing.monthKeyOf(new Date("2027-02-28T18:30:00Z"))).toBe("2027-03"); // 00:30 Mar 1 Dhaka
+    expect(billing.dueAt("2027-02").toISOString()).toBe("2027-03-10T18:00:00.000Z"); // end of Mar 10
+    expect(billing.deadlineLabel("2027-02")).toBe("10 Mar 2027");
+    expect(billing.billingPeriod(dhaka(2027, 1, 5), "2027-01")).toBeNull();
+    const p = billing.billingPeriod(dhaka(2027, 2, 20), "2027-02")!;
+    expect(p.start.toISOString()).toBe(dhaka(2027, 2, 20).toISOString());
+    expect(p.end.toISOString()).toBe(dhaka(2027, 3, 1).toISOString());
     // after the first partial month: whole calendar months
-    const feb = billing.billingPeriod(dhaka(2027, 1, 20), "2027-02")!;
-    expect(feb.start.toISOString()).toBe(dhaka(2027, 2, 1).toISOString());
-    expect(feb.end.toISOString()).toBe(dhaka(2027, 3, 1).toISOString());
+    const feb = billing.billingPeriod(dhaka(2027, 2, 20), "2027-03")!;
+    expect(feb.start.toISOString()).toBe(dhaka(2027, 3, 1).toISOString());
+    expect(feb.end.toISOString()).toBe(dhaka(2027, 4, 1).toISOString());
   });
 
-  it("no invoice is ever generated for December 2026", async () => {
-    expect(await billing.generateInvoices(dhaka(2027, 1, 1, 0, 10))).toBe(0);
+  it("no invoice is ever generated for January 2027", async () => {
+    expect(await billing.generateInvoices(dhaka(2027, 2, 1, 0, 10))).toBe(0);
     expect(await db.col.invoices().countDocuments({})).toBe(0);
   });
 
-  it("invoices January 2027 on February 1 from delivered sales only (5%)", async () => {
-    const created = await billing.generateInvoices(dhaka(2027, 2, 1, 0, 10));
+  it("invoices February 2027 on March 1 from delivered sales only (5%)", async () => {
+    const created = await billing.generateInvoices(dhaka(2027, 3, 1, 0, 10));
     expect(created).toBe(4);
     const list = await db.col.invoices().find({}).toArray();
-    expect(list.every((i) => i.billing_month === "2027-01")).toBe(true);
+    expect(list.every((i) => i.billing_month === "2027-02")).toBe(true);
     const by = (id: string) => list.find((i) => i.store_id === id)!;
     expect(by(storeA)).toMatchObject({ eligible_sales: 10000, fee: 500, order_count: 2 });
     expect(by(storeB)).toMatchObject({ eligible_sales: 5000, fee: 250, order_count: 1 });
     expect(by(storeC)).toMatchObject({ eligible_sales: 2000, fee: 100 });
     expect(by(storeD)).toMatchObject({ eligible_sales: 1000, fee: 50 });
-    expect(by(storeB).period_start.toISOString()).toBe(dhaka(2027, 1, 15).toISOString());
+    expect(by(storeB).period_start.toISOString()).toBe(dhaka(2027, 2, 15).toISOString());
     for (const i of list) {
       expect(i.status).toBe("pending");
-      expect(i.due_at.toISOString()).toBe("2027-02-10T18:00:00.000Z");
+      expect(i.due_at.toISOString()).toBe("2027-03-10T18:00:00.000Z");
       inv[i.store_id] = { id: i._id, fee: i.fee };
     }
     // the seller was told about the fee
@@ -234,9 +234,9 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
   });
 
   it("running the billing job again never duplicates or re-charges", async () => {
-    expect(await billing.generateInvoices(dhaka(2027, 2, 1, 0, 10))).toBe(0);
+    expect(await billing.generateInvoices(dhaka(2027, 3, 1, 0, 10))).toBe(0);
     await db.col.billingRuns().deleteMany({}); // even without the month marker…
-    expect(await billing.generateInvoices(dhaka(2027, 2, 2))).toBe(0); // …the unique index holds
+    expect(await billing.generateInvoices(dhaka(2027, 3, 2))).toBe(0); // …the unique index holds
     expect(await db.col.invoices().countDocuments({})).toBe(4);
     await expect(
       db.col.invoices().insertOne({
@@ -398,7 +398,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       sender_phone: "01898765432",
       receiver_number: "01922222222",
       trx_id: "NGD0001X",
-      billing_month: "2027-01",
+      billing_month: "2027-02",
     });
   });
 
@@ -483,11 +483,11 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     );
   });
 
-  it("after February 10 unpaid stores are unpublished but keep dashboard and payments", async () => {
-    expect(await billing.markOverdue(dhaka(2027, 2, 10, 23, 59))).toBe(0); // still the 10th
-    const marked = await billing.markOverdue(dhaka(2027, 2, 11, 0, 0));
+  it("after March 10 unpaid stores are unpublished but keep dashboard and payments", async () => {
+    expect(await billing.markOverdue(dhaka(2027, 3, 10, 23, 59))).toBe(0); // still the 10th
+    const marked = await billing.markOverdue(dhaka(2027, 3, 11, 0, 0));
     expect(marked).toBe(3); // A (unpaid), B (not yet confirmed), D (unpaid); C paid
-    expect(await billing.markOverdue(dhaka(2027, 2, 12))).toBe(0); // idempotent
+    expect(await billing.markOverdue(dhaka(2027, 3, 12))).toBe(0); // idempotent
     for (const id of [storeA, storeB, storeD]) {
       const s = (await db.col.stores().findOne({ _id: id }))!;
       expect(s.status).toBe("suspended");
@@ -591,14 +591,14 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     );
   });
 
-  it("admin month view: December 2026 sales shown but free; January billed", async () => {
-    let r = await admin.get(`/api/admin/payments/stores/${storeD}/month?month=2026-12`);
+  it("admin month view: January 2027 sales shown but free; February billed", async () => {
+    let r = await admin.get(`/api/admin/payments/stores/${storeD}/month?month=2027-01`);
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ billable: false, eligible_sales: 5000, fee: 0, invoice: null });
-    r = await admin.get(`/api/admin/payments/stores/${storeA}/month?month=2027-01`);
+    r = await admin.get(`/api/admin/payments/stores/${storeA}/month?month=2027-02`);
     expect(r.body).toMatchObject({ billable: true, eligible_sales: 10000, fee: 500 });
     expect(r.body.invoice.status).toBe("paid");
-    expect((await sA.get(`/api/admin/payments/stores/${storeA}/month?month=2027-01`)).status).toBe(
+    expect((await sA.get(`/api/admin/payments/stores/${storeA}/month?month=2027-02`)).status).toBe(
       403,
     );
     const detail = await admin.get(`/api/admin/payments/stores/${storeA}`);

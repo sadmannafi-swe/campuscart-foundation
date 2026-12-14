@@ -13,6 +13,8 @@ import { z } from "zod";
 import { NOT_HIDDEN } from "../lib/productVisibility";
 import {
   BILLING_START_MONTH,
+  FREE_MONTHS,
+  isFeeFreeMonth,
   PLATFORM_FEE_PERCENT,
   PROMOTION_PACKAGES,
   type AdminMonthlyFeeRow,
@@ -260,16 +262,25 @@ function monthStatus(
   invoice: { display_status: PaymentDisplayStatus; overdue: boolean; fee: number } | null,
 ): { status: MonthlyFeeStatus; message: string | null } {
   const current = monthKeyOf(now);
-  if (key < BILLING_START_MONTH)
+  if (isFeeFreeMonth(key))
     return {
       status: "no_fee",
       message:
-        key === addMonths(BILLING_START_MONTH, -1)
+        key === FREE_MONTHS[0]
           ? `${monthLabel(key)} is CampusCart's free launch month — no platform fee.`
-          : `No platform fee before ${monthLabel(BILLING_START_MONTH)}.`,
+          : FREE_MONTHS.includes(key)
+            ? `${monthLabel(key)} is free — no platform fee.`
+            : `No platform fee before ${monthLabel(BILLING_START_MONTH)}.`,
     };
   if (!billable) return { status: "no_fee", message: "Your store wasn't open in this month." };
-  if (key === current) return { status: "upcoming", message: CANT_PAY_YET };
+  if (key === current)
+    return {
+      status: "upcoming",
+      message:
+        key === BILLING_START_MONTH
+          ? `${monthLabel(key)} is the first month with a platform fee. It's being calculated now and can be paid 1–10 ${monthLabel(addMonths(key, 1))}.`
+          : CANT_PAY_YET,
+    };
   if (key > current)
     return {
       status: "upcoming",
@@ -296,7 +307,7 @@ async function sellerFeeMonth(store: StoreDoc, key: string, now: Date): Promise<
   let summary = await monthSummary(store, key, now);
   // A closed, billable month should always have its bill: create it now if the
   // monthly job hasn't reached this store yet (idempotent — one bill per month).
-  if (!summary.invoice && summary.billable && key < monthKeyOf(now) && key >= BILLING_START_MONTH) {
+  if (!summary.invoice && summary.billable && key < monthKeyOf(now) && !isFeeFreeMonth(key)) {
     await invoiceStoreMonth(store, key);
     summary = await monthSummary(store, key, now);
   }
@@ -311,11 +322,11 @@ async function sellerFeeMonth(store: StoreDoc, key: string, now: Date): Promise<
     : null;
   return {
     month: key,
-    billable: summary.billable && key >= BILLING_START_MONTH,
+    billable: summary.billable && !isFeeFreeMonth(key),
     eligible_sales: summary.eligible_sales,
     order_count: summary.order_count,
     commission_percent: summary.invoice?.commission_percent ?? PLATFORM_FEE_PERCENT,
-    fee: key < BILLING_START_MONTH ? 0 : summary.fee,
+    fee: isFeeFreeMonth(key) ? 0 : summary.fee,
     status,
     payable: (status === "due" || status === "overdue") && !!summary.invoice,
     payable_from: monthEnd(key).toISOString(),
@@ -861,7 +872,7 @@ adminPaymentsRouter.get("/monthly", async (req, res) => {
       fee_suspended: !!store.fee_suspension,
       eligible_sales: inv?.eligible_sales ?? liveSales,
       order_count: inv?.order_count ?? 0,
-      fee: inv?.fee ?? (period && month >= BILLING_START_MONTH ? feeFor(liveSales) : 0),
+      fee: inv?.fee ?? (period && !isFeeFreeMonth(month) ? feeFor(liveSales) : 0),
       status,
       invoice_id: inv?._id ?? null,
       paid_at: inv?.paid_at?.toISOString() ?? null,
@@ -970,7 +981,7 @@ adminPaymentsRouter.get("/stores/:id", async (req, res) => {
   const store = await storeOr404(req.params["id"]);
   const now = new Date();
   const seller = await col.sellers().findOne({ _id: store.seller_id });
-  // Monthly history: from the store's first month (December 2026 included, free) to now.
+  // Monthly history: from the store's first month (free months included) to now.
   const first = monthKeyOf(store.created_at);
   const months: MonthlySales[] = [];
   for (let key = monthKeyOf(now), n = 0; key >= first && n < 24; key = addMonths(key, -1), n++)

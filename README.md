@@ -137,8 +137,12 @@ seller submits — only an admin's confirmation does that.
   subtotal only: delivery charges, cancelled and undelivered orders never count;
   an order's `refunded_amount` (if any) is deducted. The first period starts on the
   day the store was created; after that, whole calendar months.
-- **Launch:** December 2026 is free (still visible in sales history). January 2027
-  is the first billed month; its invoice appears on 1 February 2027.
+- **2027 schedule:** December 2026 (launch) and January 2027 are free — no invoice,
+  payment, reminder, overdue status or suspension (`FREE_MONTHS`, sales still
+  visible in history). February 2027 (`BILLING_START_MONTH`) is the first calculated
+  month: sellers see a running estimate during February but nothing is payable. On
+  1 March 2027 each eligible store gets one February invoice, payable 1–10 March;
+  overdue rules apply from 11 March. Promotions are sold as usual throughout.
 - **Deadline:** the 1st–10th of the following month. From 00:00 on the 11th an
   unpaid fee is overdue and the store is unpublished (`fee_suspension`). The seller
   keeps their dashboard and can still pay; once every overdue fee is confirmed the
@@ -158,7 +162,7 @@ seller submits — only an admin's confirmation does that.
   sales month is still running — "You cannot pay this month's platform fee yet.
   Payment will be available next month."), **Due**, **Pending verification**
   (submitted, not paid yet), **Paid**, **Overdue**, **No fee** (no eligible sales,
-  the free launch month, or before the store opened), Waived.
+  a free month — December 2026 or January 2027 — or before the store opened), Waived.
 - **Amounts:** a fee submission always records the bill's exact fee (a promotion,
   its package price); whatever amount the browser sends is ignored. One open
   payment per bill and one use per TrxID (unique indexes).

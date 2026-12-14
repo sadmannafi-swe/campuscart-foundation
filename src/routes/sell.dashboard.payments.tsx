@@ -450,7 +450,7 @@ function FeeExplainer({ data }: { data: SellerPaymentsOverview }) {
         {!cur.billable && (
           <p className="mt-2 text-[11px] text-muted-foreground">
             Sales before {monthName(data.billing_starts)} are free. The {PLATFORM_FEE_PERCENT}% fee
-            starts with {monthName(data.billing_starts)} sales; the first bill is due 1–10{" "}
+            starts with {monthName(data.billing_starts)} sales; the first bill is payable 1–10{" "}
             {monthName(nextMonth(data.billing_starts))}.
           </p>
         )}

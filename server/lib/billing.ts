@@ -16,6 +16,7 @@
 import type { ClientSession } from "mongodb";
 import {
   BILLING_START_MONTH,
+  isFeeFreeMonth,
   PLATFORM_FEE_PERCENT,
   type AdminRevenue,
   type InvoiceStatus,
@@ -79,7 +80,7 @@ export function dueAt(key: string): Date {
   return new Date(monthEnd(key).getTime() + 10 * DAY_MS);
 }
 
-/** Charging starts with January 2027 (December 2026 is the free launch month). */
+/** Charging starts with February 2027 (December 2026 and January 2027 are free). */
 export const billingStart = () => monthStart(BILLING_START_MONTH);
 
 /**
@@ -91,6 +92,7 @@ export function billingPeriod(
   storeCreatedAt: Date,
   key: string,
 ): { start: Date; end: Date } | null {
+  if (isFeeFreeMonth(key)) return null;
   const start = new Date(
     Math.max(monthStart(key).getTime(), storeCreatedAt.getTime(), billingStart().getTime()),
   );
@@ -209,6 +211,7 @@ export async function invoiceStoreMonth(
   store: StoreDoc,
   key: string,
 ): Promise<PlatformInvoiceDoc | null> {
+  if (isFeeFreeMonth(key)) return null; // free months are never invoiced
   const period = billingPeriod(store.created_at, key);
   if (!period) return null;
   const { sales, orders } = await eligibleSales(store._id, period.start, period.end);
@@ -263,13 +266,15 @@ export async function invoiceStoreMonth(
 }
 
 /**
- * Invoice every closed month from January 2027 up to last month (Dhaka). A month
- * that has been completed is skipped via its `billing_runs` marker.
+ * Invoice every closed month from February 2027 up to last month (Dhaka). A month
+ * that has been completed is skipped via its `billing_runs` marker; free months are
+ * skipped outright.
  */
 export async function generateInvoices(now = new Date()): Promise<number> {
   const lastClosed = addMonths(monthKeyOf(now), -1);
   let created = 0;
   for (let key = BILLING_START_MONTH; key <= lastClosed; key = addMonths(key, 1)) {
+    if (isFeeFreeMonth(key)) continue;
     const marker = `invoices:${key}`;
     if (await col.billingRuns().findOne({ _id: marker })) continue;
     const stores = await col

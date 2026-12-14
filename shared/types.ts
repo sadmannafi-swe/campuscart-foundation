@@ -767,10 +767,19 @@ export interface AdminModuleRow {
 
 // ---- Seller payments: platform fee, featured promotions, admin verification ----------
 
-/** Platform fee: 5% of delivered sales. Billing starts with January 2027 (Dhaka time). */
+/**
+ * Platform fee: 5% of delivered sales (Dhaka time). December 2026 (launch) and
+ * January 2027 are free; February 2027 is the first calculated month, invoiced on
+ * 1 March 2027 and payable 1–10 March.
+ */
 export const PLATFORM_FEE_PERCENT = 5;
-export const BILLING_START_MONTH = "2027-01";
+export const BILLING_START_MONTH = "2027-02";
 export const BILLING_TIMEZONE = "Asia/Dhaka";
+/** Months that never carry a platform fee, whatever BILLING_START_MONTH says. */
+export const FREE_MONTHS: readonly string[] = ["2026-12", "2027-01"];
+/** True for a "YYYY-MM" month with no platform fee: before billing starts, or a free month. */
+export const isFeeFreeMonth = (key: string) =>
+  key < BILLING_START_MONTH || FREE_MONTHS.includes(key);
 
 export type PromotionPackageId = "starter" | "growth" | "premium" | "business";
 export interface PromotionPackage {

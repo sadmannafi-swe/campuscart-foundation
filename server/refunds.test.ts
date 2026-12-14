@@ -307,60 +307,60 @@ describe.skipIf(!MONGO)("order refunds", () => {
   });
 
   it("never changes a bill already issued; an unbilled month uses the refund", async () => {
-    // January 2027: delivered, billed, then refunded.
+    // February 2027: delivered, billed, then refunded.
     const jan = await deliveredOrder(big);
     await orders().updateOne(
       { _id: jan as never },
-      { $set: { delivered_at: new Date("2027-01-15T06:00:00Z") } },
+      { $set: { delivered_at: new Date("2027-02-15T06:00:00Z") } },
     );
     const storeDoc = await client
       .db(dbName)
       .collection("stores")
       .findOne({ _id: store as never });
-    const issued = await billing.invoiceStoreMonth(storeDoc as never, "2027-01");
+    const issued = await billing.invoiceStoreMonth(storeDoc as never, "2027-02");
     expect(issued).toMatchObject({ eligible_sales: 4500, fee: 225 });
     let r = await refund(jan, 1000);
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body.billing).toEqual({
-      billing_month: "2027-01",
+      billing_month: "2027-02",
       fee_free: false,
       invoice: { fee: 225, eligible_sales: 4500, status: "pending" },
     });
     const invoice = await client
       .db(dbName)
       .collection("platform_invoices")
-      .findOne({ store_id: store, billing_month: "2027-01" });
+      .findOne({ store_id: store, billing_month: "2027-02" });
     expect(invoice).toMatchObject({ fee: 225, eligible_sales: 4500 });
     expect((await notes(sellerId, jan))[0]?.["body"]).toMatch(
-      /January 2027 platform-fee bill was already issued and isn't changed/,
+      /February 2027 platform-fee bill was already issued and isn't changed/,
     );
 
-    // February 2027: not billed yet, so the bill will use the refund.
+    // March 2027: not billed yet, so the bill will use the refund.
     const feb = await deliveredOrder(big);
     await orders().updateOne(
       { _id: feb as never },
-      { $set: { delivered_at: new Date("2027-02-10T06:00:00Z") } },
+      { $set: { delivered_at: new Date("2027-03-10T06:00:00Z") } },
     );
     r = await refund(feb, 500);
-    expect(r.body.billing).toEqual({ billing_month: "2027-02", fee_free: false, invoice: null });
+    expect(r.body.billing).toEqual({ billing_month: "2027-03", fee_free: false, invoice: null });
     const sales = await billing.eligibleSales(
       store,
-      billing.monthStart("2027-02"),
-      billing.monthEnd("2027-02"),
+      billing.monthStart("2027-03"),
+      billing.monthEnd("2027-03"),
     );
     expect(sales).toEqual({ sales: 4000, orders: 1 });
     expect((await notes(sellerId, feb))[0]?.["body"]).toMatch(
-      /your February 2027 platform fee use the new amount/,
+      /your March 2027 platform fee use the new amount/,
     );
 
-    // Before charging starts (December 2026 is free) nothing about fees changes.
+    // Before charging starts (January 2027 is free) nothing about fees changes.
     const dec = await deliveredOrder(small);
     await orders().updateOne(
       { _id: dec as never },
-      { $set: { delivered_at: new Date("2026-12-20T06:00:00Z") } },
+      { $set: { delivered_at: new Date("2027-01-20T06:00:00Z") } },
     );
     r = await refund(dec, 100);
-    expect(r.body.billing).toEqual({ billing_month: "2026-12", fee_free: true, invoice: null });
+    expect(r.body.billing).toEqual({ billing_month: "2027-01", fee_free: true, invoice: null });
   });
 
   it("two admins at once can't push the total past the subtotal", async () => {
