@@ -2,7 +2,7 @@ import type { Request } from "express";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import type { PublicOwner } from "../../shared/types";
-import { isUniversitySlug } from "../../shared/universities";
+import { isOpenUniversity } from "../../shared/universities";
 import { assertOwnImageUrl } from "./cloudinary";
 import { col } from "./db";
 import { forbidden, loadSession, notFound, type SessionUser } from "./http";
@@ -79,7 +79,7 @@ export const textMatch = (q: string) =>
 
 export const universityField = z
   .string()
-  .refine((s) => isUniversitySlug(s), "Select a valid university");
+  .refine((s) => isOpenUniversity(s), "CampusCart is open only at DIU for now");
 
 /** Image URLs must be our Cloudinary uploads inside the user's own folder. */
 export const ownImages = (kind: "preowned" | "basha", userId: string, urls: string[]) =>

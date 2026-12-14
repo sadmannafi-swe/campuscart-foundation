@@ -228,6 +228,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
       const r = await patch(seller, "/api/seller/store", {
         delivery: {
           zones: {
+            hall: { charge: 0, free: true, active: true },
             dattapara: { charge: 30, free: false, active: true },
             khagan: { charge: 50, free: false, active: false },
           },
@@ -323,17 +324,27 @@ describe.skipIf(!MONGO)("Feature batch", () => {
       expect(o.total).toBe(1030); // the seller's order total is unchanged
     });
 
-    it("a store without delivery settings still accepts the old request shape (free)", async () => {
-      const r = await post(buyer, "/api/orders", {
+    it("a store without delivery settings is pickup only (no free-delivery fallback)", async () => {
+      const base = {
         university: "diu",
         items: [{ product_id: lamp, quantity: 1 }],
         name: "Buyer",
         phone: "01700000000",
+      };
+      // The old request shape (address only) used to get free delivery: now refused.
+      let r = await post(buyer, "/api/orders", { ...base, address: "Hall 2, Room 7" });
+      expect(r.status, JSON.stringify(r.body)).toBe(400);
+      r = await post(buyer, "/api/orders", {
+        ...base,
+        fulfillment: "delivery",
+        zone: "dattapara",
         address: "Hall 2, Room 7",
       });
+      expect(r.status, JSON.stringify(r.body)).toBe(400);
+      r = await post(buyer, "/api/orders", { ...base, fulfillment: "pickup" });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
-      expect(o).toMatchObject({ shipping_fee: 0, total: 500, delivery_address: "Hall 2, Room 7" });
+      expect(o).toMatchObject({ shipping_fee: 0, total: 500, fulfillment: { method: "pickup" } });
     });
   });
 

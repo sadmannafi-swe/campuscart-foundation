@@ -10,6 +10,7 @@ import {
   Receipt,
   Star,
   TrendingUp,
+  Truck,
   Users,
 } from "lucide-react";
 import type { SellerAnalytics } from "@shared/analytics";
@@ -91,6 +92,21 @@ function DashboardOverview() {
           </span>
         )}
       </div>
+
+      {store && !store.delivery && (
+        <Link
+          to="/sell/dashboard/delivery"
+          className="mt-4 flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-xs"
+          data-testid="delivery-setup-notice"
+        >
+          <Truck className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            <span className="block font-semibold">Set your delivery areas and charges</span>
+            Until you do, buyers can only choose free pickup from your store.{" "}
+            <span className="font-semibold text-primary underline">Open Delivery settings</span>
+          </span>
+        </Link>
+      )}
 
       {/* Add product — the first thing a seller sees */}
       <Link

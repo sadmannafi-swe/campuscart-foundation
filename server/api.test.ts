@@ -5,12 +5,15 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import { MongoClient } from "mongodb";
+import { openCampusForTests } from "./testCampuses";
 
 const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CLOUD = "https://res.cloudinary.com/testcloud/image/upload/v1";
 
 describe.skipIf(!MONGO)("CampusCart API", () => {
+  // Separation tests use a second campus (NSU), which is closed at launch.
+  openCampusForTests("nsu");
   let client: MongoClient;
   let app: import("express").Express;
   const dbName = `cc_test_${Date.now()}`;
@@ -225,11 +228,24 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
 
   let orderA: string, orderB: string;
   it("places one order per store with database prices, atomically", async () => {
+    // Both stores deliver to Dattapara for free (a store without settings is pickup only).
+    for (const s of [sellerA, sellerB])
+      expect(
+        (
+          await patch(s, "/api/seller/store", {
+            delivery: {
+              zones: { dattapara: { charge: 0, free: true, active: true } },
+              pickup: true,
+            },
+          })
+        ).status,
+      ).toBe(200);
     let r = await post(sellerA, "/api/orders", {
       university: "diu",
       items: [{ product_id: productA, quantity: 1 }],
       name: "Seller A",
       phone: "0170000",
+      fulfillment: "pickup",
       address: "Hall",
     });
     expect(r.status).toBe(400);
@@ -243,6 +259,8 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       ],
       name: "Buyer C",
       phone: "01700000000",
+      fulfillment: "delivery",
+      zone: "dattapara",
       address: "Hall 3, Room 12",
       note: "ring me",
     });
@@ -263,7 +281,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
     expect(sellerOrders).toHaveLength(1);
     expect(sellerOrders[0]).toMatchObject({
       customer_phone: "01700000000",
-      delivery_address: "Hall 3, Room 12",
+      delivery_address: "Dattapara — Hall 3, Room 12",
     });
     // unavailable product rolls back the whole order
     await patch(sellerB, `/api/seller/products/${productB}`, { in_stock: false });
@@ -275,6 +293,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       ],
       name: "Buyer C",
       phone: "0170000",
+      fulfillment: "pickup",
       address: "Hall",
     });
     expect(r.status).toBe(400);
@@ -407,6 +426,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
       items: [{ product_id: productB, quantity: 2 }],
       name: "Buyer C",
       phone: "01700000000",
+      fulfillment: "pickup",
       address: "Hall 3",
     });
     const b2 = (await sellerB.get("/api/seller/earnings")).body;
@@ -719,6 +739,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
         items,
         name: "Buyer C",
         phone: "01700000000",
+        fulfillment: "pickup",
         address: "Hall 3",
       });
     let r = await order([{ product_id: productN, quantity: 1 }], "diu");
@@ -739,6 +760,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
           items: [{ product_id: productB, quantity: 1 }],
           name: "B",
           phone: "0170000",
+          fulfillment: "pickup",
           address: "Hall",
         })
       ).status,

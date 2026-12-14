@@ -4,6 +4,12 @@ export interface University {
   name: string;
   short_name: string;
   is_active: boolean;
+  /**
+   * Open to the public: buyers can shop and sellers can open stores and list there.
+   * Only DIU at launch. Other campuses stay configured for later (is_active) but every
+   * buyer, seller and listing API refuses them until this is set to true.
+   */
+  is_open: boolean;
   sort_order: number;
 }
 
@@ -13,6 +19,7 @@ export const UNIVERSITIES: University[] = [
     name: "Daffodil International University",
     short_name: "DIU",
     is_active: true,
+    is_open: true,
     sort_order: 1,
   },
   {
@@ -20,16 +27,42 @@ export const UNIVERSITIES: University[] = [
     name: "North South University",
     short_name: "NSU",
     is_active: true,
+    is_open: false,
     sort_order: 2,
   },
-  { slug: "brac", name: "BRAC University", short_name: "BRAC", is_active: true, sort_order: 3 },
-  { slug: "ewu", name: "East West University", short_name: "EWU", is_active: true, sort_order: 4 },
-  { slug: "du", name: "University of Dhaka", short_name: "DU", is_active: true, sort_order: 5 },
+  {
+    slug: "brac",
+    name: "BRAC University",
+    short_name: "BRAC",
+    is_active: true,
+    is_open: false,
+    sort_order: 3,
+  },
+  {
+    slug: "ewu",
+    name: "East West University",
+    short_name: "EWU",
+    is_active: true,
+    is_open: false,
+    sort_order: 4,
+  },
+  {
+    slug: "du",
+    name: "University of Dhaka",
+    short_name: "DU",
+    is_active: true,
+    is_open: false,
+    sort_order: 5,
+  },
 ];
 
 export const universityBySlug = (slug: string) => UNIVERSITIES.find((u) => u.slug === slug);
 
-/** Zod-friendly check used by every marketplace-scoped API request. */
+/** A marketplace that is open to the public today (DIU only at launch). */
+export const isOpenUniversity = (slug: unknown): slug is string =>
+  typeof slug === "string" && UNIVERSITIES.some((u) => u.slug === slug && u.is_open);
+
+/** Zod-friendly check: a known university (open or not yet). */
 export const isUniversitySlug = (slug: unknown): slug is string =>
   typeof slug === "string" && UNIVERSITIES.some((u) => u.slug === slug);
 

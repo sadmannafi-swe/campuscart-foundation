@@ -19,7 +19,7 @@ import {
   OTHER_STORE_CATEGORY,
   PRODUCT_CONDITIONS,
   STORE_CATEGORIES,
-  universityBySlug,
+  isOpenUniversity,
 } from "../../shared/universities";
 import {
   LISTED_PRODUCT_CATEGORIES,
@@ -129,7 +129,9 @@ const departmentSchema = z
   });
 
 const sellerSchema = z.object({
-  university_slug: z.string().refine((s) => !!universityBySlug(s), "Select your university"),
+  university_slug: z
+    .string()
+    .refine((s) => isOpenUniversity(s), "CampusCart is open only at DIU for now"),
   full_name: z.string().trim().min(2).max(80),
   phone: z.string().trim().min(6).max(20),
   department: departmentSchema,

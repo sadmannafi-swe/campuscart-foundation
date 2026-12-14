@@ -91,6 +91,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       items,
       name: "Buyer",
       phone: "01700000000",
+      fulfillment: "pickup",
       address: "Hall 2, Room 7",
     });
 
@@ -634,6 +635,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         ],
         name: "Buyer",
         phone: "01700000000",
+        fulfillment: "pickup",
         address: "Hall 2",
         payment_method: "bkash",
         payer_number: "01811 223344",
@@ -646,6 +648,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         items: [{ product_id: shirt, variant_id: m, quantity: 1 }],
         name: "Buyer",
         phone: "01700000000",
+        fulfillment: "pickup",
         address: "Hall 2",
         payment_method: "bkash",
         payer_number: "01811223344",
@@ -660,6 +663,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         ],
         name: "Buyer",
         phone: "01700000000",
+        fulfillment: "pickup",
         address: "Hall 2",
       });
       expect(r.status).toBe(201);
@@ -678,6 +682,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         ],
         name: "Buyer",
         phone: "01700000000",
+        fulfillment: "pickup",
         address: "Hall 2",
         payment_method: "bkash",
         payer_number: "01811 223344",
@@ -723,6 +728,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
           items: [{ product_id: shirt, variant_id: await vid("M"), quantity: 1 }],
           name: "Buyer",
           phone: "01700000000",
+          fulfillment: "pickup",
           address: "Hall 2",
           payment_method: "nagad",
           ...(payer === undefined ? {} : { payer_number: payer }),
@@ -739,6 +745,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         items: [{ product_id: shirt, variant_id: await vid("M"), quantity: 1 }],
         name: "Buyer Two",
         phone: "01700000000",
+        fulfillment: "pickup",
         address: "Hall 4",
         payment_method: "bkash",
         payer_number: "01811 223344",

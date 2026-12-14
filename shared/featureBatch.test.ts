@@ -44,8 +44,51 @@ describe("cash-out charge (personal Send Money)", () => {
 });
 
 describe("delivery zones", () => {
-  it("an unconfigured store delivers free to every default zone and offers pickup", () => {
-    const zones = storeZones(undefined);
+  it("an unconfigured store offers no delivery zones, only free pickup (never silent free delivery)", () => {
+    expect(storeZones(undefined)).toEqual([]);
+    expect(storeZones(null)).toEqual([]);
+    expect(
+      quoteDelivery(undefined, { method: "delivery", zone: "dattapara", address: "Road 2" }).ok,
+    ).toBe(false);
+    expect(quoteDelivery(undefined, { method: "pickup" })).toMatchObject({
+      ok: true,
+      charge: 0,
+      address: `Pickup: ${PICKUP_ADDRESS}`,
+    });
+  });
+
+  it("a zone the saved settings leave out is not offered, rather than free", () => {
+    const zones = storeZones({ zones: { dattapara: { charge: 30, free: false, active: true } } });
+    expect(zones.map((z) => z.key)).toEqual(["dattapara"]);
+    expect(zones[0]).toMatchObject({ charge: 30, free: false });
+  });
+
+  // Every default zone and hall offered free, explicitly chosen.
+  const allFree: DeliverySettings = {
+    zones: Object.fromEntries(
+      [
+        "hall",
+        "dattapara",
+        "changaon",
+        "model_town",
+        "khagan",
+        "akrain",
+        "paragram",
+        "torque_fashion",
+        "others",
+      ].map((k) => [k, { charge: 0, free: true, active: true }]),
+    ),
+    halls: Object.fromEntries(
+      ["yksg_1", "yksg_2", "yksg_3", "rasg_1", "rasg_2"].map((k) => [
+        k,
+        { charge: 0, free: true, active: true },
+      ]),
+    ),
+    others_note: "Ashulia",
+  };
+
+  it("offers every default zone and hall when the seller turned them all on", () => {
+    const zones = storeZones(allFree);
     expect(zones.map((z) => z.key)).toEqual([
       "hall",
       "dattapara",
@@ -65,18 +108,15 @@ describe("delivery zones", () => {
       "RASG - 2",
     ]);
     expect(zones.every((z) => z.charge === 0)).toBe(true);
-    expect(quoteDelivery(undefined, { method: "pickup" })).toMatchObject({
-      ok: true,
-      charge: 0,
-      address: `Pickup: ${PICKUP_ADDRESS}`,
-    });
   });
 
   const settings: DeliverySettings = {
     zones: {
+      hall: { charge: 0, free: true, active: true },
       dattapara: { charge: 30, free: false, active: true },
       khagan: { charge: 50, free: false, active: false },
       changaon: { charge: 40, free: true, active: true },
+      others: { charge: 70, free: false, active: true },
     },
     halls: {
       yksg_1: { charge: 20, free: false, active: true },
@@ -119,7 +159,10 @@ describe("delivery zones", () => {
   });
 
   it("only zones every store delivers to are offered for a multi-store order", () => {
-    const common = commonZones([storeZones(settings), storeZones(undefined)]);
+    const common = commonZones([storeZones(settings), storeZones(allFree)]);
+    expect(common.map((z) => z.key)).toContain("dattapara");
+    // a store with no delivery settings shares no delivery zone with anyone
+    expect(commonZones([storeZones(settings), storeZones(undefined)])).toEqual([]);
     expect(common.map((z) => z.key)).not.toContain("khagan");
     expect(common.map((z) => z.key)).not.toContain(customZoneKey("Ashulia Bazar"));
     expect(common.find((z) => z.key === "hall")!.halls!.map((h) => h.key)).not.toContain("rasg_2");

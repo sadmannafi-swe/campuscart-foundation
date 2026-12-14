@@ -8,12 +8,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { MongoClient } from "mongodb";
+import { openCampusForTests } from "./testCampuses";
 
 const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CLOUD = "https://res.cloudinary.com/testcloud/image/upload/v1";
 
 describe.skipIf(!MONGO)("Others categories", () => {
+  // Separation tests use a second campus (NSU), which is closed at launch.
+  openCampusForTests("nsu");
   let client: MongoClient;
   let app: import("express").Express;
   let db: typeof import("./lib/db");

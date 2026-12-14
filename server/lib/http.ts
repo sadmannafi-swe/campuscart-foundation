@@ -3,7 +3,7 @@ import { fromNodeHeaders } from "better-auth/node";
 import { ObjectId } from "mongodb";
 import { z, ZodError, type ZodTypeAny } from "zod";
 import { getAuth } from "./auth";
-import { isUniversitySlug } from "../../shared/universities";
+import { isOpenUniversity, isUniversitySlug } from "../../shared/universities";
 import { col } from "./db";
 import { logError } from "./log";
 import type { StaffRole } from "../../shared/roles";
@@ -289,6 +289,7 @@ export const newId = () => crypto.randomUUID();
 export function marketplaceParam(value: unknown): string {
   if (typeof value !== "string" || !value) throw badRequest("University marketplace is required");
   if (!isUniversitySlug(value)) throw badRequest("Unknown university marketplace");
+  if (!isOpenUniversity(value)) throw badRequest("This university marketplace isn't open yet");
   return value;
 }
 export const uuid = z.string().uuid();

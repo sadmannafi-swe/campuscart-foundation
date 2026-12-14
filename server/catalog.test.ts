@@ -21,6 +21,10 @@ import { catalogFilter, catalogSort, listParam, parseCatalogQuery } from "./lib/
 import type { ProductDoc, PromotionDoc, ReviewDoc, StoreDoc } from "./lib/db";
 import { filterProducts, type CatalogQuery as BrowserQuery } from "../src/lib/catalog";
 import { liveProductFromApi, liveProductSlug } from "../src/lib/liveCatalog";
+import { openCampusForTests } from "./testCampuses";
+
+// Separation tests use a second campus (NSU), which is closed at launch.
+openCampusForTests("nsu");
 
 const MONGO = process.env["TEST_MONGODB_URI"];
 

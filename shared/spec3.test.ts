@@ -62,6 +62,7 @@ describe("delivery charges", () => {
   });
   it("a shared hall charge applies to every active hall", () => {
     const settings = {
+      zones: { hall: { charge: 0, free: true, active: true } },
       halls: {
         yksg_1: { charge: 10, free: false, active: true },
         rasg_1: { charge: 10, free: false, active: false },

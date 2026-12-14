@@ -219,14 +219,8 @@ ordersRouter.post("/orders", async (req, res) => {
       // Delivery charge per store, always from the store's own saved zones (the client
       // only says where; it never sends a charge). Pickup is free.
       const quotes = new Map<string, Extract<DeliveryQuote, { ok: true }>>();
+      // A store without delivery settings offers pickup only (no free-delivery fallback).
       for (const st of stores) {
-        // Older app versions send only an address: allowed only for stores without
-        // delivery settings, which charge nothing anyway.
-        const legacy = body.fulfillment === "delivery" && !body.zone && !st.delivery;
-        if (legacy) {
-          if (body.address.length < 3) throw badRequest("Please fill in your delivery address");
-          continue;
-        }
         const q = quoteDelivery(
           st.delivery,
           {

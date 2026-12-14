@@ -148,8 +148,14 @@ function CheckoutPage() {
   // Zones every store in the order delivers to; pickup only if every store offers it.
   const zones = commonZones(storeOpts.map((o) => o?.delivery?.zones ?? []));
   const pickup = storeOpts.length > 0 && storeOpts.every((o) => o?.delivery?.pickup);
+  // Pickup only when offered; when no area is deliverable but pickup is, start on pickup.
+  const optionsReady = storeOpts.length > 0 && storeOpts.every((o) => !!o);
   const fulfillment: CheckoutDeliveryState =
-    delivery.method === "pickup" && !pickup ? { ...delivery, method: "delivery" } : delivery;
+    delivery.method === "pickup" && !pickup
+      ? { ...delivery, method: "delivery" }
+      : delivery.method === "delivery" && optionsReady && zones.length === 0 && pickup
+        ? { ...delivery, method: "pickup" }
+        : delivery;
   // Per-store delivery charge (each seller charges for their own parcel).
   const chargeOf = (sid: string) =>
     storeCharge(pay.options.find((o) => o.store_id === sid)?.delivery?.zones, fulfillment);

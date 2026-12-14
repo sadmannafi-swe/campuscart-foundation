@@ -91,9 +91,13 @@ export function CheckoutDelivery({
           </span>
         </p>
       ) : zones.length === 0 ? (
-        <p className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive">
-          These stores don't deliver to a common area. Order from them separately
-          {pickup ? " or choose pickup" : ""}.
+        <p
+          className="rounded-xl bg-destructive/10 p-3 text-sm text-destructive"
+          data-testid="delivery-unavailable"
+        >
+          Delivery isn't available for this order: the seller hasn't set delivery areas yet, or the
+          stores in your cart don't deliver to a common area.
+          {pickup ? " Choose pickup," : ""} order from the stores separately, or message the seller.
         </p>
       ) : (
         <div className="space-y-3">

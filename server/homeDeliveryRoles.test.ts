@@ -296,6 +296,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
         items: [{ product_id: mattress, variant_id: three.id, quantity: 1, price: 1 }],
         name: "Buyer",
         phone: "01700000000",
+        fulfillment: "pickup",
         address: "Hall 2, Room 7",
       });
       expect(o.status, JSON.stringify(o.body)).toBe(201);

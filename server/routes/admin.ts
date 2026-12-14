@@ -65,7 +65,7 @@ adminRouter.get("/audit", requireAdmin, async (req, res) => {
   res.json(rows.map((r) => toApi(r)));
 });
 
-/** Platform-wide analytics (admins only). */
+/** Platform-wide analytics: aggregates only (Admins and Moderators, as documented). */
 adminRouter.get("/analytics", async (req, res) => {
   const range = parse(z.enum(ANALYTICS_RANGES), String(req.query["range"] ?? "30d"));
   res.json(await adminAnalytics(range));
@@ -163,10 +163,15 @@ adminRouter.post("/stores/:id/status", async (req, res) => {
   res.json({ ok: true });
 });
 
-adminRouter.get("/orders", async (_req, res) => {
+adminRouter.get("/orders", async (req, res) => {
   const orders = await col.orders().find().sort({ created_at: -1 }).limit(2000).toArray();
+  // Moderators see orders for store oversight, but not payment records: wallet
+  // numbers, TrxIDs and sender numbers are for Admins (Order Payments) only.
+  const moderator = req.staffRole !== "admin";
   const list: AdminOrder[] = orders.map((o) => {
     const { order_items, ...order } = orderToApi(o);
+    if (moderator && order.payment)
+      order.payment = { method: order.payment.method, status: order.payment.status } as never;
     return { order, items: order_items };
   });
   const summaries: Record<string, StoreOrderSummary> = {};

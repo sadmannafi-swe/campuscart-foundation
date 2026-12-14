@@ -20,6 +20,10 @@ import {
   searchListings,
   type SearchListing,
 } from "./lib/search";
+import { openCampusForTests } from "./testCampuses";
+
+// Separation tests use a second campus (NSU), which is closed at launch.
+openCampusForTests("nsu");
 
 const MONGO = process.env["TEST_MONGODB_URI"];
 

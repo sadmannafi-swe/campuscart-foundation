@@ -55,6 +55,7 @@ describe.skipIf(!MONGO)("order refunds", () => {
       items: [{ product_id: productId, quantity: 1 }],
       name: "Refund Buyer",
       phone: "01744444444",
+      fulfillment: "pickup",
       address: "Hall 2, Room 9",
     });
     expect(r.status, JSON.stringify(r.body)).toBe(201);

@@ -63,6 +63,68 @@ function HelpPage() {
         </dl>
       </LegalSection>
 
+      <LegalSection id="payment-verification" title="How online payments are checked">
+        <LegalList>
+          <li>
+            CampusCart does not process or hold payments. A bKash or Nagad payment goes straight
+            from you to the seller's account shown at checkout.
+          </li>
+          <li>
+            After you pay, enter the TrxID (and the number you sent from). The seller checks it
+            against their own bKash or Nagad statement and marks the payment as received or not
+            received. Until then your order shows "Payment pending verification".
+          </li>
+          <li>
+            If the seller can't find your payment, you get a notification with their reason. Check
+            the TrxID and amount, then message the seller or use "Report a problem" on the order.
+          </li>
+          <li>
+            A seller can't mark an order delivered while its online payment is still waiting to be
+            checked.
+          </li>
+        </LegalList>
+      </LegalSection>
+
+      <LegalSection id="delivery" title="Delivery and pickup">
+        <LegalList>
+          <li>
+            Each seller sets the areas they deliver to and the delivery charge for each area. At
+            checkout you only see the areas every store in your order delivers to, with the charge.
+          </li>
+          <li>
+            Until a seller sets delivery areas, their store offers pickup only. Pickup is free; the
+            seller's pickup point is shown at checkout.
+          </li>
+          <li>
+            The delivery charge is fixed when you place the order. Delivery is arranged by the
+            seller, not by CampusCart; message the seller about timing.
+          </li>
+        </LegalList>
+      </LegalSection>
+
+      <LegalSection id="cancellations-refunds" title="Cancellations and refunds">
+        <LegalList>
+          <li>
+            You can cancel an order from your orders page while it is confirmed and not yet
+            delivered, as long as the seller hasn't confirmed receiving an online payment.
+          </li>
+          <li>
+            Once the seller has confirmed your payment, message the seller to cancel; they arrange
+            the refund with you. Delivered or cancelled orders can't be changed.
+          </li>
+          <li>
+            Because payments go directly to the seller, refunds come from the seller, not from
+            CampusCart. If a seller doesn't respond, use "Report a problem" on the order: the admins
+            review it and can record a refund the seller has made, or act against the store under
+            the{" "}
+            <Link to="/seller-rules" className={linkClass}>
+              seller rules
+            </Link>
+            .
+          </li>
+        </LegalList>
+      </LegalSection>
+
       <LegalSection id="selling" title="Selling">
         <dl className="space-y-4">
           <Faq q="Who can open a store?">
@@ -93,8 +155,9 @@ function HelpPage() {
       <LegalSection id="account" title="Your account">
         <dl className="space-y-4">
           <Faq q="I forgot my password.">
-            On the sign-in page, enter your e-mail and choose "Forgot password?". We e-mail you a
-            link to set a new one.
+            On the sign-in page, enter your e-mail and choose "Forgot password?". If password
+            e-mails are available we send you a link to set a new one; if not, the page says so, and
+            you can message us on WhatsApp for help.
           </Faq>
           <Faq q="How do I delete my account?">
             On your{" "}

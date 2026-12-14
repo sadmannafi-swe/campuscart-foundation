@@ -107,6 +107,7 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
       items: [{ product_id: product2, quantity: 1 }],
       name: "Unhappy Buyer",
       phone: "01733333333",
+      fulfillment: "pickup",
       address: "Hall 1, Room 3",
     });
     expect(o.status, JSON.stringify(o.body)).toBe(201);

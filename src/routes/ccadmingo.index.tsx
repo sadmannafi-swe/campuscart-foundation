@@ -90,6 +90,8 @@ function AdminConsole() {
     queryKey: ["cc-admin-orders"],
     queryFn: () =>
       api<{ orders: AdminOrder[]; summaries: Record<string, StoreOrderSummary> }>("/admin/orders"),
+    // Order records (buyer contacts, payments) are Admin-only on the server.
+    enabled: role === "admin",
     refetchInterval: 30000,
   });
 

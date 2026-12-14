@@ -64,7 +64,15 @@ function TermsPage() {
           <li>
             You pay the seller directly: cash on delivery or pickup, or bKash/Nagad to the account
             the seller shows, entering the TrxID so the seller can check it. CampusCart does not
-            hold your money.
+            hold your money, so refunds come from the seller.{" "}
+            <Link
+              to="/help"
+              hash="cancellations-refunds"
+              className="font-medium text-primary underline-offset-2 hover:underline"
+            >
+              Cancellations, refunds, payment checks and delivery
+            </Link>{" "}
+            are explained in Help.
           </li>
           <li>
             Check what you receive. If something is wrong, contact the seller first, then use

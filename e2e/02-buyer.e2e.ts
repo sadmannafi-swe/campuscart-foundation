@@ -30,11 +30,12 @@ test.describe("buyer", () => {
     await expect(page).toHaveURL(/\/checkout/);
     await page.locator("#co-name").fill(ACCOUNTS.buyer.name);
     await page.locator("#co-phone").fill("01712345678");
-    // Delivery: pickup is offered; choose an area (searchable), then the address.
-    await expect(page.getByTestId("fulfillment-pickup")).toBeVisible();
-    await page.locator("#zone-search").fill("datta");
-    await page.getByRole("radio", { name: /Dattapara/ }).click();
-    await page.locator("#co-address").fill("DIU Hall 2, room 214");
+    // The store hasn't set delivery areas yet, so it is pickup only: checkout switches
+    // to pickup and stays there (no delivery areas to choose from).
+    await expect(page.getByTestId("fulfillment-pickup")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("fulfillment-delivery").click();
+    await expect(page.getByTestId("fulfillment-pickup")).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("#zone-search")).toHaveCount(0);
     await expect(page.getByTestId("summary-delivery")).toContainText("Free");
     await page.getByRole("button", { name: "Place Order" }).click();
     await expect(page.getByRole("heading", { name: "Order placed" })).toBeVisible();
@@ -45,9 +46,7 @@ test.describe("buyer", () => {
     await expect(order.first()).toBeVisible();
     await expect(order.first()).toContainText(new RegExp(`Total\\s*৳${PRODUCT.price}`));
     await expect(order.first()).toContainText("Cash on Delivery");
-    await expect(order.first().getByTestId("order-fulfillment")).toContainText(
-      "Delivery · Dattapara",
-    );
+    await expect(order.first().getByTestId("order-fulfillment")).toContainText("Pickup");
     await expect(order.first()).toContainText("Confirmed");
   });
 

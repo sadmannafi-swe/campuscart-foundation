@@ -1,12 +1,31 @@
 # CampusCart — launch checklist
 
-Last checked: 12 December 2026. This is the short, current list: what is done, and
+Last checked: 14 December 2026 (pre-launch audit, §0). This is the short, current list: what is done, and
 what only the owner can do. The detailed history stays in
 `docs/PRODUCTION_READINESS.md`; SEO details are in `docs/SEO.md`.
 
 Secrets are never written here. Settings are listed by name only.
 
 ---
+
+## 0. Pre-launch audit, 14 December 2026
+
+Fixed in this release (API-enforced, with tests in `server/launch.test.ts`):
+
+| Severity | Issue                                                                                                                                              | Fix                                                                                                                                                                                                                 |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| High     | The API accepted NSU, BRAC, EWU and DU for the catalogue, stores, orders, seller registration and Pre-Owned/BashaLagbe/Blood posts.                | `is_open` in `shared/universities.ts`: only DIU is open. Closed campuses get 400. The others stay defined (`is_active`) so opening one later is a one-line change.                                                  |
+| High     | A store that never saved delivery settings offered free delivery to every area (2 live stores were in this state).                                 | No settings = pickup only, in the shared quote, the payment options and order creation (the old address-only request shape no longer gets free delivery). Checkout switches to pickup; sellers see a set-up notice. |
+| Medium   | Help said password-reset e-mails are always sent; refund, cancellation, payment-check and delivery rules weren't written down for buyers.          | Help now has "How online payments are checked", "Delivery and pickup" and "Cancellations and refunds", written from what the API does; Terms link to them. No guarantees added.                                     |
+| Low      | The seller's new-order notice didn't say an online payment was waiting to be checked; the admin dashboard polled an Admin-only API for Moderators. | Notice now ends "· bKash/Nagad payment to verify"; the dashboard only asks for orders when the viewer is an Admin. `/api/admin/orders` also redacts payment fields for non-Admins as a second guard.                |
+
+Checked and fine: Moderators get 403 on orders, order payments, refunds, users,
+roles, payments, audit and health; `role` can't be set by a client; upload formats are
+signed (no SVG/PDF) and land in the uploader's own folder; payment proofs and student-ID
+photos are private Cloudinary assets; sitemap and SEO pages list DIU only.
+
+Known, not fixed here: the 8 MB upload limit is checked in the browser only (Cloudinary's
+own plan limit still applies).
 
 ## 1. Owner actions, most important first
 

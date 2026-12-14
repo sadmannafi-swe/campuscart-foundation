@@ -6,8 +6,8 @@
  * A store's zones are the default campus zones (fixed keys, so a cart with several
  * stores can match them) plus the seller's own custom zones. "Hall" holds the halls,
  * each with its own charge. "Others" lets the buyer type the place; the seller sets its
- * charge. A store that never saved zones offers every default zone free of charge, which
- * is what every order cost before zones existed.
+ * charge. A store that never saved zones offers only the free pickup point until the
+ * seller sets delivery charges; orders already placed keep the charge they were placed with.
  */
 
 export const PICKUP_ADDRESS = "Knowledge Tower, AB4 Building";
@@ -105,20 +105,28 @@ export interface DeliveryZoneOption {
   note?: string | null;
 }
 
-const OFF: ChargeSetting = { charge: 0, free: true, active: true };
-
 /** "Model Town " → "model town": custom zones with the same name match across stores. */
 export const normalizeZoneName = (name: string) =>
   name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 
 export const customZoneKey = (name: string) => `c:${normalizeZoneName(name)}`;
 
-const effective = (s: ChargeSetting | undefined): ChargeSetting =>
-  s ? { charge: s.free ? 0 : s.charge, free: s.free || s.charge === 0, active: s.active } : OFF;
+/** A zone the saved settings don't mention is not offered (never silently free). */
+const NOT_OFFERED: ChargeSetting = { charge: 0, free: false, active: false };
 
-/** The zones a store offers, in display order (inactive ones left out). */
+const effective = (s: ChargeSetting | undefined): ChargeSetting =>
+  s
+    ? { charge: s.free ? 0 : s.charge, free: s.free || s.charge === 0, active: s.active }
+    : NOT_OFFERED;
+
+/**
+ * The zones a store offers, in display order (inactive ones left out). A store that
+ * has never saved its delivery settings offers no delivery zones — only the free
+ * pickup point — so skipping setup can never mean "free delivery everywhere".
+ */
 export function storeZones(settings: DeliverySettings | null | undefined): DeliveryZoneOption[] {
-  const s = settings ?? {};
+  if (!settings) return [];
+  const s = settings;
   const out: DeliveryZoneOption[] = [];
   for (const z of DEFAULT_ZONES) {
     const cfg = effective(s.zones?.[z.key]);

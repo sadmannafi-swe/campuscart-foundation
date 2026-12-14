@@ -82,8 +82,9 @@ function DeliverySettingsPage() {
             >
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
               <p>
-                You haven&apos;t saved delivery settings yet, so buyers currently see every area
-                with free delivery. Set your charges below and press Save Changes.
+                You haven&apos;t saved delivery settings yet, so buyers can only choose free pickup
+                from your store. Set the places you deliver to and their charges below, then press
+                Save Changes.
               </p>
             </div>
           )}

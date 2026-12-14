@@ -106,6 +106,35 @@ test.describe("public pages", () => {
     await expect(link).toHaveAttribute("href", /^https:\/\/wa\.me\/8801883240405\?text=/);
   });
 
+  test("help explains payment checks, delivery, cancellations and refunds", async ({ page }) => {
+    await page.goto("/help");
+    for (const heading of [
+      "How online payments are checked",
+      "Delivery and pickup",
+      "Cancellations and refunds",
+    ])
+      await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await expect(page.getByText(/CampusCart does not process or hold payments/)).toBeVisible();
+  });
+
+  test("only the DIU marketplace is open", async ({ page }) => {
+    expect((await page.request.get("/api/products?university=diu")).status()).toBe(200);
+    for (const slug of ["nsu", "brac", "ewu", "du"])
+      expect((await page.request.get(`/api/products?university=${slug}`)).status()).toBe(400);
+  });
+
+  test("trust pages fit a 360-px phone", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    for (const path of ["/help", "/terms", "/privacy", "/seller-rules"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow, path).toBeLessThanOrEqual(0);
+    }
+  });
+
   test("unknown pages say so", async ({ page }) => {
     await page.goto("/no-such-page-e2e");
     await expect(page.getByRole("main")).toContainText(/not found|doesn.t exist/i);

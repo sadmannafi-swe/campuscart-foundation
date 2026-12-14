@@ -37,7 +37,10 @@ export async function notifyNewOrder(order: OrderDoc, session?: ClientSession) {
     "seller",
     "new_order",
     "New order received",
-    `Order ${ref(order._id)} from ${order.customer_name} · ৳${order.total}`,
+    `Order ${ref(order._id)} from ${order.customer_name} · ৳${order.total}` +
+      (order.payment?.status === "pending_verification"
+        ? ` · ${order.payment.method === "nagad" ? "Nagad" : "bKash"} payment to verify`
+        : ""),
     order._id,
     session,
   );

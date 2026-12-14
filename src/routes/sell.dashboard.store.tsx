@@ -536,7 +536,7 @@ function DeliverySection({ store }: { store: Store }) {
       <p className="text-sm text-muted-foreground">
         {store.delivery
           ? `You deliver to ${zones.length} ${zones.length === 1 ? "area" : "areas"}${pickupOffered(store.delivery) ? " and offer free pickup" : ""}.`
-          : "Not set yet — buyers currently see every area with free delivery."}
+          : "Not set yet — buyers can only choose free pickup until you set your delivery areas and charges."}
       </p>
       <Button asChild variant="outline" size="sm">
         <Link to="/sell/dashboard/delivery">Open delivery settings</Link>

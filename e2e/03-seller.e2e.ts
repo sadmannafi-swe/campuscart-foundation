@@ -15,8 +15,9 @@ test.describe("seller", () => {
     await page.goto("/sell/dashboard/orders");
     const order = page.locator("[id^=order-]").filter({ hasText: PRODUCT.name }).first();
     await expect(order).toBeVisible();
-    // The seller sees the delivery details the buyer entered.
-    await expect(order).toContainText("DIU Hall 2, room 214");
+    // The store has no delivery areas yet, so the buyer chose pickup: the seller sees it.
+    await expect(order).toContainText("Pickup · Knowledge Tower, AB4 Building");
+    await expect(order).toContainText("Nadia Buyer");
 
     await order.getByRole("combobox").click();
     await page.getByRole("option", { name: "Delivered" }).click();
