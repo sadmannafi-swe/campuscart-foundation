@@ -64,6 +64,39 @@ export async function notifyStatusChange(order: OrderDoc, status: OrderDoc["stat
   }
 }
 
+/** The seller verified or rejected the buyer's bKash/Nagad payment. */
+export async function notifyPaymentDecision(
+  order: OrderDoc,
+  storeName: string,
+  action: "verify" | "reject",
+  reason: string | null,
+) {
+  const wallet = order.payment?.method === "nagad" ? "Nagad" : "bKash";
+  const amount = order.payment?.amount ?? order.total;
+  if (action === "verify") {
+    await add(
+      order.buyer_id,
+      "buyer",
+      "payment_verified",
+      "Payment verified",
+      `${storeName} confirmed receiving your ${wallet} payment of ৳${amount} for order ${ref(order._id)}.`,
+      order._id,
+    );
+  } else {
+    await add(
+      order.buyer_id,
+      "buyer",
+      "payment_rejected",
+      "Payment not accepted",
+      `${storeName} couldn't confirm your ${wallet} payment for order ${ref(order._id)}. Reason: ${reason ?? "not given"}. Message the seller, cancel the order, or report a problem from My orders.`.slice(
+        0,
+        500,
+      ),
+      order._id,
+    );
+  }
+}
+
 /**
  * An admin recorded (or corrected) a refund on a delivered order. `order` is the order
  * after the change. The seller also learns how it affects their platform fee.

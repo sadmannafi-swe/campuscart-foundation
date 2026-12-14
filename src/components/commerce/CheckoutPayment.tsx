@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Banknote, Check, Copy, Smartphone } from "lucide-react";
+import { Banknote, Check, Copy, ImagePlus, Loader2, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import {
   ACCOUNT_TYPE_ACTION,
@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label";
 import { apiPost } from "@/lib/api";
 import type { CartItem } from "@/lib/cart";
 import { formatPrice } from "@/lib/format";
+import { uploadImage } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 
 export type CheckoutMethod = "cod" | Wallet;
@@ -70,6 +71,8 @@ export function CheckoutPayment({
   onTrxId,
   payerNumber,
   onPayerNumber,
+  proofIds,
+  onProof,
 }: {
   /** Per store: what to pay with the chosen wallet (null = not this wallet / COD). */
   quotes: Record<string, CashoutQuote | null>;
@@ -82,6 +85,9 @@ export function CheckoutPayment({
   onTrxId: (storeId: string, trx: string) => void;
   payerNumber: string;
   onPayerNumber: (n: string) => void;
+  /** Optional payment screenshot per store (private upload id). */
+  proofIds: Record<string, string>;
+  onProof: (storeId: string, id: string | null) => void;
 }) {
   const choices: { id: CheckoutMethod; label: string; hint: string }[] = [
     { id: "cod", label: "Cash on Delivery", hint: "Pay the seller on delivery or pickup." },
@@ -223,6 +229,12 @@ export function CheckoutPayment({
                   required
                 />
               </div>
+              <ProofUpload
+                id={`proof-${sid}`}
+                storeName={opt.store_name}
+                uploaded={!!proofIds[sid]}
+                onUploaded={(id) => onProof(sid, id)}
+              />
             </div>
           );
         })}
@@ -264,6 +276,88 @@ export function CheckoutPayment({
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * Optional screenshot of the wallet's confirmation screen. It is uploaded privately: only
+ * the seller (and CampusCart admins) can open it, through a short-lived link.
+ */
+function ProofUpload({
+  id,
+  storeName,
+  uploaded,
+  onUploaded,
+}: {
+  id: string;
+  storeName: string;
+  uploaded: boolean;
+  onUploaded: (id: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState<string | null>(null);
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    try {
+      onUploaded(await uploadImage(file, "payment-proof"));
+      setName(file.name);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-1">
+      <p className="text-sm font-medium">
+        Payment screenshot <span className="font-normal text-muted-foreground">(optional)</span>
+      </p>
+      {uploaded ? (
+        <p className="flex items-center gap-2 text-xs" data-testid="proof-uploaded">
+          <Check className="size-4 text-accent" aria-hidden="true" />
+          <span className="min-w-0 truncate">{name ?? "Screenshot added"}</span>
+          <button
+            type="button"
+            className="font-semibold text-primary hover:underline"
+            onClick={() => {
+              onUploaded(null);
+              setName(null);
+            }}
+          >
+            Remove
+          </button>
+        </p>
+      ) : (
+        <label
+          htmlFor={id}
+          className={cn(
+            "flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground hover:bg-muted/50",
+            busy && "pointer-events-none opacity-60",
+          )}
+        >
+          {busy ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <ImagePlus className="size-4" aria-hidden="true" />
+          )}
+          {busy ? "Uploading…" : `Add a screenshot of your payment to ${storeName}`}
+          <input
+            id={id}
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            onChange={(e) => {
+              void pick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+      )}
+      <p className="text-[11px] text-muted-foreground">
+        Helps the seller find your payment. Only the seller and CampusCart admins can see it.
+      </p>
+    </div>
   );
 }
 

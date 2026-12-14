@@ -106,6 +106,11 @@ export interface OrderPayment {
   status: PaymentStatus;
   submitted_at?: string | null;
   verified_at?: string | null;
+  /** Set when the seller rejected the payment, with the reason the buyer is shown. */
+  rejected_at?: string | null;
+  rejection_reason?: string | null;
+  /** A payment screenshot was uploaded (the image itself is private). */
+  has_proof?: boolean;
 }
 
 // ---- Personal-account "Send Money" cash-out charge ---------------------------------

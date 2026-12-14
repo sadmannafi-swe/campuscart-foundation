@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { CheckCircle2, Circle, Loader2, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { SellerShell, StoreAvatar } from "@/components/seller/SellerShell";
@@ -23,11 +23,9 @@ import {
   paymentDraft,
   paymentPayload,
 } from "@/components/seller/ContactPaymentFields";
-import { DeliveryZonesEditor } from "@/components/seller/DeliveryZonesEditor";
 import { DeliveryTimeEditor } from "@/components/seller/DeliveryTimeEditor";
 import { deliveryTimeDraft, deliveryTimePayload } from "@/lib/deliveryTimeDraft";
-import { storeZones } from "@shared/delivery";
-import { deliveryDraft, deliveryPayload, deliveryProblems } from "@/lib/deliveryDraft";
+import { pickupOffered, storeZones } from "@shared/delivery";
 import { WHATSAPP_DIGITS } from "@shared/sellerPayments";
 import {
   MAX_OTHER_LINKS,
@@ -518,27 +516,32 @@ function ContactSection({ store }: { store: Store }) {
   );
 }
 
+/** Delivery zones and charges live on their own page; this card links there. */
 function DeliverySection({ store }: { store: Store }) {
-  const { busy, save } = useSave();
-  const [draft, setDraft] = useState(() => deliveryDraft(store.delivery));
-  useEffect(() => setDraft(deliveryDraft(store.delivery)), [store.delivery]);
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    const problems = deliveryProblems(draft);
-    if (problems.length) return void toast.error(problems[0]);
-    await save({ delivery: deliveryPayload(draft) }, "Delivery zones saved");
-  }
+  const zones = storeZones(store.delivery);
   return (
-    <Section
+    <section
       id="delivery"
-      title="Delivery zones & charges"
-      hint="Turn on the areas you deliver to and set each charge in whole taka, or mark it free. Buyers pay the charge for their area; CampusCart calculates it from these settings."
-      onSubmit={onSubmit}
-      busy={busy}
-      done={!!store.delivery}
+      className="card-surface mt-4 scroll-mt-20 space-y-3 p-4 sm:p-6"
+      aria-labelledby="delivery-h"
     >
-      <DeliveryZonesEditor value={draft} onChange={setDraft} />
-    </Section>
+      <h2 id="delivery-h" className="flex items-center gap-2 font-display text-lg font-semibold">
+        {store.delivery ? (
+          <CheckCircle2 className="size-5 text-success" aria-label="Done" />
+        ) : (
+          <Circle className="size-5 text-muted-foreground" aria-label="Not done yet" />
+        )}
+        Delivery zones & charges
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        {store.delivery
+          ? `You deliver to ${zones.length} ${zones.length === 1 ? "area" : "areas"}${pickupOffered(store.delivery) ? " and offer free pickup" : ""}.`
+          : "Not set yet — buyers currently see every area with free delivery."}
+      </p>
+      <Button asChild variant="outline" size="sm">
+        <Link to="/sell/dashboard/delivery">Open delivery settings</Link>
+      </Button>
+    </section>
   );
 }
 

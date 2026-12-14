@@ -44,6 +44,7 @@ import {
 import { processEmailOutbox } from "../lib/outbox";
 import { orderPromise } from "../../shared/deliveryTime";
 import { logError } from "../lib/log";
+import { assertOwnPrivateId } from "../lib/cloudinary";
 
 export const ordersRouter = Router();
 // Sign-in applies to this router's own paths only, so unknown /api paths answer 404.
@@ -53,6 +54,18 @@ export function orderToApi(o: OrderDoc): Order {
   // The refund history stays with the admins (its notes can mention payment details);
   // buyers and sellers see the refunded total.
   const { items, payment_trx_key: _trxKey, refunds: _refunds, ...rest } = o;
+  // The screenshot is private (signed links on the verification pages only), and who
+  // acted when stays in the payment history for the seller and admins.
+  if (rest.payment) {
+    const {
+      proof_id,
+      history: _history,
+      verified_by: _vb,
+      rejected_by: _rb,
+      ...payment
+    } = rest.payment;
+    rest.payment = { ...payment, ...(payment.method === "cod" ? {} : { has_proof: !!proof_id }) };
+  }
   const api = toApi(rest);
   // Older rows may still say pending/processing/shipped: they are Confirmed now.
   api.status = normalizeOrderStatus(rest.status);
@@ -93,6 +106,8 @@ const placeSchema = z.object({
   trx_ids: z.record(z.string(), z.string().max(40)).default({}),
   /** Online payment: the buyer's wallet number they paid from (11 digits). */
   payer_number: z.string().max(20).optional(),
+  /** Online payment, optional: a screenshot of each store's payment (store id → private id). */
+  proof_ids: z.record(z.string(), z.string().max(300)).default({}),
 });
 
 /**
@@ -230,6 +245,7 @@ ordersRouter.post("/orders", async (req, res) => {
       // ordered from it, and the buyer must give a TrxID per store. Otherwise it's COD.
       const wallet: Wallet | null = body.payment_method === "cod" ? null : body.payment_method;
       const trxFor = new Map<string, string>();
+      const proofFor = new Map<string, string>();
       const payerNumber = (body.payer_number ?? "").replace(/[\s-]/g, "");
       if (wallet && !WALLET_NUMBER.test(payerNumber))
         throw badRequest(
@@ -251,6 +267,8 @@ ordersRouter.post("/orders", async (req, res) => {
           if ([...trxFor.values()].includes(trx))
             throw badRequest("Each store needs its own payment and TrxID");
           trxFor.set(st._id, trx);
+          const proof = body.proof_ids[st._id];
+          if (proof) proofFor.set(st._id, assertOwnPrivateId(proof, buyer.id, "payment-proof"));
         }
       }
 
@@ -350,6 +368,9 @@ ordersRouter.post("/orders", async (req, res) => {
                   zone_key: quote.zone_key,
                   zone_name: quote.zone_name,
                   hall: quote.hall,
+                  charge: quote.charge,
+                  free: quote.free,
+                  rule: quote.rule,
                 },
               }
             : {}),
@@ -370,6 +391,16 @@ ordersRouter.post("/orders", async (req, res) => {
                   status: "pending_verification",
                   submitted_at: now,
                   verified_at: null,
+                  proof_id: proofFor.get(store._id) ?? null,
+                  history: [
+                    {
+                      action: "submitted",
+                      actor: "buyer",
+                      actor_id: buyer.id,
+                      note: null,
+                      at: now,
+                    },
+                  ],
                 }
               : { method: "cod", status: "cod" },
           ...(wallet ? { payment_trx_key: `${wallet}:${trxFor.get(store._id)}` } : {}),

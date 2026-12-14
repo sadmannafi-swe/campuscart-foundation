@@ -35,7 +35,8 @@ function requireConfig(): CloudConfig {
 }
 
 /** Student ID photos and profile photos are private ("authenticated" delivery). */
-export const isPrivateKind = (kind: UploadKind) => kind === "student-id" || kind === "avatar";
+export const isPrivateKind = (kind: UploadKind) =>
+  kind === "student-id" || kind === "avatar" || kind === "payment-proof";
 
 export const uploadFolder = (kind: UploadKind, userId: string) => `campuscart/${kind}/${userId}`;
 
@@ -97,7 +98,7 @@ export function assertOwnImageUrl(
 export function assertOwnPrivateId(
   publicId: string,
   userId: string,
-  kind: "student-id" | "avatar" = "student-id",
+  kind: "student-id" | "avatar" | "payment-proof" = "student-id",
 ): string {
   const folder = uploadFolder(kind, userId);
   if (
@@ -106,7 +107,13 @@ export function assertOwnPrivateId(
     publicId.length > 300 ||
     /[^\w\-/.]/.test(publicId)
   ) {
-    throw badRequest(kind === "avatar" ? "Invalid profile photo" : "Invalid student ID image");
+    throw badRequest(
+      kind === "avatar"
+        ? "Invalid profile photo"
+        : kind === "payment-proof"
+          ? "Invalid payment screenshot"
+          : "Invalid student ID image",
+    );
   }
   return publicId;
 }

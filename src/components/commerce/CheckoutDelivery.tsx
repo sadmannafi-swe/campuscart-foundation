@@ -17,6 +17,7 @@ export function CheckoutDelivery({
   value,
   onChange,
   zoneCharges,
+  othersNotes = [],
 }: {
   zones: DeliveryZoneOption[];
   pickup: boolean;
@@ -24,6 +25,8 @@ export function CheckoutDelivery({
   onChange: (v: CheckoutDeliveryState) => void;
   /** Charge label per zone key (single store: its price; several stores: "varies"). */
   zoneCharges: (zone: DeliveryZoneOption) => string;
+  /** What each seller says "Others" covers. */
+  othersNotes?: string[];
 }) {
   const [query, setQuery] = useState("");
   const zone = zones.find((z) => z.key === value.zone) ?? null;
@@ -186,6 +189,16 @@ export function CheckoutDelivery({
                 Add your room or other instructions in the note for the seller.
               </p>
             </div>
+          )}
+
+          {zone?.kind === "others" && othersNotes.length > 0 && (
+            <p
+              className="rounded-lg bg-muted/60 p-2.5 text-xs text-muted-foreground"
+              data-testid="others-note"
+            >
+              <span className="font-semibold text-foreground">“Others” covers: </span>
+              {othersNotes.join(" · ")}
+            </p>
           )}
 
           {zone && zone.kind !== "hall" && (

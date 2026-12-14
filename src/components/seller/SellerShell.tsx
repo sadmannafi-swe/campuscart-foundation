@@ -12,6 +12,7 @@ import {
 import { apiPost } from "@/lib/api";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
+  BadgeCheck,
   BarChart3,
   Bell,
   CreditCard,
@@ -27,6 +28,7 @@ import {
   Settings,
   Star,
   Store as StoreIcon,
+  Truck,
   Wallet,
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -48,6 +50,12 @@ const menu = [
   { label: "Analytics", to: "/sell/dashboard/analytics" as const, icon: BarChart3 },
   { label: "Products", to: "/sell/dashboard/products" as const, icon: Package },
   { label: "Orders", to: "/sell/dashboard/orders" as const, icon: Receipt },
+  {
+    label: "Payment Verification",
+    to: "/sell/dashboard/payment-verification" as const,
+    icon: BadgeCheck,
+  },
+  { label: "Delivery", to: "/sell/dashboard/delivery" as const, icon: Truck },
   { label: "Messages", to: "/sell/dashboard/messages" as const, icon: MessageCircle },
   { label: "Store setup", to: "/sell/dashboard/store" as const, icon: StoreIcon },
   { label: "Earnings", to: "/sell/dashboard/earnings" as const, icon: Wallet },
@@ -105,12 +113,18 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
   const { data: sellerOrders = [] } = useSellerOrders(user?.id);
   // Confirmed orders still to deliver (their value is the seller's pending money).
   const pendingOrders = sellerOrders.filter((o) => o.status === "confirmed").length;
+  // bKash/Nagad payments the seller still has to check.
+  const pendingPayments = sellerOrders.filter(
+    (o) => o.payment?.status === "pending_verification",
+  ).length;
   const countFor = (to: string) =>
     to === "/sell/dashboard/messages"
       ? unreadMessages
       : to === "/sell/dashboard/orders"
         ? pendingOrders
-        : 0;
+        : to === "/sell/dashboard/payment-verification"
+          ? pendingPayments
+          : 0;
   // The Orders tab bounces when a new-order parcel lands on it.
   const [landed, setLanded] = useState(0);
   useEffect(() => {

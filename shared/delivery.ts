@@ -17,6 +17,9 @@ export type FulfillmentMethod = (typeof FULFILLMENT_METHODS)[number];
 export const MAX_DELIVERY_CHARGE = 2000;
 export const MAX_CUSTOM_ZONES = 20;
 export const ZONE_NAME_MAX = 40;
+/** What the seller says "Others" covers, shown to buyers at checkout. */
+export const OTHERS_NOTE_MIN = 3;
+export const OTHERS_NOTE_MAX = 120;
 
 export interface DefaultZoneDef {
   key: string;
@@ -50,6 +53,8 @@ export interface ChargeSetting {
   charge: number;
   free: boolean;
   active: boolean;
+  /** Halls only: keeps this charge even while one charge is shared by all halls. */
+  own_charge?: boolean;
 }
 
 /** What a seller saves (all optional: anything missing falls back to the defaults). */
@@ -65,6 +70,8 @@ export interface DeliverySettings {
   custom?: CustomZone[];
   /** Buyers may collect at the pickup point (default true). */
   pickup?: boolean;
+  /** Which places "Others" covers (set whenever Others is offered). */
+  others_note?: string | null;
 }
 
 export interface HallSharedCharge {
@@ -94,6 +101,8 @@ export interface DeliveryZoneOption {
   charge: number;
   free: boolean;
   halls?: { key: string; name: string; charge: number; free: boolean }[];
+  /** "Others": which places the seller covers. */
+  note?: string | null;
 }
 
 const OFF: ChargeSetting = { charge: 0, free: true, active: true };
@@ -118,7 +127,7 @@ export function storeZones(settings: DeliverySettings | null | undefined): Deliv
       const shared = s.hall_shared;
       const hallSetting = (key: string): ChargeSetting | undefined => {
         const own = s.halls?.[key];
-        if (!shared) return own;
+        if (!shared || own?.own_charge) return own;
         return { charge: shared.charge, free: shared.free, active: own?.active ?? true };
       };
       const halls = HALLS.map((h) => ({ h, c: effective(hallSetting(h.key)) }))
@@ -143,6 +152,7 @@ export function storeZones(settings: DeliverySettings | null | undefined): Deliv
       kind: z.kind,
       charge: cfg.charge,
       free: cfg.free,
+      ...(z.kind === "others" && s.others_note ? { note: s.others_note } : {}),
     });
   }
   for (const c of s.custom ?? []) {
@@ -172,11 +182,18 @@ export interface DeliverySelection {
   address?: string | null;
 }
 
+/** Where an order's delivery charge came from (snapshot on the order). */
+export type ChargeRule = "pickup" | "hall_shared" | "hall" | "area" | "others" | "custom";
+
 export type DeliveryQuote =
   | {
       ok: true;
       method: FulfillmentMethod;
       charge: number;
+      /** Free delivery (or pickup): no charge by the seller's explicit choice. */
+      free: boolean;
+      /** Which of the seller's settings set the charge (kept on the order). */
+      rule: ChargeRule;
       zone_key: string | null;
       zone_name: string | null;
       hall: string | null;
@@ -202,6 +219,8 @@ export function quoteDelivery(
       ok: true,
       method: "pickup",
       charge: 0,
+      free: true,
+      rule: "pickup",
       zone_key: null,
       zone_name: null,
       hall: null,
@@ -218,6 +237,11 @@ export function quoteDelivery(
       ok: true,
       method: "delivery",
       charge: hall.charge,
+      free: hall.free,
+      rule:
+        settings?.hall_shared && !settings.halls?.[sel.hall ?? ""]?.own_charge
+          ? "hall_shared"
+          : "hall",
       zone_key: zone.key,
       zone_name: zone.name,
       hall: hall.name,
@@ -233,6 +257,8 @@ export function quoteDelivery(
     ok: true,
     method: "delivery",
     charge: zone.charge,
+    free: zone.free,
+    rule: zone.kind === "others" ? "others" : zone.kind === "custom" ? "custom" : "area",
     zone_key: zone.key,
     zone_name: zone.name,
     hall: null,

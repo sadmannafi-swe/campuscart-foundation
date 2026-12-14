@@ -1,5 +1,6 @@
 import type { ProductVariant, SizeChart, VariantDimension } from "../../shared/variants";
 import type { AutoReplySettings, OrderPayment, PaymentMethods } from "../../shared/sellerPayments";
+import type { PaymentHistoryAction } from "../../shared/paymentVerification";
 import { attachDatabasePool } from "@vercel/functions/db-connections";
 import {
   MongoClient,
@@ -305,9 +306,17 @@ export interface OrderDoc {
   refunds?: OrderRefundDoc[];
   items: OrderItemDoc[];
   /** How the buyer pays; absent on older orders (cash on delivery). */
-  payment?: Omit<OrderPayment, "submitted_at" | "verified_at"> & {
+  payment?: Omit<OrderPayment, "submitted_at" | "verified_at" | "rejected_at" | "has_proof"> & {
     submitted_at?: Date | null;
     verified_at?: Date | null;
+    /** The seller (user id) who verified it. */
+    verified_by?: string | null;
+    rejected_at?: Date | null;
+    rejected_by?: string | null;
+    /** Cloudinary public_id of the buyer's private payment screenshot. */
+    proof_id?: string | null;
+    /** Every action on the payment, oldest first (never rewritten). */
+    history?: PaymentHistoryDoc[];
   };
   /** "<wallet>:<TrxID>" — unique, so one transaction can't pay for two orders. */
   payment_trx_key?: string;
@@ -315,11 +324,26 @@ export interface OrderDoc {
   updated_at: Date;
 }
 
+export interface PaymentHistoryDoc {
+  action: PaymentHistoryAction;
+  actor: "buyer" | "seller" | "admin";
+  actor_id: string;
+  note: string | null;
+  at: Date;
+}
+
 export interface OrderFulfillment {
   method: FulfillmentMethod;
   zone_key: string | null;
   zone_name: string | null;
   hall: string | null;
+  /**
+   * Snapshot of the charge when the order was placed (the store's settings may change
+   * later; the order keeps this). Absent on orders placed before it was recorded.
+   */
+  charge?: number;
+  free?: boolean;
+  rule?: import("../../shared/delivery").ChargeRule;
 }
 
 export interface ReviewDoc {
@@ -956,6 +980,7 @@ export const INDEX_SPECS: IndexSpec[] = [
   ix("orders", { buyer_id: 1, created_at: -1 }),
   lockIx("orders", "payment_trx_key"),
   ix("orders", { seller_user_id: 1, created_at: -1 }),
+  ix("orders", { "payment.status": 1, created_at: -1 }),
   ix("reviews", { order_id: 1, product_id: 1 }, true),
   ix("reviews", { product_id: 1, created_at: -1 }),
   ix("notifications", { user_id: 1, audience: 1, created_at: -1 }),

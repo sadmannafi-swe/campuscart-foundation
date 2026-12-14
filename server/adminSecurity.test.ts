@@ -181,6 +181,8 @@ describe.skipIf(!MONGO)("admin surface", () => {
       adminRouter: (await import("./routes/admin")).adminRouter,
       adminAccessRouter: (await import("./routes/admin")).adminAccessRouter,
       adminRolesRouter: (await import("./routes/roles")).adminRolesRouter,
+      adminOrderPaymentsRouter: (await import("./routes/adminOrderPayments"))
+        .adminOrderPaymentsRouter,
     };
     expect(mounted.map((m) => m.split(" ")[1]).sort()).toEqual(Object.keys(routers).sort());
 

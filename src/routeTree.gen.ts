@@ -45,6 +45,7 @@ import { Route as CcadmingoIndexRouteImport } from './routes/ccadmingo.index'
 import { Route as CcadmingoSplatRouteImport } from './routes/ccadmingo_.$'
 import { Route as CcadmingoAnalyticsRouteImport } from './routes/ccadmingo_.analytics'
 import { Route as CcadmingoComplaintsRouteImport } from './routes/ccadmingo_.complaints'
+import { Route as CcadmingoOrderPaymentsRouteImport } from './routes/ccadmingo_.order-payments'
 import { Route as CcadmingoPaymentsRouteImport } from './routes/ccadmingo_.payments'
 import { Route as CcadmingoPopularSearchesRouteImport } from './routes/ccadmingo_.popular-searches'
 import { Route as CcadmingoProductsRouteImport } from './routes/ccadmingo_.products'
@@ -73,11 +74,13 @@ import { Route as BloodRequestsNewRouteImport } from './routes/blood.requests.ne
 import { Route as PreownedListingIdEditRouteImport } from './routes/preowned.$listingId_.edit'
 import { Route as SellDashboardIndexRouteImport } from './routes/sell.dashboard.index'
 import { Route as SellDashboardAnalyticsRouteImport } from './routes/sell.dashboard.analytics'
+import { Route as SellDashboardDeliveryRouteImport } from './routes/sell.dashboard.delivery'
 import { Route as SellDashboardEarningsRouteImport } from './routes/sell.dashboard.earnings'
 import { Route as SellDashboardHelpRouteImport } from './routes/sell.dashboard.help'
 import { Route as SellDashboardMessagesRouteImport } from './routes/sell.dashboard.messages'
 import { Route as SellDashboardNotificationsRouteImport } from './routes/sell.dashboard.notifications'
 import { Route as SellDashboardOrdersRouteImport } from './routes/sell.dashboard.orders'
+import { Route as SellDashboardPaymentVerificationRouteImport } from './routes/sell.dashboard.payment-verification'
 import { Route as SellDashboardPaymentsRouteImport } from './routes/sell.dashboard.payments'
 import { Route as SellDashboardReviewsRouteImport } from './routes/sell.dashboard.reviews'
 import { Route as SellDashboardSettingsRouteImport } from './routes/sell.dashboard.settings'
@@ -269,6 +272,11 @@ const CcadmingoComplaintsRoute = CcadmingoComplaintsRouteImport.update({
   path: '/ccadmingo/complaints',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CcadmingoOrderPaymentsRoute = CcadmingoOrderPaymentsRouteImport.update({
+  id: '/ccadmingo_/order-payments',
+  path: '/ccadmingo/order-payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CcadmingoPaymentsRoute = CcadmingoPaymentsRouteImport.update({
   id: '/ccadmingo_/payments',
   path: '/ccadmingo/payments',
@@ -411,6 +419,11 @@ const SellDashboardAnalyticsRoute = SellDashboardAnalyticsRouteImport.update({
   path: '/analytics',
   getParentRoute: () => SellDashboardRoute,
 } as any)
+const SellDashboardDeliveryRoute = SellDashboardDeliveryRouteImport.update({
+  id: '/delivery',
+  path: '/delivery',
+  getParentRoute: () => SellDashboardRoute,
+} as any)
 const SellDashboardEarningsRoute = SellDashboardEarningsRouteImport.update({
   id: '/earnings',
   path: '/earnings',
@@ -437,6 +450,12 @@ const SellDashboardOrdersRoute = SellDashboardOrdersRouteImport.update({
   path: '/orders',
   getParentRoute: () => SellDashboardRoute,
 } as any)
+const SellDashboardPaymentVerificationRoute =
+  SellDashboardPaymentVerificationRouteImport.update({
+    id: '/payment-verification',
+    path: '/payment-verification',
+    getParentRoute: () => SellDashboardRoute,
+  } as any)
 const SellDashboardPaymentsRoute = SellDashboardPaymentsRouteImport.update({
   id: '/payments',
   path: '/payments',
@@ -528,6 +547,7 @@ export interface FileRoutesByFullPath {
   '/ccadmingo/$': typeof CcadmingoSplatRoute
   '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo/order-payments': typeof CcadmingoOrderPaymentsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo/popular-searches': typeof CcadmingoPopularSearchesRoute
   '/ccadmingo/products': typeof CcadmingoProductsRoute
@@ -558,11 +578,13 @@ export interface FileRoutesByFullPath {
   '/blood/requests/new': typeof BloodRequestsNewRoute
   '/preowned/$listingId/edit': typeof PreownedListingIdEditRoute
   '/sell/dashboard/analytics': typeof SellDashboardAnalyticsRoute
+  '/sell/dashboard/delivery': typeof SellDashboardDeliveryRoute
   '/sell/dashboard/earnings': typeof SellDashboardEarningsRoute
   '/sell/dashboard/help': typeof SellDashboardHelpRoute
   '/sell/dashboard/messages': typeof SellDashboardMessagesRoute
   '/sell/dashboard/notifications': typeof SellDashboardNotificationsRoute
   '/sell/dashboard/orders': typeof SellDashboardOrdersRoute
+  '/sell/dashboard/payment-verification': typeof SellDashboardPaymentVerificationRoute
   '/sell/dashboard/payments': typeof SellDashboardPaymentsRoute
   '/sell/dashboard/reviews': typeof SellDashboardReviewsRoute
   '/sell/dashboard/settings': typeof SellDashboardSettingsRoute
@@ -609,6 +631,7 @@ export interface FileRoutesByTo {
   '/ccadmingo/$': typeof CcadmingoSplatRoute
   '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo/order-payments': typeof CcadmingoOrderPaymentsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo/popular-searches': typeof CcadmingoPopularSearchesRoute
   '/ccadmingo/products': typeof CcadmingoProductsRoute
@@ -638,11 +661,13 @@ export interface FileRoutesByTo {
   '/blood/requests/new': typeof BloodRequestsNewRoute
   '/preowned/$listingId/edit': typeof PreownedListingIdEditRoute
   '/sell/dashboard/analytics': typeof SellDashboardAnalyticsRoute
+  '/sell/dashboard/delivery': typeof SellDashboardDeliveryRoute
   '/sell/dashboard/earnings': typeof SellDashboardEarningsRoute
   '/sell/dashboard/help': typeof SellDashboardHelpRoute
   '/sell/dashboard/messages': typeof SellDashboardMessagesRoute
   '/sell/dashboard/notifications': typeof SellDashboardNotificationsRoute
   '/sell/dashboard/orders': typeof SellDashboardOrdersRoute
+  '/sell/dashboard/payment-verification': typeof SellDashboardPaymentVerificationRoute
   '/sell/dashboard/payments': typeof SellDashboardPaymentsRoute
   '/sell/dashboard/reviews': typeof SellDashboardReviewsRoute
   '/sell/dashboard/settings': typeof SellDashboardSettingsRoute
@@ -690,6 +715,7 @@ export interface FileRoutesById {
   '/ccadmingo_/$': typeof CcadmingoSplatRoute
   '/ccadmingo_/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo_/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo_/order-payments': typeof CcadmingoOrderPaymentsRoute
   '/ccadmingo_/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo_/popular-searches': typeof CcadmingoPopularSearchesRoute
   '/ccadmingo_/products': typeof CcadmingoProductsRoute
@@ -720,11 +746,13 @@ export interface FileRoutesById {
   '/blood/requests/new': typeof BloodRequestsNewRoute
   '/preowned/$listingId_/edit': typeof PreownedListingIdEditRoute
   '/sell/dashboard/analytics': typeof SellDashboardAnalyticsRoute
+  '/sell/dashboard/delivery': typeof SellDashboardDeliveryRoute
   '/sell/dashboard/earnings': typeof SellDashboardEarningsRoute
   '/sell/dashboard/help': typeof SellDashboardHelpRoute
   '/sell/dashboard/messages': typeof SellDashboardMessagesRoute
   '/sell/dashboard/notifications': typeof SellDashboardNotificationsRoute
   '/sell/dashboard/orders': typeof SellDashboardOrdersRoute
+  '/sell/dashboard/payment-verification': typeof SellDashboardPaymentVerificationRoute
   '/sell/dashboard/payments': typeof SellDashboardPaymentsRoute
   '/sell/dashboard/reviews': typeof SellDashboardReviewsRoute
   '/sell/dashboard/settings': typeof SellDashboardSettingsRoute
@@ -773,6 +801,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/$'
     | '/ccadmingo/analytics'
     | '/ccadmingo/complaints'
+    | '/ccadmingo/order-payments'
     | '/ccadmingo/payments'
     | '/ccadmingo/popular-searches'
     | '/ccadmingo/products'
@@ -803,11 +832,13 @@ export interface FileRouteTypes {
     | '/blood/requests/new'
     | '/preowned/$listingId/edit'
     | '/sell/dashboard/analytics'
+    | '/sell/dashboard/delivery'
     | '/sell/dashboard/earnings'
     | '/sell/dashboard/help'
     | '/sell/dashboard/messages'
     | '/sell/dashboard/notifications'
     | '/sell/dashboard/orders'
+    | '/sell/dashboard/payment-verification'
     | '/sell/dashboard/payments'
     | '/sell/dashboard/reviews'
     | '/sell/dashboard/settings'
@@ -854,6 +885,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/$'
     | '/ccadmingo/analytics'
     | '/ccadmingo/complaints'
+    | '/ccadmingo/order-payments'
     | '/ccadmingo/payments'
     | '/ccadmingo/popular-searches'
     | '/ccadmingo/products'
@@ -883,11 +915,13 @@ export interface FileRouteTypes {
     | '/blood/requests/new'
     | '/preowned/$listingId/edit'
     | '/sell/dashboard/analytics'
+    | '/sell/dashboard/delivery'
     | '/sell/dashboard/earnings'
     | '/sell/dashboard/help'
     | '/sell/dashboard/messages'
     | '/sell/dashboard/notifications'
     | '/sell/dashboard/orders'
+    | '/sell/dashboard/payment-verification'
     | '/sell/dashboard/payments'
     | '/sell/dashboard/reviews'
     | '/sell/dashboard/settings'
@@ -934,6 +968,7 @@ export interface FileRouteTypes {
     | '/ccadmingo_/$'
     | '/ccadmingo_/analytics'
     | '/ccadmingo_/complaints'
+    | '/ccadmingo_/order-payments'
     | '/ccadmingo_/payments'
     | '/ccadmingo_/popular-searches'
     | '/ccadmingo_/products'
@@ -964,11 +999,13 @@ export interface FileRouteTypes {
     | '/blood/requests/new'
     | '/preowned/$listingId_/edit'
     | '/sell/dashboard/analytics'
+    | '/sell/dashboard/delivery'
     | '/sell/dashboard/earnings'
     | '/sell/dashboard/help'
     | '/sell/dashboard/messages'
     | '/sell/dashboard/notifications'
     | '/sell/dashboard/orders'
+    | '/sell/dashboard/payment-verification'
     | '/sell/dashboard/payments'
     | '/sell/dashboard/reviews'
     | '/sell/dashboard/settings'
@@ -1015,6 +1052,7 @@ export interface RootRouteChildren {
   CcadmingoSplatRoute: typeof CcadmingoSplatRoute
   CcadmingoAnalyticsRoute: typeof CcadmingoAnalyticsRoute
   CcadmingoComplaintsRoute: typeof CcadmingoComplaintsRoute
+  CcadmingoOrderPaymentsRoute: typeof CcadmingoOrderPaymentsRoute
   CcadmingoPaymentsRoute: typeof CcadmingoPaymentsRoute
   CcadmingoPopularSearchesRoute: typeof CcadmingoPopularSearchesRoute
   CcadmingoProductsRoute: typeof CcadmingoProductsRoute
@@ -1301,6 +1339,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CcadmingoComplaintsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/ccadmingo_/order-payments': {
+      id: '/ccadmingo_/order-payments'
+      path: '/ccadmingo/order-payments'
+      fullPath: '/ccadmingo/order-payments'
+      preLoaderRoute: typeof CcadmingoOrderPaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/ccadmingo_/payments': {
       id: '/ccadmingo_/payments'
       path: '/ccadmingo/payments'
@@ -1497,6 +1542,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SellDashboardAnalyticsRouteImport
       parentRoute: typeof SellDashboardRoute
     }
+    '/sell/dashboard/delivery': {
+      id: '/sell/dashboard/delivery'
+      path: '/delivery'
+      fullPath: '/sell/dashboard/delivery'
+      preLoaderRoute: typeof SellDashboardDeliveryRouteImport
+      parentRoute: typeof SellDashboardRoute
+    }
     '/sell/dashboard/earnings': {
       id: '/sell/dashboard/earnings'
       path: '/earnings'
@@ -1530,6 +1582,13 @@ declare module '@tanstack/react-router' {
       path: '/orders'
       fullPath: '/sell/dashboard/orders'
       preLoaderRoute: typeof SellDashboardOrdersRouteImport
+      parentRoute: typeof SellDashboardRoute
+    }
+    '/sell/dashboard/payment-verification': {
+      id: '/sell/dashboard/payment-verification'
+      path: '/payment-verification'
+      fullPath: '/sell/dashboard/payment-verification'
+      preLoaderRoute: typeof SellDashboardPaymentVerificationRouteImport
       parentRoute: typeof SellDashboardRoute
     }
     '/sell/dashboard/payments': {
@@ -1617,11 +1676,13 @@ const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
 
 interface SellDashboardRouteChildren {
   SellDashboardAnalyticsRoute: typeof SellDashboardAnalyticsRoute
+  SellDashboardDeliveryRoute: typeof SellDashboardDeliveryRoute
   SellDashboardEarningsRoute: typeof SellDashboardEarningsRoute
   SellDashboardHelpRoute: typeof SellDashboardHelpRoute
   SellDashboardMessagesRoute: typeof SellDashboardMessagesRoute
   SellDashboardNotificationsRoute: typeof SellDashboardNotificationsRoute
   SellDashboardOrdersRoute: typeof SellDashboardOrdersRoute
+  SellDashboardPaymentVerificationRoute: typeof SellDashboardPaymentVerificationRoute
   SellDashboardPaymentsRoute: typeof SellDashboardPaymentsRoute
   SellDashboardReviewsRoute: typeof SellDashboardReviewsRoute
   SellDashboardSettingsRoute: typeof SellDashboardSettingsRoute
@@ -1636,11 +1697,13 @@ interface SellDashboardRouteChildren {
 
 const SellDashboardRouteChildren: SellDashboardRouteChildren = {
   SellDashboardAnalyticsRoute: SellDashboardAnalyticsRoute,
+  SellDashboardDeliveryRoute: SellDashboardDeliveryRoute,
   SellDashboardEarningsRoute: SellDashboardEarningsRoute,
   SellDashboardHelpRoute: SellDashboardHelpRoute,
   SellDashboardMessagesRoute: SellDashboardMessagesRoute,
   SellDashboardNotificationsRoute: SellDashboardNotificationsRoute,
   SellDashboardOrdersRoute: SellDashboardOrdersRoute,
+  SellDashboardPaymentVerificationRoute: SellDashboardPaymentVerificationRoute,
   SellDashboardPaymentsRoute: SellDashboardPaymentsRoute,
   SellDashboardReviewsRoute: SellDashboardReviewsRoute,
   SellDashboardSettingsRoute: SellDashboardSettingsRoute,
@@ -1691,6 +1754,7 @@ const rootRouteChildren: RootRouteChildren = {
   CcadmingoSplatRoute: CcadmingoSplatRoute,
   CcadmingoAnalyticsRoute: CcadmingoAnalyticsRoute,
   CcadmingoComplaintsRoute: CcadmingoComplaintsRoute,
+  CcadmingoOrderPaymentsRoute: CcadmingoOrderPaymentsRoute,
   CcadmingoPaymentsRoute: CcadmingoPaymentsRoute,
   CcadmingoPopularSearchesRoute: CcadmingoPopularSearchesRoute,
   CcadmingoProductsRoute: CcadmingoProductsRoute,

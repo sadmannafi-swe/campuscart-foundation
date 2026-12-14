@@ -16,6 +16,7 @@ import { adminUsersRouter } from "./routes/adminUsers";
 import { adminProductsRouter } from "./routes/adminProducts";
 import { adminComplaintsRouter } from "./routes/adminComplaints";
 import { adminRefundsRouter } from "./routes/adminRefunds";
+import { adminOrderPaymentsRouter } from "./routes/adminOrderPayments";
 import { complaintsRouter } from "./routes/complaints";
 import { chatRouter } from "./routes/chat";
 import { ordersRouter } from "./routes/orders";
@@ -182,6 +183,7 @@ export function createApp() {
   app.use("/api/admin/access", adminAccessRouter);
   app.use("/api/admin/roles", adminRolesRouter);
   app.use("/api/admin/payments", adminPaymentsRouter);
+  app.use("/api/admin/order-payments", adminOrderPaymentsRouter);
   app.use("/api/admin/users", adminUsersRouter);
   app.use("/api/admin/products", adminProductsRouter);
   app.use("/api/admin/complaints", adminComplaintsRouter);

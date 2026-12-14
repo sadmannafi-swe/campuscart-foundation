@@ -58,6 +58,8 @@ import {
   chargeProblem,
   MAX_CUSTOM_ZONES,
   MAX_DELIVERY_CHARGE,
+  OTHERS_NOTE_MAX,
+  OTHERS_NOTE_MIN,
   normalizeZoneName,
   storeZones,
   ZONE_NAME_MAX,
@@ -83,6 +85,20 @@ import { sellerAnalytics } from "../lib/analytics";
 import { ANALYTICS_RANGES } from "../../shared/analytics";
 import { normalizeVariants, variantFieldsSchema, variantsInStock } from "../lib/variants";
 import { orderToApi, restockOrder } from "./orders";
+import {
+  REJECTION_REASON_MAX,
+  VERIFICATION_STATUSES,
+  rejectionReasonProblem,
+  type PaymentVerificationList,
+} from "../../shared/paymentVerification";
+import {
+  ONLINE_PAYMENT,
+  decidePayment,
+  storeNames,
+  verificationCounts,
+  verificationDetail,
+  verificationItem,
+} from "../lib/paymentVerification";
 
 export const sellerRouter = Router();
 sellerRouter.use(requireUser);
@@ -303,12 +319,14 @@ const chargeSetting = z.object({
   free: z.boolean(),
   active: z.boolean(),
 });
+/** A hall can keep its own charge while "same charge for all halls" is on. */
+const hallSetting = chargeSetting.extend({ own_charge: z.boolean().optional() });
 const zoneKeys = DEFAULT_ZONES.map((z) => z.key) as [string, ...string[]];
 const hallKeys = HALLS.map((h) => h.key) as [string, ...string[]];
 const deliverySchema = z
   .object({
     zones: z.record(z.enum(zoneKeys), chargeSetting).optional(),
-    halls: z.record(z.enum(hallKeys), chargeSetting).optional(),
+    halls: z.record(z.enum(hallKeys), hallSetting).optional(),
     hall_shared: z
       .object({
         charge: chargeSetting.shape.charge,
@@ -330,6 +348,8 @@ const deliverySchema = z
       .max(MAX_CUSTOM_ZONES, `At most ${MAX_CUSTOM_ZONES} custom zones`)
       .optional(),
     pickup: z.boolean().optional(),
+    /** Where "Others" delivery covers, shown to buyers (required when Others is on). */
+    others_note: z.string().trim().max(OTHERS_NOTE_MAX).nullable().optional(),
   })
   .strict()
   .superRefine((d, ctx) => {
@@ -339,12 +359,10 @@ const deliverySchema = z
       ...Object.entries(d.zones ?? {})
         .filter(([k]) => k !== "hall")
         .map(([k, v]): Named => [DEFAULT_ZONES.find((z) => z.key === k)?.name ?? k, v]),
-      ...(d.hall_shared
-        ? []
-        : Object.entries(d.halls ?? {}).map(([k, v]): Named => [
-            HALLS.find((h) => h.key === k)?.name ?? k,
-            v,
-          ])),
+      // with a shared hall charge, only halls keeping their own charge need one
+      ...Object.entries(d.halls ?? {})
+        .filter(([, v]) => !d.hall_shared || v.own_charge)
+        .map(([k, v]): Named => [HALLS.find((h) => h.key === k)?.name ?? k, v]),
       ...(d.custom ?? []).map((c): Named => [c.name, c]),
     ];
     if (d.hall_shared && chargeProblem({ ...d.hall_shared, active: true }))
@@ -356,6 +374,11 @@ const deliverySchema = z
       const problem = chargeProblem(v);
       if (problem) ctx.addIssue({ code: "custom", message: `${name}: ${problem}` });
     }
+    if (d.zones?.["others"]?.active && (d.others_note ?? "").trim().length < OTHERS_NOTE_MIN)
+      ctx.addIssue({
+        code: "custom",
+        message: "Others: say which places “Others” covers (e.g. “Ashulia bazar area”)",
+      });
     const reserved = new Set(DEFAULT_ZONES.map((z) => normalizeZoneName(z.name)));
     const seen = new Set<string>();
     for (const c of d.custom ?? []) {
@@ -445,7 +468,13 @@ function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
   });
   const out: DeliverySettings = {};
   if (d.zones) out.zones = Object.fromEntries(Object.entries(d.zones).map(([k, v]) => [k, fix(v)]));
-  if (d.halls) out.halls = Object.fromEntries(Object.entries(d.halls).map(([k, v]) => [k, fix(v)]));
+  if (d.halls)
+    out.halls = Object.fromEntries(
+      Object.entries(d.halls).map(([k, v]) => [
+        k,
+        { ...fix(v), ...(d.hall_shared && v.own_charge ? { own_charge: true } : {}) },
+      ]),
+    );
   if (d.hall_shared) {
     // One charge for every hall: kept on its own and copied onto each hall, so any
     // reader of `halls` sees the same number checkout charges.
@@ -455,7 +484,12 @@ function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
     };
     out.hall_shared = shared;
     out.halls = Object.fromEntries(
-      HALLS.map((h) => [h.key, { ...shared, active: d.halls?.[h.key]?.active ?? true }]),
+      HALLS.map((h) => {
+        const own = out.halls?.[h.key];
+        // a hall the seller set apart keeps its own charge
+        if (own?.own_charge) return [h.key, own];
+        return [h.key, { ...shared, active: d.halls?.[h.key]?.active ?? true }];
+      }),
     );
   } else out.hall_shared = null;
   out.custom = (d.custom ?? []).map((c) => ({
@@ -464,6 +498,7 @@ function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
     ...fix(c),
   }));
   out.pickup = d.pickup ?? true;
+  out.others_note = d.zones?.["others"]?.active ? (d.others_note ?? "").replace(/\s+/g, " ") : null;
   return out;
 }
 
@@ -941,31 +976,74 @@ sellerRouter.post("/orders/:id/status", async (req, res) => {
 });
 
 /**
- * The seller confirms (or rejects) a buyer's bKash/Nagad payment after checking the TrxID
- * in their own wallet. Nothing else ever marks an order as paid.
+ * The seller confirms (or rejects, with a reason) a buyer's bKash/Nagad payment after
+ * checking the TrxID in their own wallet. Nothing else ever marks an order as paid.
  */
 sellerRouter.post("/orders/:id/payment", async (req, res) => {
   const u = me(req);
-  const { action } = parse(z.object({ action: z.enum(["verify", "reject"]) }), req.body);
-  const now = new Date();
-  const updated = await col.orders().findOneAndUpdate(
-    {
-      _id: String(req.params["id"] ?? ""),
-      seller_user_id: u.id,
-      "payment.status": "pending_verification",
-    },
-    {
-      $set: {
-        "payment.status": action === "verify" ? "verified" : "rejected",
-        "payment.verified_at": action === "verify" ? now : null,
-        updated_at: now,
-      },
-    },
-    { returnDocument: "after" },
+  const body = parse(
+    z.object({
+      action: z.enum(["verify", "reject"]),
+      reason: z
+        .string()
+        .max(REJECTION_REASON_MAX + 50)
+        .optional(),
+    }),
+    req.body,
   );
-  if (!updated)
-    throw new HttpError(409, "There is no payment waiting for verification on this order");
+  let reason: string | null = null;
+  if (body.action === "reject") {
+    const problem = rejectionReasonProblem(body.reason);
+    if (problem) throw badRequest(problem);
+    reason = body.reason!.trim().replace(/\s+/g, " ");
+  }
+  const updated = await decidePayment(
+    String(req.params["id"] ?? ""),
+    { sellerUserId: u.id },
+    body.action,
+    reason,
+  );
   res.json(orderToApi(updated));
+});
+
+// ---- Payment verification page ---------------------------------------------
+
+/** This seller's online-payment orders in one state, with the count of every state. */
+sellerRouter.get("/payment-verifications", async (req, res) => {
+  const u = me(req);
+  const { status } = parse(
+    z.object({ status: z.enum(VERIFICATION_STATUSES).default("pending_verification") }),
+    req.query,
+  );
+  const scope = { seller_user_id: u.id };
+  const [counts, orders] = await Promise.all([
+    verificationCounts(scope),
+    col
+      .orders()
+      .find({ ...scope, ...ONLINE_PAYMENT, "payment.status": status })
+      .sort(status === "pending_verification" ? { created_at: 1 } : { updated_at: -1 })
+      .limit(300)
+      .toArray(),
+  ]);
+  const names = await storeNames(orders.map((o) => o.store_id));
+  const out: PaymentVerificationList = {
+    counts,
+    items: orders.map((o) => verificationItem(o, names.get(o.store_id) ?? "")),
+  };
+  res.json(out);
+});
+
+/** One payment in full: transaction details, the screenshot and its history. */
+sellerRouter.get("/payment-verifications/:orderId", async (req, res) => {
+  const u = me(req);
+  const order = await col.orders().findOne({
+    _id: String(req.params["orderId"] ?? ""),
+    seller_user_id: u.id,
+    ...ONLINE_PAYMENT,
+  });
+  if (!order) throw notFound("Payment not found");
+  const names = await storeNames([order.store_id]);
+  res.json(await verificationDetail(order, names.get(order.store_id) ?? ""));
 });
 
 /** Start of the current calendar month in Bangladesh time (UTC+6, no DST). */

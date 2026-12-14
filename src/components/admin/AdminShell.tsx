@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  BadgeCheck,
   BarChart3,
   CreditCard,
   Flag,
@@ -64,7 +65,15 @@ export const ADMIN_NAV: { title: string; items: NavItem[] }[] = [
   },
   {
     title: "Finance",
-    items: [{ label: "Payments", to: "/ccadmingo/payments", icon: CreditCard, adminOnly: true }],
+    items: [
+      { label: "Payments", to: "/ccadmingo/payments", icon: CreditCard, adminOnly: true },
+      {
+        label: "Order Payments",
+        to: "/ccadmingo/order-payments",
+        icon: BadgeCheck,
+        adminOnly: true,
+      },
+    ],
   },
 ];
 

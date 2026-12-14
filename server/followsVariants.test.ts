@@ -755,7 +755,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
     it("only the order's own seller can verify the payment, once", async () => {
       expect(
         (await post(other, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" })).status,
-      ).toBe(409);
+      ).toBe(404);
       expect(
         (await post(buyer, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" })).status,
       ).not.toBe(200);
@@ -766,7 +766,10 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "verify" });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       expect(r.body.payment.status).toBe("verified");
-      r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, { action: "reject" });
+      r = await post(seller, `/api/seller/orders/${paidOrder}/payment`, {
+        action: "reject",
+        reason: "Payment not received",
+      });
       expect(r.status).toBe(409);
       // Once the money is confirmed the buyer can't cancel on their own.
       r = await post(buyer, `/api/orders/${paidOrder}/cancel`);

@@ -22,7 +22,7 @@ import {
 } from "@/lib/cart";
 import { variantLabel } from "@shared/variants";
 import { TRX_ID, WALLET_NUMBER, cashoutQuote, normalizeTrxId } from "@shared/sellerPayments";
-import { commonZones } from "@shared/delivery";
+import { commonZones, PICKUP_ADDRESS } from "@shared/delivery";
 import { CheckoutDeliveryTimes } from "@/components/commerce/CheckoutDeliveryTimes";
 import { CheckoutDelivery } from "@/components/commerce/CheckoutDelivery";
 import {
@@ -38,6 +38,7 @@ import {
 } from "@/components/commerce/CheckoutPayment";
 import { useLiveProduct, useLiveProductsById } from "@/lib/liveCatalog";
 import { formatPrice } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { marketplaceName, useMarketplace } from "@/lib/marketplace";
 
 interface CheckoutSearch {
@@ -167,9 +168,27 @@ function CheckoutPage() {
       ? chargeText(false, amounts[0] ?? 0)
       : formatPrice(amounts.reduce((n, a) => n + a, 0));
   };
+  const othersNotes = [
+    ...new Set(
+      storeOpts
+        .map((o) => o?.delivery?.zones.find((x) => x.key === "others")?.note?.trim())
+        .filter((n): n is string => !!n),
+    ),
+  ];
+  // The place the order goes to, shown apart from its charge in the summary.
+  const chosenZone = zones.find((z) => z.key === fulfillment.zone);
+  const deliverTo =
+    fulfillment.method === "pickup"
+      ? PICKUP_ADDRESS
+      : chosenZone
+        ? chosenZone.kind === "hall"
+          ? (chosenZone.halls?.find((h) => h.key === fulfillment.hall)?.name ?? "Choose your hall")
+          : chosenZone.name
+        : null;
   const [chosenMethod, setChosenMethod] = useState<CheckoutMethod>("cod");
   const [trxIds, setTrxIds] = useState<Record<string, string>>({});
   const [payerNumber, setPayerNumber] = useState("");
+  const [proofIds, setProofIds] = useState<Record<string, string>>({});
   // A wallet stops being offered if the cart changes: fall back to cash on delivery.
   const method: CheckoutMethod =
     chosenMethod !== "cod" && pay.wallets.includes(chosenMethod) ? chosenMethod : "cod";
@@ -241,6 +260,9 @@ function CheckoutPage() {
               payer_number: payerNumber,
               trx_ids: Object.fromEntries(
                 orderStores.map((sid) => [sid, normalizeTrxId(trxIds[sid] ?? "")]),
+              ),
+              proof_ids: Object.fromEntries(
+                orderStores.filter((sid) => proofIds[sid]).map((sid) => [sid, proofIds[sid]!]),
               ),
             }
           : {}),
@@ -403,6 +425,7 @@ function CheckoutPage() {
                 value={fulfillment}
                 onChange={setDelivery}
                 zoneCharges={zoneCharges}
+                othersNotes={othersNotes}
               />
 
               <CheckoutDeliveryTimes
@@ -425,6 +448,13 @@ function CheckoutPage() {
                 payerNumber={payerNumber}
                 onPayerNumber={setPayerNumber}
                 onTrxId={(sid, trx) => setTrxIds((t) => ({ ...t, [sid]: trx }))}
+                proofIds={proofIds}
+                onProof={(sid, id) =>
+                  setProofIds((p) => {
+                    const { [sid]: _old, ...rest } = p;
+                    return id ? { ...rest, [sid]: id } : rest;
+                  })
+                }
               />
             </div>
 
@@ -434,11 +464,24 @@ function CheckoutPage() {
                 <span className="text-muted-foreground">Product subtotal</span>
                 <span className="font-semibold">{formatPrice(subtotal)}</span>
               </div>
+              {deliverTo && (
+                <div className="flex justify-between gap-3" data-testid="summary-location">
+                  <span className="text-muted-foreground">
+                    {fulfillment.method === "pickup" ? "Pickup point" : "Deliver to"}
+                  </span>
+                  <span className="text-right font-semibold">{deliverTo}</span>
+                </div>
+              )}
               <div className="flex justify-between" data-testid="summary-delivery">
                 <span className="text-muted-foreground">
                   {fulfillment.method === "pickup" ? "Pickup" : "Delivery charge"}
                 </span>
-                <span className="font-semibold">
+                <span
+                  className={cn(
+                    "font-semibold",
+                    (fulfillment.method === "pickup" || deliveryTotal === 0) && "text-success",
+                  )}
+                >
                   {fulfillment.method === "pickup"
                     ? "Free"
                     : deliveryTotal === null

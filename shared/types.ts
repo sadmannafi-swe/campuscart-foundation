@@ -238,6 +238,10 @@ export interface Order {
     zone_key: string | null;
     zone_name: string | null;
     hall: string | null;
+    /** The delivery charge when it was placed (kept even if the store changes it later). */
+    charge?: number;
+    free?: boolean;
+    rule?: import("./delivery").ChargeRule;
   } | null;
   /** The delivery promise when it was placed (absent on older orders). */
   delivery_promise?: import("./deliveryTime").OrderDeliveryPromise | null;
@@ -454,7 +458,15 @@ export interface AdminUserDetail extends AdminUserRow {
 }
 
 export type UploadKind =
-  "product" | "store-logo" | "avatar" | "student-id" | "preowned" | "basha" | "event";
+  | "product"
+  | "store-logo"
+  | "avatar"
+  | "student-id"
+  | "preowned"
+  | "basha"
+  | "event"
+  /** a buyer's bKash/Nagad payment screenshot (private: seller and admins only) */
+  | "payment-proof";
 
 /** Homepage event (admin-managed). Products are references to existing listings. */
 export interface MarketplaceEvent {
