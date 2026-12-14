@@ -64,6 +64,27 @@ time inside the scheduled hour (billing: 18:00–18:59 UTC). Billing is idempote
 date-based, so that precision is acceptable. Vercel's terms limit Hobby to non-commercial
 use, and CampusCart charges sellers, so moving to Pro is an owner decision (§1 #5).
 
+### Free-tier limits (৳0 budget), checked 14 December 2026
+
+| Service                | Plan                     | Limits that matter (vendor docs)                                                                                                                                                                    | Current use / risk                                                                                                                                                    |
+| ---------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vercel                 | Hobby                    | Per month: 100 GB Fast Data Transfer, 1M function invocations, 4 CPU-hours Active CPU, 1M CDN requests. Over a limit: "wait until 30 days have passed". Runtime logs kept 1 hour. Crons once a day. | Low traffic so far. **Risk: going over pauses the site for the rest of the period, and Hobby is for non-commercial use.** Watch Usage weekly in the Vercel dashboard. |
+| MongoDB Atlas          | Free (M0), AWS Mumbai    | 512 MB incl. indexes; 100 operations/second; 500 connections; 10 GB in + 10 GB out per rolling 7 days (throttled above); **no automatic backups**; paused after 30 days with zero connections.      | 84 KB data + 3.3 MB indexes (<1%). The throughput cap is the first limit a busy launch day would hit (slower, not down). Backups are manual (§1 #6).                  |
+| Cloudinary             | Free                     | Monthly credit allowance shared by storage, bandwidth and transformations (see Cloudinary dashboard → Usage).                                                                                       | Not readable from here (no dashboard access by design). Images are capped at 8 MB and thumbnails are resized, which keeps bandwidth low.                              |
+| Gmail API              | Free                     | The API itself has no charge; a personal Gmail account can send a limited number of messages a day (about 500).                                                                                     | Not configured yet (§1 #2). Fine for password resets and new-order notices at soft-launch scale.                                                                      |
+| Google sign-in (OAuth) | Free                     | No cost.                                                                                                                                                                                            | Configured.                                                                                                                                                           |
+| GitHub Actions         | Free (public repository) | Standard runners are free for public repositories.                                                                                                                                                  | ~2 minutes per CI run. The repository being public is fine: no secrets in it, every permission is enforced by the API.                                                |
+
+Production document counts on 14 December 2026 (read-only), to check the first backup
+against: account 7, admin_audit_log 6, auth_attempts 4, bashalagbe_listings 1,
+blood_requests 1, complaints 2, conversations 9, donor_profiles 2, email_outbox 11,
+featured_promotions 8, messages 20, notifications 33, orders 11, payment_audit_log 7,
+payment_config 1, payment_submissions 4, preowned_listings 1, products 7, rateLimit 9,
+reviews 2, seller_identities 3, sellers 3, session 24, session_roles 7, staff_roles 2,
+store_follows 1, stores 3, user 6, user_presence 3 (198 documents, 34 collections; the
+others are empty). Counts change as people use the site; a backup taken later should
+be close, not identical.
+
 ## 1. Owner actions, most important first
 
 | #   | What                                                                                                                                                                   | Why it matters                                                                                                                                                                                                                                  | Where                                                                            |
