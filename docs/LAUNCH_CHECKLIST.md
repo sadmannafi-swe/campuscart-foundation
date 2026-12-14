@@ -26,6 +26,14 @@ Secrets are never written here. Settings are listed by name only.
   already takes paid promotions and will collect the 5% fee from March 2027. Decide on a plan
   that permits commercial use (e.g. Vercel Pro) or another host before fee collection starts;
   nothing was purchased or changed.
+- **First scheduled billing cron (checked 14 December 2026, 19:20 UTC, read-only):** it
+  fired at 18:16 UTC. Its HTTP status is **not confirmed**: the Hobby plan keeps runtime
+  logs for about 1 hour, and the 18:16 entry had already expired when checked (Observability
+  queries need a paid plan). The database shows the expected result for a free month:
+  `platform_invoices` 0, `billing_runs` 0. `featured_promotions` unchanged at 8 (active 2,
+  awaiting_payment 1, cancelled 3, expired 2). To confirm `CRON_SECRET` reaches the function,
+  look at Vercel → Logs within an hour after 18:05 UTC on any day: 200 = working, 401 = secret
+  missing.
 
 ## 0. Pre-launch audit, 14 December 2026
 
