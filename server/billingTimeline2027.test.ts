@@ -248,7 +248,7 @@ describe.skipIf(!MONGO)(
       expect((await cron()).status).toBe(200);
       let r = await month(x, "2027-01");
       expect(r.body).toMatchObject({ month: "2027-01", status: "no_fee", payable: false, fee: 0 });
-      expect(r.body.message).toMatch(/January 2027 is free — no platform fee/);
+      expect(r.body.message).toMatch(/জানুয়ারি মাসে Platform Fee সম্পূর্ণ ফ্রি।/);
       r = await month(x, "2026-12");
       expect(r.body).toMatchObject({ status: "no_fee", payable: false, fee: 0 });
       expect(r.body.message).toMatch(/free launch month/);
@@ -264,7 +264,11 @@ describe.skipIf(!MONGO)(
       const doc = (await db.col.stores().findOne({ _id: store["x"] }))!;
       expect(await billing.invoiceStoreMonth(doc, "2027-01")).toBeNull();
       expect(await billing.invoiceStoreMonth(doc, "2026-12")).toBeNull();
+      // An admin's manual "Run billing check" can't bill January either.
+      const admin = await signIn(EMAIL.admin);
+      expect((await post(admin, "/api/admin/payments/run-billing")).status).toBe(200);
       expect(await invoices()).toEqual([]);
+      expect(await feeNotes()).toBe(0);
     });
 
     it("promotions stay on sale in January and February (Starter ৳39, Business ৳249)", async () => {
@@ -309,6 +313,8 @@ describe.skipIf(!MONGO)(
       }
       at(dhaka(2027, 2, 1, 0, 5)); // the cron's first February run
       expect((await cron()).status).toBe(200);
+      const admin = await signIn(EMAIL.admin);
+      expect((await post(admin, "/api/admin/payments/run-billing")).status).toBe(200);
       expect(await invoices()).toEqual([]);
       expect(await db.col.billingRuns().countDocuments({})).toBe(0);
       expect(await feeNotes()).toBe(0);
@@ -329,8 +335,8 @@ describe.skipIf(!MONGO)(
         fee: 500,
         due_at: dhaka(2027, 3, 11).toISOString(),
       });
-      expect(r.body.message).toMatch(
-        /February 2027 is the first month with a platform fee.*1–10 March 2027/,
+      expect(r.body.message).toBe(
+        "ফেব্রুয়ারি মাসের বিক্রির ওপর Platform Fee হিসাব করা হচ্ছে। ইনভয়েস মার্চ মাসে তৈরি হবে।",
       );
       const view = (await x.get("/api/seller/payments")).body;
       expect(view.current_month).toMatchObject({
@@ -467,6 +473,96 @@ describe.skipIf(!MONGO)(
       expect(await storeStatus(store["m"]!)).toBe("suspended");
     });
 
+    it("a January bill, even if one existed, never becomes overdue or suspends a store", async () => {
+      // Simulates a stray record (e.g. restored from an old backup) in the test database.
+      const x = (await db.col.stores().findOne({ _id: store["x"] }))!;
+      const stray = randomUUID();
+      await db.col.invoices().insertOne({
+        _id: stray,
+        store_id: x._id,
+        seller_id: x.seller_id,
+        seller_user_id: x.user_id,
+        billing_month: "2027-01",
+        period_start: dhaka(2027, 1, 1),
+        period_end: dhaka(2027, 2, 1),
+        eligible_sales: 9000,
+        order_count: 2,
+        commission_percent: 5,
+        fee: 450,
+        due_at: dhaka(2027, 2, 11),
+        status: "pending",
+        overdue: false,
+        paid_amount: null,
+        paid_at: null,
+        payment_submission_id: null,
+        verified_by: null,
+        created_at: dhaka(2027, 2, 1),
+        updated_at: dhaka(2027, 2, 1),
+      });
+      try {
+        expect(await billing.markOverdue(dhaka(2027, 3, 20))).toBe(0);
+        expect((await db.col.invoices().findOne({ _id: stray }))!.overdue).toBe(false);
+        expect(await storeStatus(store["x"]!)).toBe("approved");
+      } finally {
+        await db.col.invoices().deleteOne({ _id: stray });
+      }
+    });
+
+    it("store creation records the Platform Fee acknowledgement time (server clock)", async () => {
+      at(dhaka(2027, 1, 25, 10));
+      const q = await signUp("q@diu.edu.bd", "Seller Q");
+      const uid = (await q.get("/api/me")).body.id as string;
+      expect(
+        (
+          await post(q, "/api/seller/account", {
+            university_slug: "diu",
+            full_name: "Q Owner",
+            phone: "01711111111",
+            department: "CSE",
+            batch: "60",
+            student_id: "221-15-0002",
+            student_id_image: `campuscart/student-id/${uid}/card`,
+          })
+        ).status,
+      ).toBe(201);
+      const body = {
+        name: "Store Q",
+        description: "Things students need on campus",
+        category: "Electronics",
+        contact_number: "01711111111",
+      };
+      // Only `true` is accepted; the time is the server's, never the browser's.
+      expect(
+        (await post(q, "/api/seller/store", { ...body, platform_fee_ack: false })).status,
+      ).toBe(400);
+      expect((await post(q, "/api/seller/store", { ...body, platform_fee_ack: true })).status).toBe(
+        201,
+      );
+      expect((await post(q, "/api/seller/store", { ...body, platform_fee_ack: true })).status).toBe(
+        409,
+      );
+      const stores = await db.col.stores().find({ user_id: uid }).toArray();
+      expect(stores).toHaveLength(1);
+      expect(stores[0]!.platform_fee_acknowledged_at?.toISOString()).toBe(
+        dhaka(2027, 1, 25, 10).toISOString(),
+      );
+    });
+
+    it("billing pages are admin-only: sellers and moderators get 403", async () => {
+      const admin = await signIn(EMAIL.admin);
+      const mod = await signUp("mod@gmail.com", "Mod Person");
+      let r = await post(admin, "/api/admin/roles", { email: "mod@gmail.com", role: "moderator" });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      const x = await signIn(EMAIL.x);
+      for (const who of [mod, x]) {
+        expect((await monthly(who, "2027-02")).status).toBe(403);
+        expect((await who.get(`/api/admin/payments/stores/${store["x"]}`)).status).toBe(403);
+        expect((await post(who, "/api/admin/payments/run-billing")).status).toBe(403);
+      }
+      r = await monthly(admin, "2027-02");
+      expect(r.status).toBe(200);
+    });
+
     it("1 April 2027: March is invoiced; January never is, February isn't duplicated", async () => {
       const now = dhaka(2027, 4, 1, 0, 5);
       at(now);
@@ -487,6 +583,21 @@ describe.skipIf(!MONGO)(
       expect(
         (await db.col.billingRuns().find({}).sort({ _id: 1 }).toArray()).map((r) => r._id),
       ).toEqual(["invoices:2027-02", "invoices:2027-03"]);
+      // Y sold nothing in March: the no-sales message, nothing to pay.
+      const y = await signIn(EMAIL.y);
+      const r = await month(y, "2027-03");
+      expect(r.body).toMatchObject({ status: "no_fee", payable: false, fee: 0 });
+      expect(r.body.message).toBe("এই মাসে কোনো বিক্রি হয়নি, তাই কোনো Platform Fee নেই।");
+      // Seller and admin views agree on February (the admin table reads the same bills).
+      const admin = await signIn(EMAIL.admin);
+      const feb = (await monthly(admin, "2027-02")).body;
+      for (const k of ["x", "y", "m"]) {
+        const row = feb.rows.find((x: { store_id: string }) => x.store_id === store[k]);
+        const mine = (await month(await signIn(EMAIL[k as "x" | "y" | "m"]), "2027-02")).body;
+        expect(row.fee).toBe(mine.fee);
+        expect(row.eligible_sales).toBe(mine.eligible_sales);
+      }
+      expect(feb.summary.fees_generated).toBe(750); // 500 + 50 + 200
     });
   },
 );

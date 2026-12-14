@@ -535,6 +535,8 @@ const storeSchema = z.object({
   payment_methods: paymentMethodsSchema.optional(),
   contact_links: contactLinksSchema.optional(),
   delivery: deliverySchema.optional(),
+  /** The seller confirmed the Platform Fee popup; the time is set by the server. */
+  platform_fee_ack: z.literal(true).optional(),
 });
 
 sellerRouter.post("/store", async (req, res) => {
@@ -570,6 +572,7 @@ sellerRouter.post("/store", async (req, res) => {
     contact_links: body.contact_links ? cleanContactLinks(body.contact_links, null) : null,
     delivery: body.delivery ? cleanDelivery(body.delivery) : null,
     setup_prompt_seen_at: null,
+    platform_fee_acknowledged_at: body.platform_fee_ack ? now : null,
     created_at: now,
     updated_at: now,
   };

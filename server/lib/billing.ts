@@ -16,6 +16,7 @@
 import type { ClientSession } from "mongodb";
 import {
   BILLING_START_MONTH,
+  FREE_MONTHS,
   isFeeFreeMonth,
   PLATFORM_FEE_PERCENT,
   type AdminRevenue,
@@ -303,7 +304,14 @@ const UNPAID: InvoiceStatus[] = ["pending", "submitted", "rejected"];
 export async function markOverdue(now = new Date()): Promise<number> {
   const due = await col
     .invoices()
-    .find({ status: { $in: UNPAID }, fee: { $gt: 0 }, due_at: { $lte: now }, overdue: false })
+    .find({
+      status: { $in: UNPAID },
+      fee: { $gt: 0 },
+      due_at: { $lte: now },
+      overdue: false,
+      // A free month never makes a store overdue, even if a bill for it existed.
+      billing_month: { $nin: [...FREE_MONTHS] },
+    })
     .toArray();
   let marked = 0;
   for (const inv of due) {

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  FEE_MESSAGES,
   PLATFORM_FEE_PERCENT,
   PROMOTION_PACKAGES,
   type PlatformInvoice,
@@ -444,7 +445,19 @@ function FeeExplainer({ data }: { data: SellerPaymentsOverview }) {
           </>
         ) : (
           <p className="mt-2 text-sm font-semibold text-accent" data-testid="month-calc">
-            No platform fee on this month's sales.
+            {cur.month === "2027-01"
+              ? FEE_MESSAGES.january_free
+              : "No platform fee on this month's sales."}
+          </p>
+        )}
+        {cur.billable && cur.month === "2027-02" && (
+          <p className="mt-2 text-xs font-medium text-foreground" data-testid="month-note">
+            {FEE_MESSAGES.february_calculating}
+          </p>
+        )}
+        {cur.billable && cur.sales === 0 && (
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="month-no-sales">
+            {FEE_MESSAGES.no_sales}
           </p>
         )}
         {!cur.billable && (

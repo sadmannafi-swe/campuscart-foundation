@@ -143,6 +143,11 @@ seller submits — only an admin's confirmation does that.
   month: sellers see a running estimate during February but nothing is payable. On
   1 March 2027 each eligible store gets one February invoice, payable 1–10 March;
   overdue rules apply from 11 March. Promotions are sold as usual throughout.
+- **Platform Fee popup (seller onboarding):** after the store form passes its checks,
+  a popup (`src/components/seller/PlatformFeeDialog.tsx`) explains the fee in Bengali
+  before the store is created. It can't be dismissed for 10 seconds (no ×, Escape or
+  outside click); then a × appears. Only "বুঝেছি, স্টোর তৈরি করুন" creates the store,
+  and the server stores `platform_fee_acknowledged_at`. One store per seller (unique index).
 - **Deadline:** the 1st–10th of the following month. From 00:00 on the 11th an
   unpaid fee is overdue and the store is unpublished (`fee_suspension`). The seller
   keeps their dashboard and can still pay; once every overdue fee is confirmed the

@@ -198,6 +198,8 @@ export interface StoreDoc {
   delivery_time?: DeliveryTimeSettings | null;
   /** When the seller answered the one-time "Set Up Your Store" prompt. */
   setup_prompt_seen_at?: Date | null;
+  /** When the seller confirmed the Platform Fee popup before creating the store. */
+  platform_fee_acknowledged_at?: Date | null;
   created_at: Date;
   updated_at: Date;
 }

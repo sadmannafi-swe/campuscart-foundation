@@ -780,6 +780,13 @@ export const FREE_MONTHS: readonly string[] = ["2026-12", "2027-01"];
 /** True for a "YYYY-MM" month with no platform fee: before billing starts, or a free month. */
 export const isFeeFreeMonth = (key: string) =>
   key < BILLING_START_MONTH || FREE_MONTHS.includes(key);
+/** Seller-facing billing messages (Bengali, as worded by CampusCart). */
+export const FEE_MESSAGES = {
+  january_free: "জানুয়ারি মাসে Platform Fee সম্পূর্ণ ফ্রি।",
+  february_calculating:
+    "ফেব্রুয়ারি মাসের বিক্রির ওপর Platform Fee হিসাব করা হচ্ছে। ইনভয়েস মার্চ মাসে তৈরি হবে।",
+  no_sales: "এই মাসে কোনো বিক্রি হয়নি, তাই কোনো Platform Fee নেই।",
+} as const;
 
 export type PromotionPackageId = "starter" | "growth" | "premium" | "business";
 export interface PromotionPackage {

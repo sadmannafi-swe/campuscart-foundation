@@ -13,6 +13,7 @@ import { z } from "zod";
 import { NOT_HIDDEN } from "../lib/productVisibility";
 import {
   BILLING_START_MONTH,
+  FEE_MESSAGES,
   FREE_MONTHS,
   isFeeFreeMonth,
   PLATFORM_FEE_PERCENT,
@@ -268,30 +269,28 @@ function monthStatus(
       message:
         key === FREE_MONTHS[0]
           ? `${monthLabel(key)} is CampusCart's free launch month — no platform fee.`
-          : FREE_MONTHS.includes(key)
-            ? `${monthLabel(key)} is free — no platform fee.`
-            : `No platform fee before ${monthLabel(BILLING_START_MONTH)}.`,
+          : key === "2027-01"
+            ? FEE_MESSAGES.january_free
+            : FREE_MONTHS.includes(key)
+              ? `${monthLabel(key)} is free — no platform fee.`
+              : `No platform fee before ${monthLabel(BILLING_START_MONTH)}.`,
     };
   if (!billable) return { status: "no_fee", message: "Your store wasn't open in this month." };
   if (key === current)
     return {
       status: "upcoming",
-      message:
-        key === BILLING_START_MONTH
-          ? `${monthLabel(key)} is the first month with a platform fee. It's being calculated now and can be paid 1–10 ${monthLabel(addMonths(key, 1))}.`
-          : CANT_PAY_YET,
+      message: key === "2027-02" ? FEE_MESSAGES.february_calculating : CANT_PAY_YET,
     };
   if (key > current)
     return {
       status: "upcoming",
       message: `This month hasn't started yet. Its fee can be paid from 1 ${monthLabel(addMonths(key, 1))}.`,
     };
-  if (!invoice)
-    return { status: "no_fee", message: "No eligible sales in this month — nothing to pay." };
+  if (!invoice) return { status: "no_fee", message: FEE_MESSAGES.no_sales };
   const status = invoiceFeeStatus(invoice);
   const message =
     status === "no_fee"
-      ? "No eligible sales in this month — nothing to pay."
+      ? FEE_MESSAGES.no_sales
       : status === "overdue"
         ? `The deadline (${deadlineLabel(key)}) has passed. Pay now to keep your store published.`
         : status === "pending_verification"

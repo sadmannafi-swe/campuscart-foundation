@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { PlatformFeeDialog } from "@/components/seller/PlatformFeeDialog";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   Building2,
@@ -551,9 +552,14 @@ function StoreStep({
   const [busy, setBusy] = useState(false);
   // Keep the uploaded logo so a retry after a validation error doesn't upload it again.
   const [uploadedLogo, setUploadedLogo] = useState<{ file: File; url: string } | null>(null);
+  // Platform Fee popup: shown after the form checks pass, before the store is created.
+  const [feeOpen, setFeeOpen] = useState(false);
+  const [feeAcknowledged, setFeeAcknowledged] = useState(false);
+  const creating = useRef(false);
 
-  async function onSubmit(e: FormEvent) {
+  function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy || creating.current) return;
     // Check the form before uploading anything (the API enforces the same rules).
     if (name.trim().length < 2)
       return void toast.error("Store name must be at least 2 characters.");
@@ -573,6 +579,17 @@ function StoreStep({
       );
     const paymentMethods = paymentPayload(payments);
     if (typeof paymentMethods === "string") return void toast.error(paymentMethods);
+    // Seen and confirmed once in this flow (e.g. a retry after an error): don't ask again.
+    if (feeAcknowledged) return void createStore();
+    setFeeOpen(true);
+  }
+
+  async function createStore() {
+    // One request at a time, whatever is clicked (the API also allows one store per seller).
+    if (creating.current) return;
+    const paymentMethods = paymentPayload(payments);
+    if (typeof paymentMethods === "string") return void toast.error(paymentMethods);
+    creating.current = true;
     setBusy(true);
     try {
       let logoUrl: string | null = null;
@@ -597,12 +614,16 @@ function StoreStep({
         logo_url: logoUrl,
         whatsapp: whatsapp || null,
         payment_methods: paymentMethods,
+        platform_fee_ack: true,
       });
+      setFeeOpen(false);
       toast.success("Store submitted for review.");
       onDone();
     } catch (error) {
+      setFeeOpen(false);
       toast.error(error instanceof Error ? error.message : "Could not submit your store.");
     } finally {
+      creating.current = false;
       setBusy(false);
     }
   }
@@ -734,6 +755,15 @@ function StoreStep({
           Submit Store
         </Button>
       </form>
+      <PlatformFeeDialog
+        open={feeOpen}
+        busy={busy}
+        onConfirm={() => {
+          setFeeAcknowledged(true);
+          void createStore();
+        }}
+        onClose={() => setFeeOpen(false)}
+      />
     </div>
   );
 }

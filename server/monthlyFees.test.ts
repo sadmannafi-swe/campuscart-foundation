@@ -209,7 +209,9 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       fee: 500,
     });
     // February 2027 is the first fee month: calculated now, payable 1–10 March.
-    expect(r.body.message).toMatch(/first month with a platform fee.*1–10 March 2027/);
+    expect(r.body.message).toBe(
+      "ফেব্রুয়ারি মাসের বিক্রির ওপর Platform Fee হিসাব করা হচ্ছে। ইনভয়েস মার্চ মাসে তৈরি হবে।",
+    );
     r = await month(a, "2027-01");
     expect(r.body).toMatchObject({
       status: "no_fee",
@@ -217,7 +219,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       fee: 0,
       eligible_sales: 5000,
     });
-    expect(r.body.message).toMatch(/January 2027 is free — no platform fee/);
+    expect(r.body.message).toMatch(/জানুয়ারি মাসে Platform Fee সম্পূর্ণ ফ্রি।/);
     r = await month(a, "2027-04");
     expect(r.body).toMatchObject({ status: "upcoming", payable: false });
     expect(r.body.message).toMatch(/hasn't started/);
@@ -255,7 +257,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     const b = await signIn(EMAIL.b);
     const r = await month(b, "2027-02");
     expect(r.body).toMatchObject({ status: "no_fee", payable: false, fee: 0, eligible_sales: 0 });
-    expect(r.body.message).toMatch(/nothing to pay/);
+    expect(r.body.message).toBe("এই মাসে কোনো বিক্রি হয়নি, তাই কোনো Platform Fee নেই।");
     expect((await outstanding(b)).body.fees).toEqual([]);
   });
 
