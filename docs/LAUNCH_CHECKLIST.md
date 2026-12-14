@@ -1,6 +1,6 @@
 # CampusCart — launch checklist
 
-Last checked: 14 December 2026 (pre-launch audit, §0). This is the short, current list: what is done, and
+Last checked: 14 December 2026 (final release audit, §0). This is the short, current list: what is done, and
 what only the owner can do. The detailed history stays in
 `docs/PRODUCTION_READINESS.md`; SEO details are in `docs/SEO.md`.
 
@@ -43,8 +43,26 @@ Follow-up, 14 December 2026 (later the same day):
   Building), not a seller-specific one. Live `POST /api/auth/request-password-reset`
   returns 503 `PASSWORD_RESET_UNAVAILABLE` until Gmail is configured, as Help says.
 
-Known, not fixed here: the 8 MB upload limit is checked in the browser only (Cloudinary's
-own plan limit still applies).
+Final release audit, 14 December 2026 (fixed, with regression tests):
+
+| Severity | Issue                                                                                                                                                                                    | Fix                                                                                                                                                                                                                                                                                                                                        |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| High     | `zod` (direct dependency, request validation) had advisory GHSA-mrhx-c7xc-m3w5 (memory use on oversized arrays). Measured under our 200 KB body cap: ~20 MB and ~80 ms per request.      | Upgraded to zod 4.6.7 (`npm audit`: 0 vulnerabilities). Adapted the API: enum-keyed delivery records are partial, custom messages use `message`, `zodMessage` reads zod 4 issues. All production `_id`s checked read-only against the stricter UUID rule.                                                                                  |
+| Medium   | The 8 MB image limit was checked in the browser only.                                                                                                                                    | The API now checks the stored original's size (HEAD to our own Cloudinary) when an image is attached to a product, store logo, Pre-Owned/Basha post, event banner, profile photo, student ID or payment screenshot; >8 MB gets 400. If Cloudinary can't be reached the save goes ahead (fail-open, Cloudinary's plan limit still applies). |
+| Low      | "Mark notifications read" rejected the whole request when it included a role notice (id `staff-role-<uuid>`, not a plain UUID), so a new Moderator's notices could never be marked read. | Ids are any string up to 100 characters; the update stays scoped to the caller's own notifications.                                                                                                                                                                                                                                        |
+
+Checked live on production (read-only): HSTS, CSP, `X-Frame-Options: DENY`, nosniff,
+referrer and permissions policies; cross-origin POSTs get 403 and no CORS grant;
+`/sitemap.xml` (34 URLs) lists DIU pages only; closed campus pages are `noindex`;
+cart, checkout, orders, account, chat, notifications, seller dashboard, reset-password and
+`/ccadmingo` send `X-Robots-Tag: noindex`; unknown paths return 404. No secrets in the
+repository (pattern scan: only placeholders and test fakes). Production dependency
+licences: MIT/ISC/Apache/BSD/MPL-2.0 only.
+
+Vercel plan (read-only check): **Hobby**. Cron jobs on Hobby run at most once a day, at any
+time inside the scheduled hour (billing: 18:00–18:59 UTC). Billing is idempotent and
+date-based, so that precision is acceptable. Vercel's terms limit Hobby to non-commercial
+use, and CampusCart charges sellers, so moving to Pro is an owner decision (§1 #5).
 
 ## 1. Owner actions, most important first
 

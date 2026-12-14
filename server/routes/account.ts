@@ -2,7 +2,12 @@ import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import type { Profile, UploadKind } from "../../shared/types";
-import { assertOwnPrivateId, signedPrivateUrl, signUpload } from "../lib/cloudinary";
+import {
+  assertOwnPrivateId,
+  signedPrivateUrl,
+  signUpload,
+  withinUploadLimit,
+} from "../lib/cloudinary";
 import { fromNodeHeaders } from "better-auth/node";
 import { getAuth, googleConfig } from "../lib/auth";
 import { col, getDb, toApi } from "../lib/db";
@@ -48,7 +53,7 @@ accountRouter.post("/me/delete", async (req, res) => {
   const u = me(req);
   const body = parse(
     z.object({
-      confirm: z.literal("DELETE", { errorMap: () => ({ message: "Type DELETE to confirm." }) }),
+      confirm: z.literal("DELETE", { message: "Type DELETE to confirm." }),
       password: z.string().max(128).optional(),
     }),
     req.body,
@@ -145,7 +150,7 @@ accountRouter.patch("/me", async (req, res) => {
     avatar_id:
       body.avatar_id === undefined || body.avatar_id === null
         ? body.avatar_id
-        : assertOwnPrivateId(body.avatar_id, u.id, "avatar"),
+        : await withinUploadLimit(assertOwnPrivateId(body.avatar_id, u.id, "avatar"), true),
   });
   res.json({ ok: true });
 });
@@ -185,7 +190,12 @@ accountRouter.get("/notifications", async (req, res) => {
 });
 
 accountRouter.post("/notifications/read", async (req, res) => {
-  const { ids } = parse(z.object({ ids: z.array(z.string().uuid()).max(200) }), req.body);
+  // Not only UUIDs: role notices use "staff-role-<id>" (see lib/staff.ts). The query is
+  // scoped to the caller's own notifications, so any id string is safe here.
+  const { ids } = parse(
+    z.object({ ids: z.array(z.string().trim().min(1).max(100)).max(200) }),
+    req.body,
+  );
   if (ids.length > 0) {
     await col
       .notifications()

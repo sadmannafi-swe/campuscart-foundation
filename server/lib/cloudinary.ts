@@ -118,6 +118,55 @@ export function assertOwnPrivateId(
   return publicId;
 }
 
+/** Largest original image we keep; the browser checks this too, but a client can skip that. */
+export const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+
+type SizeProbe = (url: string) => Promise<number | null>;
+
+/** Size of the stored original (Content-Length of a HEAD request), or null if unknown. */
+const headProbe: SizeProbe = async (url) => {
+  if (process.env["VITEST"]) return null; // tests never reach Cloudinary; they install a probe
+  try {
+    const res = await fetch(url, {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const n = Number(res.headers.get("content-length"));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+};
+
+let sizeProbe: SizeProbe = headProbe;
+/** Tests only: replace the size lookup (null restores the real one). */
+export function setUploadSizeProbe(p: SizeProbe | null) {
+  sizeProbe = p ?? headProbe;
+}
+
+/**
+ * Server-side 8 MB limit for images already validated as the user's own uploads
+ * (`assertOwnImageUrl` / `assertOwnPrivateId`, so only our Cloudinary is ever
+ * contacted). Uploads go straight from the browser to Cloudinary, so the size is
+ * checked when the image is attached to a listing, store, profile or order.
+ * Rejects only a confirmed oversized file: if Cloudinary can't be reached the
+ * save goes ahead rather than blocking sellers (Cloudinary's own plan limit still applies).
+ */
+export async function withinUploadLimit<T extends string | string[] | null>(
+  ref: T,
+  isPrivate = false,
+): Promise<T> {
+  if (ref === null) return ref;
+  const list = Array.isArray(ref) ? ref : [ref];
+  const urls = isPrivate ? list.map((id) => signedPrivateUrl(id)).filter(Boolean) : list;
+  const sizes = await Promise.all((urls as string[]).map((u) => sizeProbe(u)));
+  if (sizes.some((s) => s !== null && s > MAX_UPLOAD_BYTES))
+    throw badRequest("Images must be smaller than 8 MB.");
+  return ref;
+}
+
 /** Short-lived signed URL for admins to view a private student ID photo. */
 export function signedPrivateUrl(publicId: string | null, width?: number): string | null {
   if (!publicId) return null;

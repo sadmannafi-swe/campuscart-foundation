@@ -34,7 +34,7 @@ adminRefundsRouter.get("/:id/refunds", async (req, res) => {
 const entrySchema = z.object({
   kind: z.enum(["refund", "correction"]).default("refund"),
   amount: z
-    .number({ invalid_type_error: "Enter the amount in taka" })
+    .number({ message: "Enter the amount in taka" })
     .positive("Enter an amount above zero")
     .max(10_000_000),
   note: z

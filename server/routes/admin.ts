@@ -16,7 +16,12 @@ import {
   POPULAR_SEARCH_MAX,
   validatePopularSearches,
 } from "../../shared/popularSearches";
-import { assertOwnImageUrl, signedPrivateUrl, signUpload } from "../lib/cloudinary";
+import {
+  assertOwnImageUrl,
+  signedPrivateUrl,
+  signUpload,
+  withinUploadLimit,
+} from "../lib/cloudinary";
 import { col, toApi, type EventDoc } from "../lib/db";
 import {
   badRequest,
@@ -456,7 +461,7 @@ adminRouter.post("/events", async (req, res) => {
     university_slug: body.university_slug,
     title: body.title,
     description: body.description,
-    banner_url: assertOwnImageUrl(body.banner_url, "event", me(req).id),
+    banner_url: await withinUploadLimit(assertOwnImageUrl(body.banner_url, "event", me(req).id)),
     product_ids: await checkEventProducts(body.university_slug, body.product_ids),
     is_active: body.is_active,
     created_by: me(req).id,
@@ -480,7 +485,9 @@ adminRouter.patch("/events/:id", async (req, res) => {
   if (body.description !== undefined) set.description = body.description;
   // a new banner must be this admin's own upload; keeping the current one is always fine
   if (body.banner_url !== undefined && body.banner_url !== existing.banner_url)
-    set.banner_url = assertOwnImageUrl(body.banner_url, "event", me(req).id);
+    set.banner_url = await withinUploadLimit(
+      assertOwnImageUrl(body.banner_url, "event", me(req).id),
+    );
   if (body.product_ids !== undefined)
     set.product_ids = await checkEventProducts(university, body.product_ids);
   if (body.is_active !== undefined) set.is_active = body.is_active;

@@ -3,7 +3,7 @@ import { ObjectId } from "mongodb";
 import { z } from "zod";
 import type { PublicOwner } from "../../shared/types";
 import { isOpenUniversity } from "../../shared/universities";
-import { assertOwnImageUrl } from "./cloudinary";
+import { assertOwnImageUrl, withinUploadLimit } from "./cloudinary";
 import { col } from "./db";
 import { forbidden, loadSession, notFound, type SessionUser } from "./http";
 
@@ -83,7 +83,7 @@ export const universityField = z
 
 /** Image URLs must be our Cloudinary uploads inside the user's own folder. */
 export const ownImages = (kind: "preowned" | "basha", userId: string, urls: string[]) =>
-  urls.map((u) => assertOwnImageUrl(u, kind, userId));
+  withinUploadLimit(urls.map((u) => assertOwnImageUrl(u, kind, userId)));
 
 export const money = z.number().min(0).max(10_000_000);
 export const optionalMoney = money.nullable().optional();

@@ -44,7 +44,7 @@ import {
 import { processEmailOutbox } from "../lib/outbox";
 import { orderPromise } from "../../shared/deliveryTime";
 import { logError } from "../lib/log";
-import { assertOwnPrivateId } from "../lib/cloudinary";
+import { assertOwnPrivateId, withinUploadLimit } from "../lib/cloudinary";
 
 export const ordersRouter = Router();
 // Sign-in applies to this router's own paths only, so unknown /api paths answer 404.
@@ -175,6 +175,12 @@ ordersRouter.post("/orders", async (req, res) => {
     });
   }
   const productIds = [...new Set([...lines.values()].map((l) => l.product_id))];
+  // Payment screenshots: own folder and the 8 MB limit, checked before the transaction.
+  if (body.payment_method !== "cod")
+    await withinUploadLimit(
+      Object.values(body.proof_ids).map((id) => assertOwnPrivateId(id, buyer.id, "payment-proof")),
+      true,
+    );
 
   const session = getClient().startSession();
   const created: OrderDoc[] = [];

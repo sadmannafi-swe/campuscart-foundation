@@ -204,7 +204,7 @@ bashaRouter.post("/basha", requireUser, async (req, res) => {
     address: body.address,
     address_public: body.address_public,
     map_url: body.map_url || null,
-    images: ownImages("basha", u.id, body.images),
+    images: await ownImages("basha", u.id, body.images),
     description: body.description,
     facilities,
     roommate,
@@ -238,7 +238,7 @@ bashaRouter.patch("/basha/:id", requireUser, async (req, res) => {
   }
   if (body.advance !== undefined) set["advance"] = body.advance;
   if (body.map_url !== undefined) set["map_url"] = body.map_url || null;
-  if (body.images !== undefined) set["images"] = ownImages("basha", u.id, body.images);
+  if (body.images !== undefined) set["images"] = await ownImages("basha", u.id, body.images);
   if (body.type !== undefined || body.facilities !== undefined || body.roommate !== undefined) {
     const n = normalize(
       body.type ?? doc!.type,

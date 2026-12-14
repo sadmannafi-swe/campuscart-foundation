@@ -231,26 +231,26 @@ function fieldLabel(path: (string | number)[]): string {
 export function zodMessage(err: ZodError): string {
   const issue = err.issues[0];
   if (!issue) return "Invalid input.";
-  const label = fieldLabel(issue.path);
+  const label = fieldLabel(issue.path.filter((k): k is string | number => typeof k !== "symbol"));
+  // zod's own wording starts "Too small:", "Too big:" or "Invalid ..."; anything else
+  // was written in the schema and is shown as it is.
   switch (issue.code) {
     case "too_small":
-      if (issue.type === "string") {
-        if (!/^String must contain/.test(issue.message)) return issue.message;
+      if (!/^Too small/.test(issue.message)) return issue.message;
+      if (issue.origin === "string")
         return Number(issue.minimum) <= 1
           ? `${label} is required.`
           : `${label} must be at least ${issue.minimum} characters.`;
-      }
-      if (issue.type === "number" && /^Number must be/.test(issue.message))
-        return `${label} must be at least ${issue.minimum}.`;
-      return issue.message;
+      if (issue.origin === "number") return `${label} must be at least ${issue.minimum}.`;
+      return `${label} is invalid.`;
     case "too_big":
-      if (issue.type === "string" && /^String must contain/.test(issue.message))
-        return `${label} must be at most ${issue.maximum} characters.`;
-      if (issue.type === "number" && /^Number must be/.test(issue.message))
-        return `${label} must be at most ${issue.maximum}.`;
-      return issue.message;
+      if (!/^Too big/.test(issue.message)) return issue.message;
+      if (issue.origin === "string") return `${label} must be at most ${issue.maximum} characters.`;
+      if (issue.origin === "number") return `${label} must be at most ${issue.maximum}.`;
+      return `${label} is invalid.`;
     case "invalid_type":
-      return issue.received === "undefined" || issue.received === "null"
+      if (!/^Invalid input/.test(issue.message)) return issue.message;
+      return /received (undefined|null)$/.test(issue.message)
         ? `${label} is required.`
         : `${label} is invalid.`;
     default:

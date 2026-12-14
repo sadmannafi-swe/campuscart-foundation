@@ -51,7 +51,7 @@ import {
   WHATSAPP_DIGITS,
   type PaymentMethods,
 } from "../../shared/sellerPayments";
-import { assertOwnImageUrl, assertOwnPrivateId } from "../lib/cloudinary";
+import { assertOwnImageUrl, assertOwnPrivateId, withinUploadLimit } from "../lib/cloudinary";
 import {
   DEFAULT_ZONES,
   HALLS,
@@ -160,14 +160,18 @@ sellerRouter.post("/account", async (req, res) => {
     phone: body.phone,
     department: body.department,
     batch: body.batch,
-    avatar_path: body.avatar_id ? assertOwnPrivateId(body.avatar_id, u.id, "avatar") : null,
+    avatar_path: body.avatar_id
+      ? await withinUploadLimit(assertOwnPrivateId(body.avatar_id, u.id, "avatar"), true)
+      : null,
     status: "pending",
     order_email_enabled: true,
     notification_email: null,
     created_at: now,
     updated_at: now,
   };
-  const idImage = body.student_id_image ? assertOwnPrivateId(body.student_id_image, u.id) : null;
+  const idImage = body.student_id_image
+    ? await withinUploadLimit(assertOwnPrivateId(body.student_id_image, u.id), true)
+    : null;
   try {
     await col.sellers().insertOne(seller);
   } catch (err) {
@@ -204,7 +208,7 @@ sellerRouter.patch("/account", async (req, res) => {
     avatar_id:
       body.avatar_id === undefined || body.avatar_id === null
         ? body.avatar_id
-        : assertOwnPrivateId(body.avatar_id, u.id, "avatar"),
+        : await withinUploadLimit(assertOwnPrivateId(body.avatar_id, u.id, "avatar"), true),
   });
   res.json({ ok: true });
 });
@@ -323,12 +327,15 @@ const chargeSetting = z.object({
 });
 /** A hall can keep its own charge while "same charge for all halls" is on. */
 const hallSetting = chargeSetting.extend({ own_charge: z.boolean().optional() });
+/** Entries of a partial record (zones/halls the seller sent), skipping absent keys. */
+const entries = <V>(r: Partial<Record<string, V>> | undefined) =>
+  Object.entries(r ?? {}).filter((e): e is [string, V] => e[1] !== undefined);
 const zoneKeys = DEFAULT_ZONES.map((z) => z.key) as [string, ...string[]];
 const hallKeys = HALLS.map((h) => h.key) as [string, ...string[]];
 const deliverySchema = z
   .object({
-    zones: z.record(z.enum(zoneKeys), chargeSetting).optional(),
-    halls: z.record(z.enum(hallKeys), hallSetting).optional(),
+    zones: z.partialRecord(z.enum(zoneKeys), chargeSetting).optional(),
+    halls: z.partialRecord(z.enum(hallKeys), hallSetting).optional(),
     hall_shared: z
       .object({
         charge: chargeSetting.shape.charge,
@@ -358,11 +365,11 @@ const deliverySchema = z
     // Never silently save 0: an offered zone has a positive charge or is marked free.
     type Named = [string, { charge: number; free: boolean; active: boolean }];
     const named: Named[] = [
-      ...Object.entries(d.zones ?? {})
+      ...entries(d.zones)
         .filter(([k]) => k !== "hall")
         .map(([k, v]): Named => [DEFAULT_ZONES.find((z) => z.key === k)?.name ?? k, v]),
       // with a shared hall charge, only halls keeping their own charge need one
-      ...Object.entries(d.halls ?? {})
+      ...entries(d.halls)
         .filter(([, v]) => !d.hall_shared || v.own_charge)
         .map(([k, v]): Named => [HALLS.find((h) => h.key === k)?.name ?? k, v]),
       ...(d.custom ?? []).map((c): Named => [c.name, c]),
@@ -469,10 +476,10 @@ function cleanDelivery(d: z.infer<typeof deliverySchema>): DeliverySettings {
     active: s.active,
   });
   const out: DeliverySettings = {};
-  if (d.zones) out.zones = Object.fromEntries(Object.entries(d.zones).map(([k, v]) => [k, fix(v)]));
+  if (d.zones) out.zones = Object.fromEntries(entries(d.zones).map(([k, v]) => [k, fix(v)]));
   if (d.halls)
     out.halls = Object.fromEntries(
-      Object.entries(d.halls).map(([k, v]) => [
+      entries(d.halls).map(([k, v]) => [
         k,
         { ...fix(v), ...(d.hall_shared && v.own_charge ? { own_charge: true } : {}) },
       ]),
@@ -551,7 +558,9 @@ sellerRouter.post("/store", async (req, res) => {
       STORE_CATEGORIES.filter((c) => c !== OTHER_STORE_CATEGORY),
     ),
     contact_number: body.contact_number,
-    logo_path: body.logo_url ? assertOwnImageUrl(body.logo_url, "store-logo", u.id) : null,
+    logo_path: body.logo_url
+      ? await withinUploadLimit(assertOwnImageUrl(body.logo_url, "store-logo", u.id))
+      : null,
     status: "pending",
     rejection_reason: null,
     approved_at: null,
@@ -633,7 +642,9 @@ sellerRouter.patch("/store", async (req, res) => {
   if (body.description !== undefined) set.description = body.description;
   if (body.contact_number !== undefined) set.contact_number = body.contact_number;
   if (body.logo_url !== undefined)
-    set.logo_path = body.logo_url ? assertOwnImageUrl(body.logo_url, "store-logo", u.id) : null;
+    set.logo_path = body.logo_url
+      ? await withinUploadLimit(assertOwnImageUrl(body.logo_url, "store-logo", u.id))
+      : null;
   await col.stores().updateOne({ _id: store._id }, { $set: set });
   // Listings are found by their store's name too.
   if (body.name !== undefined) forgetMarketplaceSearch(store.university_slug);
@@ -801,7 +812,9 @@ sellerRouter.post("/products", async (req, res) => {
     original_price: checkOriginalPrice(roundMoney(body.price), body.original_price),
     condition: body.condition,
     description: body.description,
-    images: body.images.map((url) => assertOwnImageUrl(url, "product", u.id)),
+    images: await withinUploadLimit(
+      body.images.map((url) => assertOwnImageUrl(url, "product", u.id)),
+    ),
     in_stock: body.in_stock,
     is_active: body.is_active ?? true,
     online_payment: body.online_payment ?? false,
@@ -895,7 +908,9 @@ sellerRouter.patch("/products/:id", async (req, res) => {
     set.original_price = checkOriginalPrice(price, original);
   }
   if (body.images !== undefined)
-    set.images = body.images.map((url) => assertOwnImageUrl(url, "product", u.id));
+    set.images = await withinUploadLimit(
+      body.images.map((url) => assertOwnImageUrl(url, "product", u.id)),
+    );
   const updated = await col
     .products()
     .findOneAndUpdate(

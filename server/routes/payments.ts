@@ -567,9 +567,7 @@ const submitSchema = z.object({
   trx_id: z.string().trim().max(40),
   /** ignored: the amount is always the bill / package price, set here */
   amount: z.number().positive().max(1_000_000).optional(),
-  confirmed: z.literal(true, {
-    errorMap: () => ({ message: "Please confirm that you have sent the money." }),
-  }),
+  confirmed: z.literal(true, { message: "Please confirm that you have sent the money." }),
 });
 
 /**

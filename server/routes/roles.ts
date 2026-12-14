@@ -137,9 +137,7 @@ rolesRouter.put("/account/staff/profile", async (req, res) => {
       department: z.unknown(),
       affiliation: z.unknown(),
       id_number: z.unknown(),
-      confirm: z.literal(true, {
-        errorMap: () => ({ message: "Confirm that your details are correct." }),
-      }),
+      confirm: z.literal(true, { message: "Confirm that your details are correct." }),
     }),
     req.body,
   );
@@ -185,7 +183,7 @@ rolesRouter.post("/account/staff/resign", async (req, res) => {
   const u = me(req);
   parse(
     z.object({
-      confirm: z.literal("RESIGN", { errorMap: () => ({ message: "Type RESIGN to confirm." }) }),
+      confirm: z.literal("RESIGN", { message: "Type RESIGN to confirm." }),
     }),
     req.body,
   );
@@ -453,7 +451,7 @@ adminRolesRouter.post("/", async (req, res) => {
 adminRolesRouter.post("/:userId/remove", async (req, res) => {
   const body = parse(
     z.object({
-      confirm: z.literal(true, { errorMap: () => ({ message: "Confirm the removal." }) }),
+      confirm: z.literal(true, { message: "Confirm the removal." }),
       note: z.string().trim().max(200).optional(),
     }),
     req.body,

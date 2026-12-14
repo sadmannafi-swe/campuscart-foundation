@@ -139,6 +139,16 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
 
+  it("a Moderator can mark the role notice as read (its id isn't a plain UUID)", async () => {
+    const modId = await userIdOf(mod);
+    const notes = (await mod.get("/api/notifications")).body as { id: string; read_at: unknown }[];
+    const role = notes.find((n) => n.id.startsWith("staff-role-"));
+    expect(role, JSON.stringify(notes)).toBeTruthy();
+    const r = await post(mod, "/api/notifications/read", { ids: notes.map((n) => n.id) });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await db.col.notifications().countDocuments({ user_id: modId, read_at: null })).toBe(0);
+  });
+
   describe("only DIU is open", () => {
     it("serves the DIU catalogue and refuses closed campuses", async () => {
       expect((await request(app).get("/api/products?university=diu")).status).toBe(200);
@@ -260,6 +270,62 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
       // ...and buyers or visitors never reach them either.
       expect((await buyer.get("/api/admin/orders")).status).toBe(403);
       expect((await request(app).get("/api/admin/orders")).status).toBe(401);
+    });
+  });
+  describe("8 MB image limit is enforced by the API", () => {
+    const MB = 1024 * 1024;
+    let cloud: typeof import("./lib/cloudinary");
+    beforeAll(async () => {
+      cloud = await import("./lib/cloudinary");
+    });
+    afterAll(() => cloud.setUploadSizeProbe(null));
+    const img = (name: string) =>
+      `https://res.cloudinary.com/testcloud/image/upload/v1/campuscart/product/${sellerId}/${name}.jpg`;
+
+    it("rejects an oversized product image that skipped the browser check", async () => {
+      cloud.setUploadSizeProbe(async (url) => (url.includes("big") ? 9 * MB : 2 * MB));
+      let r = await patch(seller, `/api/seller/products/${pen}`, { images: [img("big")] });
+      expect(r.status, JSON.stringify(r.body)).toBe(400);
+      expect(r.body.error).toMatch(/8 MB/);
+      expect((await db.col.products().findOne({ _id: pen }))?.images ?? []).not.toContain(
+        img("big"),
+      );
+      r = await patch(seller, `/api/seller/products/${pen}`, { images: [img("ok")] });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect((await db.col.products().findOne({ _id: pen }))?.images).toEqual([img("ok")]);
+    });
+
+    it("rejects an oversized private photo (profile photo, payment screenshot)", async () => {
+      cloud.setUploadSizeProbe(async () => 8 * MB + 1);
+      let r = await patch(seller, "/api/seller/account", {
+        avatar_id: `campuscart/avatar/${sellerId}/face`,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(400);
+      const buyerId = await userIdOf(buyer);
+      r = await post(buyer, "/api/orders", {
+        university: "diu",
+        items: [{ product_id: pen, quantity: 1 }],
+        name: "Buyer",
+        phone: "01700000000",
+        fulfillment: "pickup",
+        payment_method: "bkash",
+        payer_number: "01811223344",
+        trx_ids: { [store]: "TRXBIGPROOF1" },
+        proof_ids: { [store]: `campuscart/payment-proof/${buyerId}/shot` },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(400);
+      expect(await db.col.orders().countDocuments({ "payment.trx_id": "TRXBIGPROOF1" })).toBe(0);
+    });
+
+    it("an image exactly at the limit, or of unknown size, is accepted", async () => {
+      cloud.setUploadSizeProbe(async () => 8 * MB);
+      expect(
+        (await patch(seller, `/api/seller/products/${pen}`, { images: [img("edge")] })).status,
+      ).toBe(200);
+      cloud.setUploadSizeProbe(async () => null);
+      expect(
+        (await patch(seller, `/api/seller/products/${pen}`, { images: [img("ok")] })).status,
+      ).toBe(200);
     });
   });
 });

@@ -264,7 +264,7 @@ preownedRouter.post("/preowned", requireUser, async (req, res) => {
     price_type: body.price_type ?? "fixed",
     original_price: body.original_price ?? null,
     condition: body.condition,
-    images: ownImages("preowned", u.id, body.images),
+    images: await ownImages("preowned", u.id, body.images),
     location: body.location,
     status: "available",
     moderation: "visible",
@@ -318,7 +318,7 @@ preownedRouter.patch("/preowned/:id", requireUser, async (req, res) => {
     set.item_type = h.item_type;
   }
   if (body.original_price !== undefined) set.original_price = body.original_price;
-  if (body.images !== undefined) set.images = ownImages("preowned", u.id, body.images);
+  if (body.images !== undefined) set.images = await ownImages("preowned", u.id, body.images);
   await col.preowned().updateOne({ _id: doc!._id, owner_id: u.id }, { $set: set });
   res.json({ ok: true });
 });
