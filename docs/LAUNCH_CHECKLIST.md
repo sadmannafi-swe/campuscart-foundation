@@ -8,6 +8,25 @@ Secrets are never written here. Settings are listed by name only.
 
 ---
 
+## Release, 14 December 2026: 2027 billing schedule + Platform Fee popup
+
+- **Billing:** December 2026 and January 2027 are free (`FREE_MONTHS`). February 2027 is
+  the first calculated month (estimate only). On 1 March 2027 each eligible store gets one
+  February invoice, payable 1–10 March; overdue/suspension from 11 March. Promotions unchanged.
+- **Popup:** seller onboarding shows the Platform Fee popup before the store is created
+  (10 s before it can be closed). The store records `platform_fee_acknowledged_at`.
+- **Database:** no migration. One new optional field on new stores; existing records untouched.
+  Production had 0 invoices and 0 billing runs before the release.
+- **Rollback:** Vercel → Project → Deployments → the previous production deployment
+  (`dpl_CSHzSV9uZ11JhHMWTB3xkSFet61k`, commit `37c9066`) → **Instant Rollback**. Or revert the
+  release commits on `main` and push. No data needs reverting. **If you roll back, redeploy the
+  billing change before 31 January 2027, 18:00 UTC**, or January invoices would be created.
+- **Hosting terms (owner decision, open):** Vercel's Terms of Service, §4 "Hobby Plan": "You shall
+  only use the Services under a Hobby plan for your personal or non-commercial use." CampusCart
+  already takes paid promotions and will collect the 5% fee from March 2027. Decide on a plan
+  that permits commercial use (e.g. Vercel Pro) or another host before fee collection starts;
+  nothing was purchased or changed.
+
 ## 0. Pre-launch audit, 14 December 2026
 
 Fixed in this release (API-enforced, with tests in `server/launch.test.ts`):
