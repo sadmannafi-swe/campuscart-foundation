@@ -34,6 +34,12 @@ Secrets are never written here. Settings are listed by name only.
   awaiting_payment 1, cancelled 3, expired 2). To confirm `CRON_SECRET` reaches the function,
   look at Vercel → Logs within an hour after 18:05 UTC on any day: 200 = working, 401 = secret
   missing.
+- **First scheduled order-emails cron (checked 15 December 2026, 04:53 UTC, read-only):** it
+  is scheduled for 03:17 UTC. Its result is **not confirmed**: the 03:17 entry was past the
+  Hobby plan's 1-hour runtime-log retention when checked, so whether it answered 200 with
+  `configured: false` (expected while Gmail is unset) cannot be shown from logs. The endpoint
+  was not called by hand. To confirm, look at Vercel → Logs between 03:17 and 04:15 UTC on any
+  day: 200 = working, 401 = `CRON_SECRET` not reaching the function.
 
 ## 0. Pre-launch audit, 14 December 2026
 
