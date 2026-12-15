@@ -1,5 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { Code2, Facebook, Instagram, Linkedin } from "lucide-react";
+import { Code2, Mail, MessageCircle, Phone } from "lucide-react";
+import { formatPhone, SOCIAL_PLATFORM_LABELS, whatsAppLink } from "@shared/siteContact";
+import { SocialIcon } from "@/components/common/SocialIcon";
+import { useMarketplaceContact } from "@/lib/siteContact";
 import { Wordmark } from "@/components/brand/BloomMark";
 import { BloomMark } from "@/components/brand/BloomMark";
 
@@ -44,16 +47,7 @@ export function Footer() {
             The official student marketplace of Daffodil International University. Buy, sell and
             discover everything campus life needs.
           </p>
-          <div className="flex gap-2">
-            {[Facebook, Instagram, Linkedin].map((Icon, i) => (
-              <span
-                key={i}
-                className="grid size-9 place-items-center rounded-full bg-ink-foreground/10 text-ink-foreground/80"
-              >
-                <Icon className="size-4" aria-hidden="true" />
-              </span>
-            ))}
-          </div>
+          <FooterContact />
         </div>
 
         {columns.map((column) => (
@@ -98,5 +92,75 @@ export function Footer() {
       </div>
       <BloomMark className="pointer-events-none absolute -bottom-24 -right-16 size-72 opacity-[0.07]" />
     </footer>
+  );
+}
+
+/**
+ * The marketplace's social accounts (icons linking to each page) and contact lines, as
+ * Admins and Moderators set them in the console. Only active, filled-in items show.
+ */
+function FooterContact() {
+  const c = useMarketplaceContact();
+  const lines = [
+    c.whatsapp && {
+      icon: MessageCircle,
+      label: `WhatsApp ${formatPhone(c.whatsapp)}`,
+      href: whatsAppLink(c.whatsapp),
+      external: true,
+    },
+    c.support_phone && {
+      icon: Phone,
+      label: `Support ${formatPhone(c.support_phone)}`,
+      href: `tel:${c.support_phone}`,
+      external: false,
+    },
+    c.support_email && {
+      icon: Mail,
+      label: c.support_email,
+      href: `mailto:${c.support_email}`,
+      external: false,
+    },
+  ].filter((l): l is Exclude<typeof l, null | "" | undefined> => !!l);
+  return (
+    <>
+      {c.social.length > 0 && (
+        <ul className="flex flex-wrap gap-2" aria-label="CampusCart on social media">
+          {c.social.map((s) => {
+            const name =
+              s.platform === "other" ? (s.label ?? "Website") : SOCIAL_PLATFORM_LABELS[s.platform];
+            return (
+              <li key={s.id}>
+                <a
+                  href={s.url}
+                  target="_blank"
+                  rel="noopener noreferrer me"
+                  aria-label={`CampusCart on ${name}`}
+                  title={s.label && s.platform !== "other" ? `${name}: ${s.label}` : name}
+                  className="grid size-9 place-items-center rounded-full bg-ink-foreground/10 text-ink-foreground/80 transition-colors hover:bg-bloom hover:text-bloom-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-bloom"
+                >
+                  <SocialIcon platform={s.platform} className="size-4" />
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {lines.length > 0 && (
+        <ul className="space-y-1.5 text-sm text-ink-foreground/65">
+          {lines.map(({ icon: Icon, label, href, external }) => (
+            <li key={label}>
+              <a
+                href={href}
+                {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                className="inline-flex min-h-6 items-center gap-2 tabular-nums transition-colors hover:text-bloom"
+              >
+                <Icon className="size-3.5" aria-hidden="true" />
+                {label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

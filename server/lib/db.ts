@@ -777,6 +777,8 @@ export const col = {
     getDb().collection<{
       _id: string;
       terms?: string[];
+      /** "marketplace_contact" (shared/siteContact.ts). */
+      contact?: Omit<import("../../shared/siteContact").MarketplaceContact, "updated_at">;
       updated_at: Date;
       updated_by: string;
     }>("site_config"),

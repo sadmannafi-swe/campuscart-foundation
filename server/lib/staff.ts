@@ -55,10 +55,28 @@ export async function accountRolesOf(userId: string): Promise<AccountRole[]> {
   return roles;
 }
 
-/** The account type a session uses: its saved choice while still allowed, else Buyer. */
-export async function accountRoles(userId: string, sessionId: string): Promise<AccountRoles> {
-  const roles = await accountRolesOf(userId);
-  const saved = await col.sessionRoles().findOne({ _id: sessionId, user_id: userId });
+/**
+ * The account type a session uses: its saved choice while still allowed, else Buyer.
+ *
+ * The choice is kept per Better Auth session (session_roles), so it survives a refresh
+ * and closing the browser for as long as the sign-in does. Better Auth extends a session
+ * while it is used; the saved choice's expiry follows it here, so the database never
+ * deletes the choice of a session that is still signed in (it used to expire 30 days
+ * after the switch, and the session then showed Buyer again).
+ */
+export async function accountRoles(
+  userId: string,
+  session: { id: string; expiresAt?: Date },
+): Promise<AccountRoles> {
+  const sessionId = session.id;
+  const [roles, saved] = await Promise.all([
+    accountRolesOf(userId),
+    col.sessionRoles().findOne({ _id: sessionId, user_id: userId }),
+  ]);
+  if (saved && session.expiresAt && saved.expires_at.getTime() < session.expiresAt.getTime())
+    await col
+      .sessionRoles()
+      .updateOne({ _id: sessionId, user_id: userId }, { $set: { expires_at: session.expiresAt } });
   // Without a saved choice: Buyer, or the account's first type when it has no Buyer
   // profile (a seller-only account opens as Seller).
   const fallback: AccountRole = roles[0] ?? "buyer";
@@ -93,7 +111,7 @@ export async function switchAccount(
     },
     { upsert: true },
   );
-  return accountRoles(userId, session.id);
+  return accountRoles(userId, session);
 }
 
 /** Sessions using a role the account just lost go back to Buyer. */

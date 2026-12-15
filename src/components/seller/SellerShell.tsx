@@ -33,7 +33,8 @@ import {
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { SwitchAccount } from "@/components/layout/SwitchAccount";
+import { AccountSwitching, SwitchAccount } from "@/components/layout/SwitchAccount";
+import { useDashboardRole } from "@/lib/roles";
 import { authClient } from "@/lib/authClient";
 import { useSellerAccount, useSignedUrl } from "@/lib/seller";
 import { useAuth } from "@/lib/auth";
@@ -104,6 +105,9 @@ export function StoreAvatar({
 
 export function SellerShell({ children, title }: { children: ReactNode; title: string }) {
   const { store } = useSellerAccount();
+  // The dashboard is the Seller account type: the session takes it on entry, and this
+  // tab follows if another tab switches away.
+  const roleReady = useDashboardRole(store ? "seller" : null);
   const [menuOpen, setMenuOpen] = useState(false);
   const { user } = useAuth();
   const { data: notes = [] } = useNotifications(user?.id, "seller");
@@ -200,6 +204,8 @@ export function SellerShell({ children, title }: { children: ReactNode; title: s
       </button>
     </div>
   );
+
+  if (!roleReady) return <AccountSwitching role="seller" />;
 
   return (
     <div className="flex min-h-screen bg-background">

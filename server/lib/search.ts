@@ -19,6 +19,11 @@ import {
   phoneticKeyScore,
   phraseBonus,
   scoreWords,
+  SOUND_SCORE,
+  soundKey,
+  soundScore,
+  SYNONYM_SCORE,
+  synonymsOf,
   textWords,
   type SearchQuery,
 } from "../../shared/search";
@@ -58,6 +63,12 @@ const MIN_SCORE = 0.3;
  * the exact word stays (ranked lower).
  */
 const RELATIVE_CUTOFF = 0.6;
+/**
+ * The cutoff once a listing has the searched words exactly: typo neighbours of a word
+ * that was spelled right ("shorts" → "Sports") are left out. A misspelled search keeps
+ * the wider cutoff, so "calculas" still finds both "Calculus" and "Calculator".
+ */
+const EXACT_RELATIVE_CUTOFF = 0.75;
 
 /** Listings indexed per marketplace (the newest). */
 export const SEARCH_INDEX_MAX = 5000;
@@ -77,8 +88,11 @@ interface Posting {
 
 export interface SearchIndex {
   listings: Array<{ id: string; createdAt: number; name: string }>;
-  /** Every distinct word, whether it has a digit, and the listings it appears in. */
-  words: Array<{ word: string; digits: boolean; postings: Posting[] }>;
+  /**
+   * Every distinct word, whether it has a digit, its English sound key (shared/search.ts
+   * soundKey) and the listings it appears in.
+   */
+  words: Array<{ word: string; digits: boolean; sound: string; postings: Posting[] }>;
   /**
    * Phonetic keys of name, joined-name and store words (shared/search.ts), so a
    * Banglish search finds a Bangla title and the other way round.
@@ -135,7 +149,12 @@ export function buildSearchIndex(listings: SearchListing[]): SearchIndex {
       createdAt: l.createdAt,
       name: normalizeText(l.name),
     })),
-    words: [...words].map(([word, postings]) => ({ word, digits: hasDigit(word), postings })),
+    words: [...words].map(([word, postings]) => ({
+      word,
+      digits: hasDigit(word),
+      sound: soundKey(word),
+      postings,
+    })),
     phonetic: [...phonetic.values()],
   };
 }
@@ -161,6 +180,9 @@ export function rankListings(
   // "mac book" searched for a "MacBook": two searched words written as one.
   const pairs = query.words.slice(1).map((w, i) => query.words[i]! + w);
   const pairDigits = pairs.map(hasDigit);
+  // Sound-alike keys ("snikaras" ~ "sneakers") and other names ("keds" ~ "sneakers").
+  const qKeys = query.words.map((w, i) => (qDigits[i] ? "" : soundKey(w)));
+  const qSyns = query.words.map(synonymsOf);
   // Per searched word and listing: the best weighted score, and the closest match
   // wherever it was found.
   const best = query.words.map(() => new Map<number, number>());
@@ -171,9 +193,14 @@ export function rankListings(
     const c = closest[qi]!;
     if ((c.get(li) ?? 0) < score) c.set(li, score);
   };
-  for (const { word, digits, postings } of index.words) {
+  for (const { word, digits, sound, postings } of index.words) {
     for (let qi = 0; qi < n; qi++) {
-      const s = scoreWords(query.words[qi]!, word, digits || qDigits[qi]!);
+      const q = query.words[qi]!;
+      let s = scoreWords(q, word, digits || qDigits[qi]!);
+      if (s < SOUND_SCORE && sound && qKeys[qi] === sound)
+        s = Math.max(s, soundScore(q, qKeys[qi]!, word, sound));
+      for (const syn of qSyns[qi]!)
+        if (!digits) s = Math.max(s, closeWordScore(syn, word, false) * SYNONYM_SCORE);
       if (!s) continue;
       for (const p of postings) {
         if (p.description && (s < DESCRIPTION_MIN_WORD_SCORE || !inDescriptions[qi])) continue;
@@ -241,7 +268,10 @@ export function rankListings(
   }
   return scored
     .filter(
-      (s) => s.closeness >= RELATIVE_CUTOFF * maxCloseness && s.coverage >= maxCoverage - 0.34,
+      (s) =>
+        s.closeness >=
+          (maxCloseness >= 1 ? EXACT_RELATIVE_CUTOFF : RELATIVE_CUTOFF) * maxCloseness &&
+        s.coverage >= maxCoverage - 0.34,
     )
     .map((s) => {
       const l = index.listings[s.li]!;

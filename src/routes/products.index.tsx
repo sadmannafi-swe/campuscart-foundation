@@ -1,3 +1,4 @@
+import { usePopularSearches } from "@/lib/popularSearches";
 import { useMemo, useState, useEffect } from "react";
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { pageHead, staticHead } from "@/lib/seo";
@@ -403,22 +404,7 @@ function ProductsPage() {
                 <CatalogResults
                   catalog={catalog}
                   empty={
-                    <EmptyState
-                      title="No products found"
-                      description="Nothing matched this search and filter combination."
-                      action={
-                        <div className="flex flex-wrap justify-center gap-2">
-                          <Button variant="outline" onClick={resetFilters}>
-                            Clear filters
-                          </Button>
-                          <Button asChild>
-                            <Link to="/products" search={{}}>
-                              Try another search
-                            </Link>
-                          </Button>
-                        </div>
-                      }
-                    />
+                    <NoResults q={search.q} filtered={activeCount > 0} onClear={resetFilters} />
                   }
                 />
               </div>
@@ -575,5 +561,67 @@ function FilterPanel({
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * Nothing matched: say what to try, and offer searches that do find listings (the
+ * admin's popular searches), so a dead end always has a way forward.
+ */
+function NoResults({
+  q,
+  filtered,
+  onClear,
+}: {
+  q: string | undefined;
+  filtered: boolean;
+  onClear: () => void;
+}) {
+  const popular = usePopularSearches().filter((t) => t.toLowerCase() !== q?.toLowerCase());
+  return (
+    <EmptyState
+      title={q ? `No products found for “${q}”` : "No products found"}
+      description={
+        filtered
+          ? "Nothing matched this search with the filters you chose. Try clearing the filters."
+          : q
+            ? "Try a shorter or more general word (e.g. “shoes” instead of a model name), or one of the searches below."
+            : "Nothing matched these filters yet."
+      }
+      action={
+        <div className="grid justify-items-center gap-4">
+          <div className="flex flex-wrap justify-center gap-2">
+            {filtered && (
+              <Button variant="outline" onClick={onClear}>
+                Clear filters
+              </Button>
+            )}
+            <Button asChild variant={filtered ? "default" : "outline"}>
+              <Link to="/products" search={{}}>
+                Browse all products
+              </Link>
+            </Button>
+          </div>
+          {popular.length > 0 && (
+            <div className="grid justify-items-center gap-2">
+              <p className="text-xs font-medium text-muted-foreground">Popular searches</p>
+              <ul className="flex max-w-md flex-wrap justify-center gap-2">
+                {popular.slice(0, 8).map((term) => (
+                  <li key={term}>
+                    <Link
+                      to="/products"
+                      search={{ q: term }}
+                      className="inline-flex rounded-full border border-border bg-surface px-3 py-1.5 text-sm transition-colors hover:border-primary/50 hover:bg-primary-soft"
+                    >
+                      {term}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      }
+    />
   );
 }

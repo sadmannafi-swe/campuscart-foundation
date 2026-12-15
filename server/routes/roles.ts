@@ -69,7 +69,11 @@ async function sessionOf(req: Parameters<typeof loadAuth>[0]) {
 
 rolesRouter.get("/account/roles", async (req, res) => {
   const auth = await sessionOf(req);
-  res.set("cache-control", "no-store").json(await accountRoles(auth.user.id, auth.sessionId));
+  res
+    .set("cache-control", "no-store")
+    .json(
+      await accountRoles(auth.user.id, { id: auth.sessionId, expiresAt: auth.sessionExpiresAt }),
+    );
 });
 
 rolesRouter.post("/account/switch", async (req, res) => {
@@ -238,7 +242,9 @@ rolesRouter.post("/account/role-notices/:id/read", async (req, res) => {
 rolesRouter.post("/account/buyer-profile", async (req, res) => {
   const auth = await sessionOf(req);
   await createBuyerProfile(auth.user.id);
-  res.json(await accountRoles(auth.user.id, auth.sessionId));
+  res.json(
+    await accountRoles(auth.user.id, { id: auth.sessionId, expiresAt: auth.sessionExpiresAt }),
+  );
 });
 
 // ---- Administrative Roles page (Admins only) -------------------------------------------

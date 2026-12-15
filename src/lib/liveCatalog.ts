@@ -19,6 +19,7 @@ import { CATALOG_PAGE_SIZE, isNewListing, PRODUCT_LOOKUP_MAX, productSlug } from
 import { api, ApiError } from "@/lib/api";
 import { filterProducts, type CatalogQuery } from "@/lib/catalog";
 import { thumbUrl } from "@/lib/uploads";
+import { takePageData } from "@/lib/pageData";
 import { rankTexts } from "@shared/search";
 import { currentMarketplace, useMarketplace } from "@/lib/marketplace";
 import type { Product, Store } from "@/lib/types";
@@ -240,10 +241,31 @@ export async function loadLiveProduct(
 ): Promise<Product | null | undefined> {
   const sample = sampleProducts.find((p) => p.slug === slug);
   if (sample) return sample;
+  seedFromPage(qc, currentMarketplace(), slug);
   try {
     return await qc.ensureQueryData(liveProductQuery(currentMarketplace(), slug));
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The listing the server put in this page's HTML (shared/pageData.ts), once: it fills the
+ * cache with the time the server read it, so a copy older than the query's staleTime is
+ * shown at once and refreshed in the background.
+ */
+function seedFromPage(qc: QueryClient, university: string, slug: string) {
+  const page = takePageData();
+  if (!page || page.kind !== "product" || page.slug !== slug || page.university !== university)
+    return;
+  const key = liveProductQuery(university, slug).queryKey;
+  if (qc.getQueryData(key) !== undefined) return;
+  try {
+    qc.setQueryData(key, liveProductFromApi(page.data as PublicProduct), {
+      updatedAt: Math.min(page.at, Date.now()),
+    });
+  } catch {
+    /* malformed: the query loads it as usual */
   }
 }
 

@@ -2836,3 +2836,13 @@ html[data-theme-switch] header {
     display: none;
   }
 }
+
+/* Switch Account: the chosen account type fills while the switch is on its way. */
+@keyframes account-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(0.9);
+  }
+}

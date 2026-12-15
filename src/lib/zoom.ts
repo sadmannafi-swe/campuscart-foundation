@@ -4,6 +4,18 @@
 export const TAP_ZOOM = 2.5;
 export const MAX_ZOOM = 4;
 
+/**
+ * The size a photo is drawn at before zooming: as large as the stage allows with its own
+ * proportions (portrait, landscape or square), never cropped or stretched. Small uploads
+ * are enlarged to fit too, so a photo never sits small in a large empty frame.
+ * `ratio` is width / height; 0 when not known yet (then nothing is drawn).
+ */
+export function fitSize(ratio: number, stage: { w: number; h: number }): { w: number; h: number } {
+  if (!(ratio > 0) || stage.w <= 0 || stage.h <= 0) return { w: 0, h: 0 };
+  const w = Math.min(stage.w, stage.h * ratio);
+  return { w: Math.round(w), h: Math.round(w / ratio) };
+}
+
 /** Scale and offset (px from centred) of the photo in the viewer. */
 export interface View {
   s: number;

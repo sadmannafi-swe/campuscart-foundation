@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import { MongoClient } from "mongodb";
 import { productSlug } from "../shared/catalog";
+import { PAGE_DATA_ID, type PageData } from "../shared/pageData";
 import { SITE_ORIGIN } from "../shared/site";
 import { scriptJson, withPageSeo } from "../shared/seo";
 import {
@@ -188,6 +189,12 @@ describe.skipIf(!MONGO)("listing and store pages", () => {
   });
 
   const PRIVATE = /secret|01711111111|Hidden Lane/;
+  /** The page without the listing data for the app (checked on its own below). */
+  const withoutPageData = (html: string) =>
+    html.replace(
+      new RegExp(`<script type="application/json" id="${PAGE_DATA_ID}">[^<]*</script>`),
+      "",
+    );
 
   it("gives a listing its own title, description, canonical and Product data", async () => {
     const slug = productSlug(laptop.name, laptop._id);
@@ -216,7 +223,7 @@ describe.skipIf(!MONGO)("listing and store pages", () => {
     // No reviews yet: no rating.
     expect(ld).not.toHaveProperty("aggregateRating");
     expect(crumbs).toMatchObject({ "@type": "BreadcrumbList" });
-    expect(r.text).not.toMatch(PRIVATE);
+    expect(withoutPageData(r.text)).not.toMatch(PRIVATE);
   });
 
   it("starts the listing's main photo with the HTML, the same copies the page shows", async () => {
@@ -229,6 +236,28 @@ describe.skipIf(!MONGO)("listing and store pages", () => {
     expect(attr("imagesrcset")).toBe(cloudSrcSet(photo, PRODUCT_PHOTO_WIDTHS));
     expect(attr("imagesizes")).toBe(PRODUCT_PHOTO_SIZES);
     expect(attr("fetchpriority")).toBe("high");
+  });
+
+  it("hands the app the listing it shows, the same public copy the API gives anyone", async () => {
+    const slug = productSlug(laptop.name, laptop._id);
+    const [page, api] = await Promise.all([
+      request(app).get(`/products/${slug}`),
+      request(app).get(`/api/products/by-slug/${slug}?university=diu`),
+    ]);
+    const m = page.text.match(
+      new RegExp(`<script type="application/json" id="${PAGE_DATA_ID}">([^<]*)</script></body>`),
+    );
+    expect(m).not.toBeNull();
+    const data = JSON.parse(m![1]!) as PageData;
+    expect(data).toMatchObject({ kind: "product", university: "diu", slug });
+    expect(Math.abs(Date.now() - data.at)).toBeLessThan(60_000);
+    // Exactly the public API's copy (which names the store's seller for the cart), and
+    // never the owner's account id, phone numbers or addresses.
+    expect(data.data).toEqual(api.body);
+    expect(m![1]).not.toMatch(/user-secret|01711111111|Hidden Lane/);
+    // Missing listings carry nothing.
+    const missing = await request(app).get("/products/nothing-1a2b3c4d");
+    expect(missing.text).not.toContain(PAGE_DATA_ID);
   });
 
   it("moves a renamed listing's old address to its current one", async () => {

@@ -56,7 +56,7 @@ test.describe("public pages", () => {
 
     // A mouse over the photo magnifies it.
     const opener = page.getByRole("button", { name: "View photo 1 of 3 full screen" });
-    const main = opener.locator("img");
+    const main = opener.locator("img:not([aria-hidden])"); // the photo, not its blurred backdrop;
     await opener.hover({ position: { x: 60, y: 60 } });
     await expect(main).toHaveCSS("transform", /matrix\(2, 0, 0, 2/);
 

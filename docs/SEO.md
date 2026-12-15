@@ -127,7 +127,7 @@ its page becomes indexable and joins the sitemap automatically.
 
 | Page                   | Types                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------- |
-| `/diu`                 | WebSite (name CampusCart, alternateName DIU CampusCart), Organization        |
+| `/diu`                 | WebSite (+ SearchAction to `/products?q=`), Organization                     |
 | Product                | Product + Offer/AggregateOffer, BreadcrumbList, aggregateRating only if real |
 | Store                  | BreadcrumbList (store name; no owner details)                                |
 | BashaLagbe             | BreadcrumbList (area only; no address or contact)                            |
@@ -185,6 +185,27 @@ No tokens or verification codes were created or invented.
    `/sitemap.xml` → XML.
 4. Submit the sitemap in Search Console; request indexing for `/diu` and
    `/universities/diu`.
+
+## 13a. December 2026 update
+
+- **SearchAction** on the home page's WebSite (`/products?q={search_term_string}`),
+  the site's real search. Google no longer shows a sitelinks search box, so this
+  is descriptive markup only; it does no harm and other engines read it.
+- **Bangla listing names get readable links.** `slugify` spells Bangla in Latin
+  letters (`romanizeBangla`) instead of falling back to `listing-xxxxxxxx`. Old
+  `listing-…` links keep working: the id prefix finds the listing and the server
+  answers 308 to the new address. The spelling is approximate (inherent vowels are
+  dropped, e.g. `hatghri`).
+- **Listing pages carry their data.** The server-rendered product HTML now includes
+  the listing as JSON (`<script type="application/json" id="cc-page-data">`),
+  exactly what `GET /api/products/by-slug` returns to anyone, so the page draws
+  without a second request. `<` and line separators are escaped; the app removes
+  the element after reading it and refreshes the listing in the background.
+- **Home copy:** one factual paragraph on how buying works (student-run stores
+  checked before opening, prices in taka, seller-set delivery). No keyword lists.
+- Product titles were already `"<name> Price in Bangladesh | DIU CampusCart"`.
+- Search Console / Bing: still owner actions (section 12). Nothing was submitted and
+  no verification code was created.
 
 ## 14. Limitations
 
