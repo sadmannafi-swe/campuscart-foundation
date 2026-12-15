@@ -11,6 +11,8 @@ import type {
 } from "../../shared/types";
 import { PRODUCT_LOOKUP_MAX } from "../../shared/catalog";
 import { DEFAULT_POPULAR_SEARCHES } from "../../shared/popularSearches";
+import { publicContact } from "../../shared/siteContact";
+import { loadMarketplaceContact } from "../lib/siteContact";
 import { col, type EventDoc, type StoreDoc } from "../lib/db";
 import { marketplaceParam, notFound, PUBLIC_CDN_CACHE } from "../lib/http";
 import { activePromotions } from "../lib/billing";
@@ -274,6 +276,17 @@ publicRouter.get("/events/:id", async (req, res) => {
     .findOne({ _id: req.params["id"], university_slug: university, is_active: true });
   if (!e) throw notFound("This event has ended");
   res.set("cache-control", PUBLIC_CDN_CACHE).json(await publicEvent(e));
+});
+
+/**
+ * The marketplace's contact details and active social accounts (footer, Help page),
+ * as Admins and Moderators last saved them. Not kept by the CDN, so a change shows on
+ * the next page view; browsers revalidate (ETag), which costs one small read.
+ */
+publicRouter.get("/contact", async (_req, res) => {
+  res
+    .set("cache-control", "public, max-age=0, must-revalidate")
+    .json(publicContact(await loadMarketplaceContact()));
 });
 
 /** "Popular right now" terms (admin-edited; defaults until an admin saves a list). */

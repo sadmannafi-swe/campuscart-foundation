@@ -45,6 +45,7 @@ import { Route as CcadmingoIndexRouteImport } from './routes/ccadmingo.index'
 import { Route as CcadmingoSplatRouteImport } from './routes/ccadmingo_.$'
 import { Route as CcadmingoAnalyticsRouteImport } from './routes/ccadmingo_.analytics'
 import { Route as CcadmingoComplaintsRouteImport } from './routes/ccadmingo_.complaints'
+import { Route as CcadmingoContactSettingsRouteImport } from './routes/ccadmingo_.contact-settings'
 import { Route as CcadmingoOrderPaymentsRouteImport } from './routes/ccadmingo_.order-payments'
 import { Route as CcadmingoPaymentsRouteImport } from './routes/ccadmingo_.payments'
 import { Route as CcadmingoPopularSearchesRouteImport } from './routes/ccadmingo_.popular-searches'
@@ -272,6 +273,12 @@ const CcadmingoComplaintsRoute = CcadmingoComplaintsRouteImport.update({
   path: '/ccadmingo/complaints',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CcadmingoContactSettingsRoute =
+  CcadmingoContactSettingsRouteImport.update({
+    id: '/ccadmingo_/contact-settings',
+    path: '/ccadmingo/contact-settings',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const CcadmingoOrderPaymentsRoute = CcadmingoOrderPaymentsRouteImport.update({
   id: '/ccadmingo_/order-payments',
   path: '/ccadmingo/order-payments',
@@ -547,6 +554,7 @@ export interface FileRoutesByFullPath {
   '/ccadmingo/$': typeof CcadmingoSplatRoute
   '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo/contact-settings': typeof CcadmingoContactSettingsRoute
   '/ccadmingo/order-payments': typeof CcadmingoOrderPaymentsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo/popular-searches': typeof CcadmingoPopularSearchesRoute
@@ -631,6 +639,7 @@ export interface FileRoutesByTo {
   '/ccadmingo/$': typeof CcadmingoSplatRoute
   '/ccadmingo/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo/contact-settings': typeof CcadmingoContactSettingsRoute
   '/ccadmingo/order-payments': typeof CcadmingoOrderPaymentsRoute
   '/ccadmingo/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo/popular-searches': typeof CcadmingoPopularSearchesRoute
@@ -715,6 +724,7 @@ export interface FileRoutesById {
   '/ccadmingo_/$': typeof CcadmingoSplatRoute
   '/ccadmingo_/analytics': typeof CcadmingoAnalyticsRoute
   '/ccadmingo_/complaints': typeof CcadmingoComplaintsRoute
+  '/ccadmingo_/contact-settings': typeof CcadmingoContactSettingsRoute
   '/ccadmingo_/order-payments': typeof CcadmingoOrderPaymentsRoute
   '/ccadmingo_/payments': typeof CcadmingoPaymentsRoute
   '/ccadmingo_/popular-searches': typeof CcadmingoPopularSearchesRoute
@@ -801,6 +811,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/$'
     | '/ccadmingo/analytics'
     | '/ccadmingo/complaints'
+    | '/ccadmingo/contact-settings'
     | '/ccadmingo/order-payments'
     | '/ccadmingo/payments'
     | '/ccadmingo/popular-searches'
@@ -885,6 +896,7 @@ export interface FileRouteTypes {
     | '/ccadmingo/$'
     | '/ccadmingo/analytics'
     | '/ccadmingo/complaints'
+    | '/ccadmingo/contact-settings'
     | '/ccadmingo/order-payments'
     | '/ccadmingo/payments'
     | '/ccadmingo/popular-searches'
@@ -968,6 +980,7 @@ export interface FileRouteTypes {
     | '/ccadmingo_/$'
     | '/ccadmingo_/analytics'
     | '/ccadmingo_/complaints'
+    | '/ccadmingo_/contact-settings'
     | '/ccadmingo_/order-payments'
     | '/ccadmingo_/payments'
     | '/ccadmingo_/popular-searches'
@@ -1052,6 +1065,7 @@ export interface RootRouteChildren {
   CcadmingoSplatRoute: typeof CcadmingoSplatRoute
   CcadmingoAnalyticsRoute: typeof CcadmingoAnalyticsRoute
   CcadmingoComplaintsRoute: typeof CcadmingoComplaintsRoute
+  CcadmingoContactSettingsRoute: typeof CcadmingoContactSettingsRoute
   CcadmingoOrderPaymentsRoute: typeof CcadmingoOrderPaymentsRoute
   CcadmingoPaymentsRoute: typeof CcadmingoPaymentsRoute
   CcadmingoPopularSearchesRoute: typeof CcadmingoPopularSearchesRoute
@@ -1337,6 +1351,13 @@ declare module '@tanstack/react-router' {
       path: '/ccadmingo/complaints'
       fullPath: '/ccadmingo/complaints'
       preLoaderRoute: typeof CcadmingoComplaintsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ccadmingo_/contact-settings': {
+      id: '/ccadmingo_/contact-settings'
+      path: '/ccadmingo/contact-settings'
+      fullPath: '/ccadmingo/contact-settings'
+      preLoaderRoute: typeof CcadmingoContactSettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/ccadmingo_/order-payments': {
@@ -1754,6 +1775,7 @@ const rootRouteChildren: RootRouteChildren = {
   CcadmingoSplatRoute: CcadmingoSplatRoute,
   CcadmingoAnalyticsRoute: CcadmingoAnalyticsRoute,
   CcadmingoComplaintsRoute: CcadmingoComplaintsRoute,
+  CcadmingoContactSettingsRoute: CcadmingoContactSettingsRoute,
   CcadmingoOrderPaymentsRoute: CcadmingoOrderPaymentsRoute,
   CcadmingoPaymentsRoute: CcadmingoPaymentsRoute,
   CcadmingoPopularSearchesRoute: CcadmingoPopularSearchesRoute,

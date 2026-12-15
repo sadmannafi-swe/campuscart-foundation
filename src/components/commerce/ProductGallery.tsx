@@ -41,12 +41,21 @@ export function ProductGallery({
   const [index, setIndex] = useState(0);
   const [viewerOpen, setViewerOpen] = useState(false);
   const [lens, setLens] = useState<{ x: number; y: number } | null>(null);
+  /** Direction of the last change of photo: the new one slides in from that side. */
+  const [dir, setDir] = useState(0);
   const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
   const swiped = useRef(false);
   const active = images[Math.min(index, count - 1)];
   const img = useImageFallback(active);
 
-  const go = (step: number) => setIndex((i) => (i + step + count) % count);
+  const go = (step: number) => {
+    setDir(step);
+    setIndex((i) => (i + step + count) % count);
+  };
+  const pick = (i: number) => {
+    setDir(i > index ? 1 : i < index ? -1 : 0);
+    setIndex(i);
+  };
 
   const onPointerDown = (e: PointerEvent) => {
     swiped.current = false;
@@ -93,7 +102,7 @@ export function ProductGallery({
                 ? `View photo ${index + 1} of ${count} full screen`
                 : "View photo full screen"
             }
-            className="block size-full cursor-zoom-in overflow-hidden touch-pan-y"
+            className="relative block size-full cursor-zoom-in overflow-hidden touch-pan-y"
             onClick={() => {
               if (swiped.current) return;
               setLens(null);
@@ -104,6 +113,19 @@ export function ProductGallery({
             onPointerUp={onPointerUp}
             onPointerLeave={() => setLens(null)}
           >
+            {/* The same photo, blurred, fills the frame behind it: a portrait or
+                landscape photo is shown whole (never cropped) without empty bars. Same
+                file as the photo itself, so nothing extra is downloaded. */}
+            <img
+              key={`${active}-backdrop`}
+              src={cloudThumb(active!, PRODUCT_PHOTO_FALLBACK)}
+              srcSet={cloudSrcSet(active, PRODUCT_PHOTO_WIDTHS)}
+              sizes={PRODUCT_PHOTO_SIZES}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              className="pointer-events-none absolute inset-0 size-full scale-110 object-cover opacity-45 blur-2xl saturate-150"
+            />
             <img
               key={active}
               src={cloudThumb(active!, PRODUCT_PHOTO_FALLBACK)}
@@ -114,7 +136,14 @@ export function ProductGallery({
               fetchPriority={index === 0 ? "high" : undefined}
               draggable={false}
               onError={img.onError}
-              className="size-full object-cover transition-transform duration-200 ease-out"
+              className={cn(
+                "relative size-full object-contain transition-transform duration-200 ease-out motion-reduce:animate-none",
+                dir > 0
+                  ? "animate-in fade-in-0 slide-in-from-right-6 duration-200"
+                  : dir < 0
+                    ? "animate-in fade-in-0 slide-in-from-left-6 duration-200"
+                    : undefined,
+              )}
               style={
                 lens
                   ? { transform: "scale(2)", transformOrigin: `${lens.x}% ${lens.y}%` }
@@ -168,7 +197,7 @@ export function ProductGallery({
               type="button"
               aria-label={`Show photo ${i + 1} of ${count}`}
               aria-current={i === index ? "true" : undefined}
-              onClick={() => setIndex(i)}
+              onClick={() => pick(i)}
               className={cn(
                 "size-16 shrink-0 cursor-pointer overflow-hidden rounded-xl border-2 bg-muted transition-[border-color,opacity] sm:size-18",
                 i === index ? "border-primary" : "border-transparent opacity-70 hover:opacity-100",

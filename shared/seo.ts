@@ -130,6 +130,15 @@ export function homeJsonLd(logoPath: string): Record<string, unknown> {
         url: site,
         inLanguage: "en-BD",
         publisher: { "@id": `${site}#organization` },
+        // The site's own search (the products page reads ?q=).
+        potentialAction: {
+          "@type": "SearchAction",
+          target: {
+            "@type": "EntryPoint",
+            urlTemplate: `${SITE_ORIGIN}/products?q={search_term_string}`,
+          },
+          "query-input": "required name=search_term_string",
+        },
       },
       {
         "@type": "Organization",

@@ -5,7 +5,8 @@ import { Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { StaffRoleContext } from "@/lib/roles";
+import { StaffRoleContext, useDashboardRole } from "@/lib/roles";
+import { AccountSwitching } from "@/components/layout/SwitchAccount";
 import type { StaffRole } from "@shared/roles";
 import { StaffProfileForm } from "@/components/admin/StaffProfileForm";
 import { AdminShell } from "@/components/admin/AdminShell";
@@ -33,6 +34,9 @@ export function AdminGate({ children }: { children: ReactNode }) {
     queryFn: () =>
       api<{ isAdmin: boolean; role?: StaffRole; profile_required?: boolean }>("/admin/access"),
   });
+  // The console is the Admin/Moderator account type: the session takes it on entry.
+  const staffRole = access.data?.isAdmin ? (access.data.role ?? "admin") : null;
+  const roleReady = useDashboardRole(staffRole);
 
   if (loading || (user && access.isLoading)) {
     return (
@@ -96,6 +100,7 @@ export function AdminGate({ children }: { children: ReactNode }) {
   // A new Admin or Moderator completes their administrative profile first (no skip).
   if (access.data.profile_required)
     return <StaffProfileForm onDone={() => void access.refetch()} />;
+  if (!roleReady) return <AccountSwitching role={access.data.role ?? "admin"} />;
   return (
     <StaffRoleContext.Provider value={access.data.role ?? "admin"}>
       <AdminShell>{children}</AdminShell>

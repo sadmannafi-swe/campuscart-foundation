@@ -19,7 +19,14 @@ describe("admin console addresses", () => {
   });
 
   it("each console section opens its own page", () => {
-    for (const section of ["products", "users", "payments", "complaints", "analytics"])
+    for (const section of [
+      "products",
+      "users",
+      "payments",
+      "complaints",
+      "analytics",
+      "contact-settings",
+    ])
       expect(page(`/ccadmingo/${section}`)).toBe(`/ccadmingo_/${section}`);
   });
 

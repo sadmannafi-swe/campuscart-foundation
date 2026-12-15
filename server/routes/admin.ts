@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { SOCIAL_LINKS_MAX, SOCIAL_PLATFORMS } from "../../shared/siteContact";
 import {
   REPORT_TARGETS,
   type AdminApplication,
@@ -43,6 +44,7 @@ import { getTarget, moduleCollection } from "../lib/targets";
 import { audit, money, netSales } from "../lib/billing";
 import { configStatus, dbStatus } from "../lib/health";
 import { logAdmin } from "../lib/adminAudit";
+import { loadMarketplaceContact, saveMarketplaceContact } from "../lib/siteContact";
 import { NOT_HIDDEN } from "../lib/productVisibility";
 
 /**
@@ -503,6 +505,50 @@ adminRouter.delete("/events/:id", async (req, res) => {
   if (r.deletedCount === 0) throw notFound("Event not found");
   await logAdmin(req, "event_delete", "event", req.params["id"]!);
   res.json({ ok: true });
+});
+
+// ---- Marketplace contact & social settings ------------------------------------------
+// Admins and Moderators (requireStaff on this router). The public site reads the saved
+// values from /api/contact on every page view, so a change shows without a deploy.
+
+adminRouter.get("/contact-settings", async (_req, res) => {
+  res.set("cache-control", "no-store").json(await loadMarketplaceContact());
+});
+
+adminRouter.put("/contact-settings", async (req, res) => {
+  const body = parse(
+    z.object({
+      support_phone: z.string().max(40).default(""),
+      emergency_phone: z.string().max(40).default(""),
+      whatsapp: z.string().max(40).default(""),
+      support_email: z.string().max(200).default(""),
+      social: z
+        .array(
+          z.object({
+            id: z.string().max(40).optional(),
+            platform: z.enum(SOCIAL_PLATFORMS),
+            label: z
+              .string()
+              .max(200)
+              .nullish()
+              .transform((v) => v ?? ""),
+            url: z.string().max(400),
+            active: z.boolean(),
+          }),
+        )
+        .max(SOCIAL_LINKS_MAX * 2),
+    }),
+    req.body,
+  );
+  const saved = await saveMarketplaceContact(body, me(req).id);
+  await logAdmin(
+    req,
+    "contact_settings_update",
+    "site_config",
+    "marketplace_contact",
+    `phones/email updated; ${saved.social.length} social account(s), ${saved.social.filter((s) => s.active).length} active`,
+  );
+  res.json(saved);
 });
 
 // ---- Popular searches ------------------------------------------------------------

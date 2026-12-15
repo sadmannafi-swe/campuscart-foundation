@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Bell,
   ChevronDown,
+  ChevronRight,
   Droplet,
   Home as HomeIcon,
   Menu,
@@ -228,6 +229,25 @@ export function Header() {
                     bar on phones and tablets, and in the header on desktop: never repeated
                     here. */}
                 <nav aria-label="Menu" className="mt-2">
+                  {/* First in the menu, above everything else: opening or managing a store. */}
+                  <Link
+                    to="/sell"
+                    onClick={() => setMenuOpen(false)}
+                    data-testid="menu-sell"
+                    className="mt-3 flex items-center gap-3 rounded-xl border border-bloom/45 bg-bloom-soft px-3 py-3 text-sm font-semibold text-foreground shadow-[0_1px_0_oklch(0.22_0.05_265/6%)] transition-colors hover:border-bloom hover:bg-bloom-soft/80"
+                    activeProps={{ className: "border-bloom" }}
+                  >
+                    <span className="grid size-9 place-items-center rounded-[10px] bg-bloom text-bloom-foreground">
+                      <Store className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="flex-1">
+                      Become a Seller
+                      <span className="block text-xs font-normal text-muted-foreground">
+                        Sell on CampusCart: open or manage your campus store
+                      </span>
+                    </span>
+                    <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
+                  </Link>
                   {/* Desktop shows these in the header itself. */}
                   <MenuSection title="Shop" className="lg:hidden">
                     <div className="cascade space-y-1">
@@ -310,24 +330,6 @@ export function Header() {
                         BashaLagbe
                         <span className="block text-xs font-normal text-muted-foreground">
                           Rooms, roommates, apartments
-                        </span>
-                      </span>
-                    </Link>
-                  </MenuSection>
-
-                  <MenuSection title="Selling">
-                    <Link
-                      to="/sell"
-                      className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted"
-                      activeProps={{ className: "bg-bloom-soft" }}
-                    >
-                      <span className="grid size-8 place-items-center rounded-[10px] bg-bloom-soft text-foreground">
-                        <Store className="size-4" aria-hidden="true" />
-                      </span>
-                      <span className="flex-1">
-                        Sell on CampusCart
-                        <span className="block text-xs font-normal text-muted-foreground">
-                          Open or manage your campus store
                         </span>
                       </span>
                     </Link>

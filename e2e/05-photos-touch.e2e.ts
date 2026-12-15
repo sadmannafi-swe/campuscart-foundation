@@ -102,7 +102,7 @@ test("on a phone: swipe between photos, double-tap and pinch to zoom, drag to mo
     .toBeGreaterThan(before);
 
   // Fit, then swipe to the next photo inside the viewer.
-  await page.getByRole("button", { name: "Fit to screen" }).tap();
+  await page.getByRole("button", { name: "Reset zoom" }).tap();
   await expect.poll(() => scaleOf(page, name)).toBeCloseTo(1);
   await touch(page, [[{ x: c.x + 120, y: c.y }], [{ x: c.x, y: c.y }], [{ x: c.x - 120, y: c.y }]]);
   await expect(page.getByRole("dialog", { name: `${PRODUCT.name}, photo 3 of 3` })).toBeVisible();

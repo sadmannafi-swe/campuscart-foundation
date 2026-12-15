@@ -16,6 +16,11 @@ export interface AuthUser {
 
 interface AuthContextValue {
   user: AuthUser | null;
+  /**
+   * The Better Auth session id. The account type in use (Buyer, Seller, Admin, Moderator)
+   * is kept per session on the server, so caches of it are keyed by this.
+   */
+  sessionId: string | null;
   profile: BuyerProfile | null;
   loading: boolean;
   refreshProfile: () => Promise<void>;
@@ -46,9 +51,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     staleTime: 60_000,
   });
 
+  const sessionId = session.data?.session?.id ?? null;
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
+      sessionId,
       profile: profileQuery.data ?? null,
       loading: session.isPending,
       refreshProfile: async () => {
@@ -66,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [user?.id, user?.email, user?.name, profileQuery.data, session.isPending],
+    [user?.id, user?.email, user?.name, sessionId, profileQuery.data, session.isPending],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

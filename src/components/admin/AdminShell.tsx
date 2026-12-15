@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   BadgeCheck,
   BarChart3,
+  Contact,
   CreditCard,
   Flag,
   LayoutGrid,
@@ -43,6 +44,7 @@ export const ADMIN_NAV: { title: string; items: NavItem[] }[] = [
     items: [
       { label: "Products", to: "/ccadmingo/products", icon: Package },
       { label: "Complaints", to: "/ccadmingo/complaints", icon: Flag },
+      { label: "Contact & Social", to: "/ccadmingo/contact-settings", icon: Contact },
       {
         label: "Popular Searches",
         to: "/ccadmingo/popular-searches",

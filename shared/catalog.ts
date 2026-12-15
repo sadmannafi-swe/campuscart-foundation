@@ -1,3 +1,5 @@
+import { hasBangla, romanizeBangla } from "./search";
+
 /**
  * Marketplace catalogue rules shared by the API and the web app: product links, the
  * category names search matches on, and the paging limits of the public catalogue.
@@ -43,9 +45,13 @@ export function toProductCategory(value: string): string | null {
 export const productCategoryLabel = (category: string, custom?: string | null): string =>
   (category === OTHER_PRODUCT_CATEGORY && custom) || productCategoryName(category) || category;
 
-/** Lowercase, hyphen-separated form of a listing name, as used in product links. */
+/**
+ * Lowercase, hyphen-separated form of a listing name, as used in product links. Bangla
+ * names are spelled in Latin letters first ("ঘড়ি" → "ghori"), so their links say what
+ * they are instead of "listing"; old links still work (they redirect by id).
+ */
 export const slugify = (value: string) =>
-  value
+  (hasBangla(value) ? romanizeBangla(value) : value)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");

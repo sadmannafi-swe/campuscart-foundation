@@ -11,6 +11,7 @@ import {
   withPageSeo,
   type PageSeo,
 } from "../../shared/seo";
+import { withPageData, type PageData } from "../../shared/pageData";
 import { DEFAULT_MARKETPLACE } from "../../shared/site";
 import { BASHA_TYPE_LABELS, preownedCategoryLabel } from "../../shared/types";
 import { storeCategoryLabel } from "../../shared/universities";
@@ -41,12 +42,13 @@ export const SEO_MISSING_CACHE = "public, max-age=0, s-maxage=60";
 /** UUIDs, as every listing and store id is. */
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-function send(res: Response, status: number, seo: PageSeo) {
+function send(res: Response, status: number, seo: PageSeo, data?: PageData) {
+  const html = withPageSeo(spaShell(), seo);
   res
     .status(status)
     .set("cache-control", status === 200 ? SEO_PAGE_CACHE : SEO_MISSING_CACHE)
     .type("html")
-    .send(withPageSeo(spaShell(), seo));
+    .send(data ? withPageData(html, data) : html);
 }
 
 /**
@@ -97,6 +99,9 @@ seoPagesRouter.get(
         rating: p.rating,
         reviewCount: p.review_count,
       }),
+      // The listing itself, exactly as GET /api/products/by-slug returns it to anyone, so
+      // the page draws without waiting for that request.
+      { kind: "product", university: DEFAULT_MARKETPLACE, slug: current, at: Date.now(), data: p },
     );
   }),
 );

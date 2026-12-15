@@ -79,7 +79,9 @@ function HomePage() {
           ) : featuredStores.length > 0 ? (
             <FeaturedStoresMarquee stores={featuredStores} />
           ) : (
-            <p className="text-sm text-muted-foreground">Featured stores will appear here.</p>
+            <ReservedEmpty placeholder={<FeaturedStoresSkeleton />}>
+              Featured stores will appear here.
+            </ReservedEmpty>
           )}
         </HomeSection>
 
@@ -89,7 +91,12 @@ function HomePage() {
           ) : featured.products.length > 0 ? (
             <ProductGrid products={featured.products} />
           ) : (
-            <p className="text-sm text-muted-foreground">Featured products will appear here.</p>
+            <ReservedEmpty placeholder={<ProductGridSkeleton rows={1} />}>
+              Featured products will appear here.{" "}
+              <Link to="/products" search={{}} className="font-medium text-foreground underline">
+                Browse all products
+              </Link>
+            </ReservedEmpty>
           )}
         </HomeSection>
 
@@ -142,6 +149,23 @@ function HomePage() {
         <AboutCampusCart />
       </div>
     </SiteLayout>
+  );
+}
+
+/**
+ * An empty section keeps the height its loading placeholder had, so the sections below
+ * do not jump up when the list turns out to be empty (home page layout shift).
+ */
+function ReservedEmpty({ placeholder, children }: { placeholder: ReactNode; children: ReactNode }) {
+  return (
+    <div className="relative">
+      <div className="invisible" aria-hidden="true" inert>
+        {placeholder}
+      </div>
+      <p className="absolute inset-0 grid place-items-center rounded-[16px] border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+        <span>{children}</span>
+      </p>
+    </div>
   );
 }
 
@@ -224,6 +248,11 @@ function AboutCampusCart() {
           CampusCart is the online marketplace for students of Daffodil International University
           (DIU) in Bangladesh. Shop from verified DIU student stores, or buy and sell used books,
           gadgets, fashion and hostel gear with other DIU students.
+        </p>
+        <p>
+          Each store is run by a DIU student and checked by the CampusCart team before it opens.
+          Prices are shown in taka (৳), and every seller sets their own delivery options, such as
+          delivery to your hall or a pickup point on campus.
         </p>
         <p>
           Beyond the shop:{" "}

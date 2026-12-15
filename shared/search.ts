@@ -154,7 +154,13 @@ export function textScore(query: SearchQuery, text: string): number {
   };
   const best = query.words.map((q) => {
     let b = 0;
-    for (const w of words) b = Math.max(b, wordScore(q, w));
+    const qKey = soundKey(q);
+    const syns = synonymsOf(q);
+    for (const w of words) {
+      b = Math.max(b, wordScore(q, w));
+      if (b < SOUND_SCORE && qKey) b = Math.max(b, soundScore(q, qKey, w, soundKey(w)));
+      for (const syn of syns) b = Math.max(b, closeWordScore(syn, w, false) * SYNONYM_SCORE);
+    }
     return Math.max(b, hasDigit(q) ? 0 : sound(q));
   });
   // Two searched words written as one in the name ("kol balish" for "কোলবালিশ").
@@ -350,3 +356,120 @@ export function phoneticKeyScore(qk: string, wk: string): number {
 }
 export const PHONETIC_EXACT = 0.75;
 export const PHONETIC_TYPO = 0.5;
+
+/*
+ * English sound-alike matching: "snikaras", "snekars" and "snikers" for "sneakers",
+ * "headfone" for "headphones", "bagpack" for "backpack". Typo matching above allows one
+ * or two letters off; people who spell by ear are often further off than that, but the
+ * word still sounds the same. The key keeps a word's first letter and the order of its
+ * consonant sounds (vowels dropped, letters that sound alike grouped, as in Soundex),
+ * so it works for any listing a seller adds: nothing is listed per product.
+ *
+ * Sound-alike matches score below every typo match, and only count when the words also
+ * look close enough (at most half their letters differ), so a search with an exact or
+ * typo match listed never brings in sound-alikes too (see the listing ranking cut-off).
+ */
+
+/** Consonant groups that sound alike (Soundex classes); vowels, h, w and y have none. */
+const SOUND_CLASS: Record<string, string> = {
+  b: "1",
+  f: "1",
+  p: "1",
+  v: "1",
+  c: "2",
+  g: "2",
+  j: "2",
+  k: "2",
+  q: "2",
+  s: "2",
+  x: "2",
+  z: "2",
+  d: "3",
+  t: "3",
+  l: "4",
+  m: "5",
+  n: "5",
+  r: "6",
+};
+
+/** Shortest word searched by sound, and the fewest consonant sounds a key needs. */
+export const SOUND_MIN_WORD = 5;
+const SOUND_MIN_CODES = 3;
+
+/**
+ * A Latin word's sound key: first letter + consonant sound classes ("sneakers" and
+ * "snikaras" are both "s526"). A plural "s" is dropped first. "" for words too short,
+ * with digits, or not in Latin letters.
+ */
+export function soundKey(word: string): string {
+  if (word.length < SOUND_MIN_WORD - 1 || !/^[a-z]+$/.test(word)) return "";
+  let w = word.length > 4 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+  w = w.replace(/ph/g, "f").replace(/ck/g, "k").replace(/gh/g, "g");
+  let codes = "";
+  let last = SOUND_CLASS[w[0]!] ?? "";
+  for (let i = 1; i < w.length; i++) {
+    const ch = w[i]!;
+    const code = SOUND_CLASS[ch];
+    if (!code) {
+      // A vowel separates two sounds of a class; h, w and y do not.
+      if (!"hwy".includes(ch)) last = "";
+      continue;
+    }
+    if (code !== last) codes += code;
+    last = code;
+  }
+  return codes.length >= SOUND_MIN_CODES ? w[0]! + codes : "";
+}
+
+/** Score of a sound-alike match (below every typo match). */
+export const SOUND_SCORE = 0.45;
+
+/**
+ * How well a searched word sounds like a listing word: SOUND_SCORE when their keys are
+ * the same and the words are within half their length of each other, otherwise 0.
+ * `qKey` / `wKey`: their soundKey, computed once.
+ */
+export function soundScore(q: string, qKey: string, w: string, wKey: string): number {
+  if (!qKey || qKey !== wKey || q.length < SOUND_MIN_WORD) return 0;
+  const max = Math.ceil(Math.max(q.length, w.length) / 2);
+  return editDistance(q, w, max) <= max ? SOUND_SCORE : 0;
+}
+
+/*
+ * Words shoppers use for the same thing. Generic shopping vocabulary, not spellings of
+ * any listing: a search for "keds" also finds "Sneakers", "earbud" finds "Earphones".
+ * Each group lists one thing's names; a word may sit in only one group.
+ */
+const SYNONYM_GROUPS: readonly string[][] = [
+  ["sneaker", "sneakers", "keds", "trainer", "trainers", "kicks"],
+  ["phone", "mobile", "smartphone", "cellphone"],
+  ["headphone", "headphones", "headset", "headsets"],
+  ["earphone", "earphones", "earbud", "earbuds", "handsfree"],
+  ["backpack", "backpacks", "rucksack", "schoolbag"],
+  ["tshirt", "tshirts", "tee", "tees"],
+  ["hoodie", "hoodies", "sweatshirt", "sweatshirts"],
+  ["calculator", "calculators", "calc"],
+  ["charger", "chargers", "adapter", "adaptor"],
+  ["powerbank", "powerbanks"],
+  ["bottle", "bottles", "flask", "tumbler"],
+  ["lamp", "lamps", "light"],
+  ["textbook", "textbooks", "book", "books"],
+  ["laptop", "laptops"],
+  ["watch", "watches", "smartwatch"],
+  ["specs", "spectacles", "eyeglasses", "glasses"],
+  ["cosmetics", "makeup"],
+  ["bedsheet", "bedsheets", "bedcover"],
+];
+const SYNONYMS = new Map<string, string[]>();
+for (const group of SYNONYM_GROUPS)
+  for (const word of group)
+    SYNONYMS.set(
+      word,
+      group.filter((w) => w !== word),
+    );
+
+/** Other words for what a searched word names ([] when none). */
+export const synonymsOf = (word: string): readonly string[] => SYNONYMS.get(word) ?? [];
+
+/** Score of a listing word that is another name for the searched word. */
+export const SYNONYM_SCORE = 0.65;

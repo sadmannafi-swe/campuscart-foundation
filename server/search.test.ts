@@ -145,6 +145,71 @@ describe("ranking listings (no database)", () => {
   });
 });
 
+describe("sound-alike spellings and other names (no database)", () => {
+  // Any listing a seller adds: nothing here is a list of misspellings per product.
+  const items: Array<[string, string, string]> = [
+    ["sneakers", "Nike Running Sneakers", "fashion Campus Fashion"],
+    ["headphones", "Over-ear Wireless Headphones", "electronics Electronics"],
+    ["backpack", "Everyday Campus Backpack", "fashion Campus Fashion"],
+    ["calculator", "Casio Scientific Calculator fx-991EX", "stationery Stationery"],
+    // Look-alikes that must not come up for the searches above.
+    ["snacks", "Snacks Box", "food Food"],
+    ["speaker", "Bluetooth Speaker", "electronics Electronics"],
+    ["shorts", "Sports Shorts", "fashion Campus Fashion"],
+    ["blackpen", "Black Pen Pack", "stationery Stationery"],
+    ["headband", "Sports Headband", "fashion Campus Fashion"],
+  ];
+  const index = buildSearchIndex(
+    items.map(([id, name, category], i) => ({
+      id,
+      name,
+      category,
+      description: "",
+      storeName: "",
+      createdAt: i,
+    })),
+  );
+  const search = (q: string) => rankListings(index, parseSearch(q)!).map((h) => h.id);
+
+  it("finds a listing from the way its name sounds, and only that listing", () => {
+    const cases: Array<[string, string]> = [
+      ["sneakers", "sneakers"],
+      ["snikaras", "sneakers"],
+      ["snekars", "sneakers"],
+      ["snekers", "sneakers"],
+      ["snikers", "sneakers"],
+      ["SNIKERS", "sneakers"],
+      ["hedphone", "headphones"],
+      ["headfone", "headphones"],
+      ["hedfone", "headphones"],
+      ["bagpack", "backpack"],
+      ["bakpak", "backpack"],
+      ["calculater", "calculator"],
+      ["kalkulator", "calculator"],
+    ];
+    for (const [q, id] of cases) expect(search(q), q).toEqual([id]);
+  });
+
+  it("finds a listing by another name for the same thing", () => {
+    expect(search("keds")).toEqual(["sneakers"]);
+    expect(search("headset")).toEqual(["headphones"]);
+    expect(search("rucksack")).toEqual(["backpack"]);
+  });
+
+  it("ranks the exact word above sound-alikes and leaves unrelated words out", () => {
+    expect(search("sneakers")[0]).toBe("sneakers");
+    expect(search("snacks")).toEqual(["snacks"]);
+    expect(search("speaker")).toEqual(["speaker"]);
+    expect(search("shorts")).toEqual(["shorts"]);
+    expect(search("headband")).toEqual(["headband"]);
+    expect(search("qwerty")).toEqual([]);
+  });
+
+  it("keeps words with digits exact", () => {
+    expect(search("fx991ex")).toEqual(["calculator"]);
+  });
+});
+
 describe("the search index cache", () => {
   const listings = (name: string): SearchListing[] => [
     { id: "1", name, category: "", description: "", storeName: "", createdAt: 1 },
