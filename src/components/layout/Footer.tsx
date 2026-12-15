@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { Code2, Mail, MessageCircle, Phone } from "lucide-react";
-import { formatPhone, SOCIAL_PLATFORM_LABELS, whatsAppLink } from "@shared/siteContact";
+import { Code2, Mail, Phone } from "lucide-react";
+import { formatPhone, SOCIAL_PLATFORM_LABELS } from "@shared/siteContact";
 import { SocialIcon } from "@/components/common/SocialIcon";
 import { useMarketplaceContact } from "@/lib/siteContact";
 import { Wordmark } from "@/components/brand/BloomMark";
@@ -98,16 +98,11 @@ export function Footer() {
 /**
  * The marketplace's social accounts (icons linking to each page) and contact lines, as
  * Admins and Moderators set them in the console. Only active, filled-in items show.
+ * The WhatsApp number is not shown here (it stays on the Help page).
  */
 function FooterContact() {
   const c = useMarketplaceContact();
   const lines = [
-    c.whatsapp && {
-      icon: MessageCircle,
-      label: `WhatsApp ${formatPhone(c.whatsapp)}`,
-      href: whatsAppLink(c.whatsapp),
-      external: true,
-    },
     c.support_phone && {
       icon: Phone,
       label: `Support ${formatPhone(c.support_phone)}`,
