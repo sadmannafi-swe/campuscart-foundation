@@ -64,11 +64,12 @@ describe("serverless pool settings", () => {
 });
 
 describe("function region", () => {
-  it("runs the API in Mumbai (bom1), next to the Atlas cluster", () => {
+  it("runs the API in Mumbai (bom1) by default; only bom1/sin1 may be chosen", () => {
     const vercel = JSON.parse(readFileSync(path.join(root, "vercel.json"), "utf8"));
     expect(vercel.regions).toEqual(["bom1"]);
     const build = readFileSync(path.join(root, "scripts/build-vercel.mjs"), "utf8");
-    expect(build).toContain('const FUNCTION_REGION = "bom1"');
+    expect(build).toContain('const DEFAULT_REGION = "bom1"');
+    expect(build).toContain('const ALLOWED_REGIONS = ["bom1", "sin1"]');
     expect(build).toContain("regions: [FUNCTION_REGION]");
   });
 });

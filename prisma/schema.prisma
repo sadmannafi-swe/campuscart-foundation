@@ -1,0 +1,825 @@
+// CampusCart PostgreSQL schema (Neon). Replaces the MongoDB collections one-to-one, with
+// two normalisations: product variants and order items are their own tables (atomic
+// stock updates and real foreign keys). Field names keep the existing API/document names
+// (snake_case), so the server's types and API responses are unchanged.
+//
+// Conventions
+//  - ids are text: existing UUIDs and the 24-hex Better Auth ids are kept as they are.
+//  - money is NUMERIC (Decimal), never floating point.
+//  - nested value objects that are always read and written whole (delivery settings,
+//    payment details, histories) are JSONB.
+//  - user references (buyer_id, owner_id, …) are plain columns without a foreign key on
+//    purpose: deleting an account keeps the other side's records (orders, chats, reviews)
+//    exactly as the MongoDB version did (server/lib/accountDeletion.ts).
+//  - which universities are open stays in code (shared/universities.ts); the
+//    `universities` table is reference data for foreign keys.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../server/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---- Better Auth ---------------------------------------------------------------
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+  // admin plugin
+  role          String?   @default("user")
+  banned        Boolean?  @default(false)
+  banReason     String?
+  banExpires    DateTime? @db.Timestamptz(3)
+  // CampusCart additional fields (server/lib/auth.ts)
+  phone         String?   @default("")
+  department    String?   @default("")
+  batch         String?   @default("")
+  studentId     String?   @default("")
+  avatarId      String?
+  signupAs      String?
+  buyerProfile  Boolean?
+  sessions      Session[]
+  accounts      Account[]
+
+  @@index([role])
+  @@map("user")
+}
+
+model Session {
+  id             String   @id
+  expiresAt      DateTime @db.Timestamptz(3)
+  token          String   @unique
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+  ipAddress      String?
+  userAgent      String?
+  userId         String
+  impersonatedBy String?
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime? @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @db.Timestamptz(3)
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(3)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([providerId, accountId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @db.Timestamptz(3)
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+
+  @@map("rateLimit")
+}
+
+/// Failed sign-in counter per lower-cased e-mail (server/lib/loginGuard.ts).
+model AuthAttempt {
+  id               String    @id
+  failures         Int       @default(0)
+  first_failure_at DateTime? @db.Timestamptz(3)
+  locked_until     DateTime? @db.Timestamptz(3)
+  resets           Int       @default(0)
+  first_reset_at   DateTime? @db.Timestamptz(3)
+
+  @@map("auth_attempts")
+}
+
+// ---- Reference data ------------------------------------------------------------------
+
+model University {
+  slug       String  @id
+  name       String
+  short_name String
+  sellers    Seller[]
+  stores     Store[]
+  products   Product[]
+  orders     Order[]
+
+  @@map("universities")
+}
+
+// ---- Roles and sessions ----------------------------------------------------------------
+
+model StaffRole {
+  id                   String    @id
+  user_id              String
+  email                String
+  role                 String
+  status               String
+  /// = user_id while active; unique, so one active staff role per account.
+  active_key           String?   @unique
+  assigned_by          String
+  assigned_at          DateTime? @db.Timestamptz(3)
+  ended_at             DateTime? @db.Timestamptz(3)
+  ended_by             String?
+  end_note             String?
+  profile              Json?
+  profile_completed_at DateTime? @db.Timestamptz(3)
+  updated_at           DateTime  @db.Timestamptz(3)
+
+  @@index([status, role, assigned_at(sort: Desc)])
+  @@index([user_id, assigned_at(sort: Desc)])
+  @@map("staff_roles")
+}
+
+/// The account type (Buyer/Seller/Admin/Moderator) a Better Auth session is using.
+model SessionRole {
+  id         String   @id
+  user_id    String
+  role       String
+  expires_at DateTime @db.Timestamptz(3)
+  updated_at DateTime @db.Timestamptz(3)
+
+  @@index([expires_at])
+  @@map("session_roles")
+}
+
+// ---- Sellers and stores ------------------------------------------------------------------
+
+model Seller {
+  id                  String           @id
+  user_id             String           @unique
+  university_slug     String
+  full_name           String
+  email               String
+  phone               String
+  department          String
+  batch               String
+  avatar_path         String?
+  status              String
+  order_email_enabled Boolean          @default(true)
+  notification_email  String?
+  created_at          DateTime         @db.Timestamptz(3)
+  updated_at          DateTime         @db.Timestamptz(3)
+  university          University       @relation(fields: [university_slug], references: [slug])
+  identity            SellerIdentity?
+  store               Store?
+  orders              Order[]
+
+  @@map("sellers")
+}
+
+/// Private: the owner and admins only.
+model SellerIdentity {
+  id               String   @id
+  user_id          String
+  student_id       String
+  student_id_image String?
+  created_at       DateTime @db.Timestamptz(3)
+  seller           Seller   @relation(fields: [id], references: [id], onDelete: Cascade)
+
+  @@map("seller_identities")
+}
+
+model Store {
+  id                           String              @id
+  seller_id                    String              @unique
+  user_id                      String
+  university_slug              String
+  name                         String
+  description                  String
+  category                     String
+  category_other               String?
+  contact_number               String
+  logo_path                    String?
+  status                       String
+  rejection_reason             String?
+  approved_at                  DateTime?           @db.Timestamptz(3)
+  featured_university_slug     String?
+  fee_suspension               Json?
+  whatsapp                     String?
+  payment_methods              Json?
+  auto_reply                   Json?
+  contact_links                Json?
+  delivery                     Json?
+  delivery_time                Json?
+  setup_prompt_seen_at         DateTime?           @db.Timestamptz(3)
+  platform_fee_acknowledged_at DateTime?           @db.Timestamptz(3)
+  created_at                   DateTime            @db.Timestamptz(3)
+  updated_at                   DateTime            @db.Timestamptz(3)
+  seller                       Seller              @relation(fields: [seller_id], references: [id])
+  university                   University          @relation(fields: [university_slug], references: [slug])
+  products                     Product[]
+  orders                       Order[]
+  follows                      StoreFollow[]
+  invoices                     PlatformInvoice[]
+  submissions                  PaymentSubmission[]
+  promotions                   Promotion[]
+
+  @@index([status, university_slug])
+  @@index([user_id])
+  @@map("stores")
+}
+
+model StoreFollow {
+  id         String   @id
+  user_id    String
+  store_id   String
+  created_at DateTime @db.Timestamptz(3)
+  store      Store    @relation(fields: [store_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, store_id])
+  @@index([store_id])
+  @@index([user_id, created_at(sort: Desc)])
+  @@map("store_follows")
+}
+
+// ---- Catalogue ---------------------------------------------------------------------------
+
+model Product {
+  id                       String           @id
+  store_id                 String
+  user_id                  String
+  university_slug          String
+  name                     String
+  category                 String
+  category_other           String?
+  subcategory              String?
+  item_type                String?
+  price                    Decimal          @db.Decimal(12, 2)
+  original_price           Decimal?         @db.Decimal(12, 2)
+  condition                String
+  description              String
+  /// Cloudinary URLs in display order.
+  images                   String[]
+  in_stock                 Boolean          @default(true)
+  is_active                Boolean          @default(true)
+  featured_university_slug String?
+  product_type             String?
+  /// Option dimensions (≤3): [{ name, values }].
+  variant_options          Json?
+  size_chart               Json?
+  variant_pricing          String?
+  online_payment           Boolean?
+  moderation               String?
+  moderation_reason        String?
+  moderated_at             DateTime?        @db.Timestamptz(3)
+  created_at               DateTime         @db.Timestamptz(3)
+  updated_at               DateTime         @db.Timestamptz(3)
+  store                    Store            @relation(fields: [store_id], references: [id])
+  university               University       @relation(fields: [university_slug], references: [slug])
+  variants                 ProductVariant[]
+  order_items              OrderItem[]
+
+  @@index([store_id, created_at(sort: Desc)])
+  @@index([is_active, created_at(sort: Desc)])
+  @@index([university_slug, is_active])
+  @@index([user_id])
+  @@map("products")
+}
+
+/// A sellable combination of a product's options. `position` keeps the seller's order.
+model ProductVariant {
+  id         String  @db.Text
+  product_id String
+  position   Int
+  options    Json
+  price      Decimal? @db.Decimal(12, 2)
+  stock      Int
+  sku        String?
+  volume     Json?
+  weight     Json?
+  product    Product @relation(fields: [product_id], references: [id], onDelete: Cascade)
+
+  @@id([product_id, id])
+  @@map("product_variants")
+}
+
+// ---- Orders ------------------------------------------------------------------------------
+
+model Order {
+  id               String       @id
+  buyer_id         String
+  store_id         String
+  seller_id        String
+  seller_user_id   String
+  university_slug  String
+  customer_name    String
+  customer_phone   String
+  delivery_address String
+  note             String
+  subtotal         Decimal      @db.Decimal(12, 2)
+  shipping_fee     Decimal      @db.Decimal(12, 2)
+  total            Decimal      @db.Decimal(12, 2)
+  fulfillment      Json?
+  delivery_promise Json?
+  same_day         Json?
+  status           String
+  delivered_at     DateTime?    @db.Timestamptz(3)
+  refunded_amount  Decimal?     @db.Decimal(12, 2)
+  refunds          Json?
+  payment          Json?
+  /// "<wallet>:<TrxID>": one transaction can't pay for two orders.
+  payment_trx_key  String?      @unique
+  created_at       DateTime     @db.Timestamptz(3)
+  updated_at       DateTime     @db.Timestamptz(3)
+  store            Store        @relation(fields: [store_id], references: [id])
+  seller           Seller       @relation(fields: [seller_id], references: [id])
+  university       University   @relation(fields: [university_slug], references: [slug])
+  items            OrderItem[]
+  reviews          Review[]
+  email_jobs       EmailJob[]
+
+  @@index([buyer_id, created_at(sort: Desc)])
+  @@index([seller_user_id, created_at(sort: Desc)])
+  @@index([store_id, status, delivered_at])
+  @@index([status])
+  @@map("orders")
+}
+
+/// One line of an order, priced by the server at checkout (a snapshot: the product may
+/// change or be deleted later; then product_id becomes NULL).
+model OrderItem {
+  id              String
+  order_id        String
+  position        Int
+  product_id      String?
+  product_name    String
+  product_image   String?
+  unit_price      Decimal  @db.Decimal(12, 2)
+  quantity        Int
+  line_total      Decimal  @db.Decimal(12, 2)
+  variant_id      String?
+  variant_label   String?
+  variant_options Json?
+  order           Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  product         Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
+
+  @@id([order_id, id])
+  @@index([product_id])
+  @@map("order_items")
+}
+
+model Review {
+  id          String   @id
+  order_id    String
+  product_id  String
+  buyer_id    String
+  author_name String
+  rating      Int      @db.SmallInt
+  comment     String
+  created_at  DateTime @db.Timestamptz(3)
+  order       Order    @relation(fields: [order_id], references: [id])
+
+  @@unique([order_id, product_id])
+  @@index([product_id, created_at(sort: Desc)])
+  @@map("reviews")
+}
+
+model EmailJob {
+  id         String    @id
+  kind       String
+  order_id   String
+  to_email   String
+  status     String
+  attempts   Int       @default(0)
+  last_error String?
+  locked_at  DateTime? @db.Timestamptz(3)
+  sent_at    DateTime? @db.Timestamptz(3)
+  created_at DateTime  @db.Timestamptz(3)
+  order      Order     @relation(fields: [order_id], references: [id], onDelete: Cascade)
+
+  @@unique([kind, order_id])
+  @@index([status, created_at])
+  @@map("email_outbox")
+}
+
+// ---- Notifications and chat ------------------------------------------------------------
+
+model Notification {
+  id         String    @id
+  user_id    String
+  audience   String
+  kind       String
+  title      String
+  body       String
+  order_id   String?
+  read_at    DateTime? @db.Timestamptz(3)
+  created_at DateTime  @db.Timestamptz(3)
+
+  @@index([user_id, audience, created_at(sort: Desc)])
+  @@map("notifications")
+}
+
+model Conversation {
+  id                   String    @id
+  /// A marketplace product id, or "<kind>:<id>" for campus modules (no foreign key).
+  product_id           String
+  store_id             String
+  seller_user_id       String
+  buyer_id             String
+  university_slug      String
+  product_name         String
+  product_price        Decimal   @db.Decimal(12, 2)
+  product_image        String?
+  buyer_name           String
+  first_message_at     DateTime? @db.Timestamptz(3)
+  last_message_at      DateTime? @db.Timestamptz(3)
+  last_message_preview String
+  created_at           DateTime  @db.Timestamptz(3)
+  kind                 String?
+  context_id           String?
+  context_subtitle     String?
+  auto_replied_at      DateTime? @db.Timestamptz(3)
+  messages             Message[]
+
+  @@unique([buyer_id, product_id])
+  @@index([seller_user_id, last_message_at(sort: Desc)])
+  @@map("conversations")
+}
+
+model Message {
+  id              String       @id
+  conversation_id String
+  sender_id       String
+  sender_role     String
+  body            String
+  read_at         DateTime?    @db.Timestamptz(3)
+  created_at      DateTime     @db.Timestamptz(3)
+  auto_reply      Boolean?
+  /// = conversation_id on auto-replies: at most one per conversation.
+  auto_reply_key  String?      @unique
+  conversation    Conversation @relation(fields: [conversation_id], references: [id], onDelete: Cascade)
+
+  @@index([conversation_id, created_at])
+  @@map("messages")
+}
+
+model UserPresence {
+  id           String   @id
+  last_seen_at DateTime @db.Timestamptz(3)
+  online_until DateTime @db.Timestamptz(3)
+
+  @@map("user_presence")
+}
+
+// ---- Campus modules ----------------------------------------------------------------------
+
+model PreOwnedListing {
+  id              String    @id
+  owner_id        String
+  university_slug String
+  title           String    @db.VarChar(120)
+  description     String
+  category        String
+  category_other  String?
+  subcategory     String?
+  item_type       String?
+  price           Decimal   @db.Decimal(12, 2)
+  price_type      String?
+  sold_price      Decimal?  @db.Decimal(12, 2)
+  original_price  Decimal?  @db.Decimal(12, 2)
+  condition       String
+  images          String[]
+  location        String
+  status          String
+  moderation      String
+  sold_at         DateTime? @db.Timestamptz(3)
+  created_at      DateTime  @db.Timestamptz(3)
+  updated_at      DateTime  @db.Timestamptz(3)
+
+  @@index([university_slug, moderation, status, created_at(sort: Desc)])
+  @@index([owner_id, created_at(sort: Desc)])
+  @@map("preowned_listings")
+}
+
+model BloodRequest {
+  id                 String   @id
+  owner_id           String
+  university_slug    String
+  patient_name       String?
+  blood_group        String
+  hospital_name      String
+  hospital_location  String
+  needed_on          DateTime @db.Timestamptz(3)
+  donors_needed      Int
+  contact_preference String
+  contact_phone      String?
+  description        String
+  status             String
+  moderation         String
+  created_at         DateTime @db.Timestamptz(3)
+  updated_at         DateTime @db.Timestamptz(3)
+
+  @@index([university_slug, moderation, status, created_at(sort: Desc)])
+  @@index([owner_id, created_at(sort: Desc)])
+  @@map("blood_requests")
+}
+
+model DonorProfile {
+  id                 String   @id
+  owner_id           String   @unique
+  university_slug    String
+  name               String
+  blood_group        String
+  department         String
+  batch              String
+  location           String
+  contact_preference String
+  contact_phone      String?
+  availability       String
+  moderation         String
+  created_at         DateTime @db.Timestamptz(3)
+  updated_at         DateTime @db.Timestamptz(3)
+
+  @@index([university_slug, moderation, availability, blood_group])
+  @@map("donor_profiles")
+}
+
+model BashaListing {
+  id              String   @id
+  owner_id        String
+  university_slug String
+  title           String
+  type            String
+  rent            Decimal  @db.Decimal(12, 2)
+  advance         Decimal? @db.Decimal(12, 2)
+  available_from  DateTime @db.Timestamptz(3)
+  area            String
+  address         String
+  address_public  Boolean
+  map_url         String?
+  images          String[]
+  description     String
+  facilities      Json
+  roommate        Json?
+  status          String
+  moderation      String
+  created_at      DateTime @db.Timestamptz(3)
+  updated_at      DateTime @db.Timestamptz(3)
+
+  @@index([university_slug, moderation, status, created_at(sort: Desc)])
+  @@index([owner_id, created_at(sort: Desc)])
+  @@map("bashalagbe_listings")
+}
+
+model Report {
+  id          String    @id
+  target_type String
+  target_id   String
+  reporter_id String
+  reason      String
+  details     String
+  status      String
+  reviewed_at DateTime? @db.Timestamptz(3)
+  created_at  DateTime  @db.Timestamptz(3)
+
+  @@unique([reporter_id, target_type, target_id])
+  @@index([status, created_at(sort: Desc)])
+  @@map("reports")
+}
+
+model Complaint {
+  id              String    @id
+  university_slug String
+  target_type     String
+  target_id       String
+  target_label    String
+  store_id        String?
+  reporter_id     String
+  reporter_role   String?
+  subject_user_id String?
+  category        String
+  description     String    @db.VarChar(1000)
+  status          String
+  /// "<reporter>:<type>:<target>" while open or in review: one active complaint each.
+  open_key        String?   @unique
+  resolution_note String?
+  history         Json
+  closed_at       DateTime? @db.Timestamptz(3)
+  created_at      DateTime  @db.Timestamptz(3)
+  updated_at      DateTime  @db.Timestamptz(3)
+
+  @@index([reporter_id, created_at(sort: Desc)])
+  @@index([status, created_at(sort: Desc)])
+  @@index([target_type, target_id, status])
+  @@map("complaints")
+}
+
+model MarketplaceEvent {
+  id              String   @id
+  university_slug String
+  title           String
+  description     String
+  banner_url      String
+  product_ids     String[]
+  is_active       Boolean
+  created_by      String
+  created_at      DateTime @db.Timestamptz(3)
+  updated_at      DateTime @db.Timestamptz(3)
+
+  @@index([university_slug, is_active, updated_at(sort: Desc)])
+  @@map("marketplace_events")
+}
+
+// ---- Seller payments ---------------------------------------------------------------------
+
+model PlatformInvoice {
+  id                    String    @id
+  store_id              String
+  seller_id             String
+  seller_user_id        String
+  billing_month         String
+  period_start          DateTime  @db.Timestamptz(3)
+  period_end            DateTime  @db.Timestamptz(3)
+  eligible_sales        Decimal   @db.Decimal(12, 2)
+  order_count           Int
+  commission_percent    Decimal   @db.Decimal(5, 2)
+  fee                   Decimal   @db.Decimal(12, 2)
+  due_at                DateTime  @db.Timestamptz(3)
+  status                String
+  overdue               Boolean
+  paid_amount           Decimal?  @db.Decimal(12, 2)
+  paid_at               DateTime? @db.Timestamptz(3)
+  payment_submission_id String?
+  verified_by           String?
+  created_at            DateTime  @db.Timestamptz(3)
+  updated_at            DateTime  @db.Timestamptz(3)
+  store                 Store     @relation(fields: [store_id], references: [id])
+
+  @@unique([store_id, billing_month])
+  @@index([status, due_at])
+  @@index([billing_month, status])
+  @@map("platform_invoices")
+}
+
+model PaymentSubmission {
+  id               String    @id
+  store_id         String
+  seller_id        String
+  seller_user_id   String
+  store_name       String
+  seller_name      String
+  seller_email     String
+  type             String
+  invoice_id       String?
+  promotion_id     String?
+  billing_month    String?
+  package_id       String?
+  product_ids      String[]
+  method           String
+  sender_phone     String
+  receiver_number  String
+  trx_id           String
+  expected_amount  Decimal   @db.Decimal(12, 2)
+  submitted_amount Decimal   @db.Decimal(12, 2)
+  status           String
+  /// "<type>:<obligation id>" while awaiting verification: one open payment per bill.
+  open_key         String?   @unique
+  /// "<method>:<TrxID>" unless rejected: a transaction pays one thing only.
+  trx_key          String?   @unique
+  verified_amount  Decimal?  @db.Decimal(12, 2)
+  verified_by      String?
+  verified_at      DateTime? @db.Timestamptz(3)
+  rejection_reason String?
+  admin_note       String?
+  submitted_at     DateTime  @db.Timestamptz(3)
+  updated_at       DateTime  @db.Timestamptz(3)
+  store            Store     @relation(fields: [store_id], references: [id])
+
+  @@index([status, submitted_at(sort: Desc)])
+  @@index([store_id, submitted_at(sort: Desc)])
+  @@map("payment_submissions")
+}
+
+model Promotion {
+  id                    String    @id
+  store_id              String
+  seller_id             String
+  seller_user_id        String
+  university_slug       String
+  package_id            String
+  package_name          String
+  price                 Decimal   @db.Decimal(12, 2)
+  duration_days         Int
+  duration_hours        Int
+  product_ids           String[]
+  status                String
+  payment_submission_id String?
+  starts_at             DateTime? @db.Timestamptz(3)
+  expires_at            DateTime? @db.Timestamptz(3)
+  approved_by           String?
+  approved_at           DateTime? @db.Timestamptz(3)
+  created_at            DateTime  @db.Timestamptz(3)
+  updated_at            DateTime  @db.Timestamptz(3)
+  store                 Store     @relation(fields: [store_id], references: [id])
+
+  @@index([store_id, created_at(sort: Desc)])
+  @@index([university_slug, status, expires_at])
+  @@index([status, expires_at])
+  @@map("featured_promotions")
+}
+
+model PaymentConfig {
+  id            String    @id
+  bkash_number  String
+  nagad_number  String
+  bkash_enabled Boolean
+  nagad_enabled Boolean
+  updated_by    String?
+  updated_at    DateTime? @db.Timestamptz(3)
+
+  @@map("payment_config")
+}
+
+model PaymentAudit {
+  id              String   @id
+  actor_id        String
+  store_id        String?
+  target_type     String
+  target_id       String?
+  action          String
+  previous_status String?
+  new_status      String?
+  note            String?
+  created_at      DateTime @db.Timestamptz(3)
+
+  @@index([store_id, created_at(sort: Desc)])
+  @@index([created_at(sort: Desc)])
+  @@map("payment_audit_log")
+}
+
+model BillingRun {
+  id         String   @id
+  created_at DateTime @db.Timestamptz(3)
+
+  @@map("billing_runs")
+}
+
+// ---- Admin -------------------------------------------------------------------------------
+
+model AdminAudit {
+  id          String   @id
+  actor_id    String
+  action      String
+  target_type String
+  target_id   String?
+  note        String?
+  created_at  DateTime @db.Timestamptz(3)
+
+  @@index([created_at(sort: Desc)])
+  @@index([target_type, target_id, created_at(sort: Desc)])
+  @@map("admin_audit_log")
+}
+
+/// Per-account write counters (server/lib/userRateLimit.ts); expired rows are swept.
+model ApiRateLimit {
+  id         String   @id
+  count      Int
+  expires_at DateTime @db.Timestamptz(3)
+
+  @@index([expires_at])
+  @@map("api_rate_limits")
+}
+
+/// Site-wide settings admins edit: id "popular_searches" (terms) or
+/// "marketplace_contact" (contact).
+model SiteConfig {
+  id         String   @id
+  terms      String[]
+  contact    Json?
+  updated_at DateTime @db.Timestamptz(3)
+  updated_by String
+
+  @@map("site_config")
+}

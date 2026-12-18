@@ -10,7 +10,14 @@ import path from "node:path";
 import { buildCsp } from "./csp.mjs";
 import { vercelRoutes } from "./routes.mjs";
 
-const FUNCTION_REGION = "bom1";
+// Mumbai, next to the MongoDB Atlas cluster. The PostgreSQL (Neon) database lives in
+// Singapore, so a build for it sets CC_FUNCTION_REGION=sin1 (e.g. on Preview only while
+// the migration is being tested; on Production only at the approved cutover).
+const DEFAULT_REGION = "bom1";
+const ALLOWED_REGIONS = ["bom1", "sin1"];
+const FUNCTION_REGION = process.env.CC_FUNCTION_REGION || DEFAULT_REGION;
+if (!ALLOWED_REGIONS.includes(FUNCTION_REGION))
+  throw new Error(`CC_FUNCTION_REGION must be one of ${ALLOWED_REGIONS.join(", ")}`);
 
 const out = ".vercel/output";
 const fn = path.join(out, "functions/api.func");

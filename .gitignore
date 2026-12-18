@@ -52,3 +52,4 @@ marketing-build/ui/
 marketing-build/products/
 marketing-build/photos/
 marketing-build/demo-ids.json
+server/generated/
