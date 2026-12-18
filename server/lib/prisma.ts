@@ -13,6 +13,7 @@ import { attachDatabasePool } from "@vercel/functions/db-connections";
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 import { Prisma, PrismaClient } from "../generated/prisma/client";
+import { pgConfig } from "./pgSession";
 
 export { Prisma };
 export type Tx = Prisma.TransactionClient;
@@ -90,7 +91,8 @@ let pool: pg.Pool | undefined;
 let client: PrismaClient | undefined;
 
 function createClient(url: string): { pool: pg.Pool; client: PrismaClient } {
-  const p = new pg.Pool({ connectionString: url, ...POOL_OPTIONS });
+  // Sessions run in UTC (pgSession.ts): the Prisma adapter misreads dates otherwise.
+  const p = new pg.Pool(pgConfig<pg.PoolConfig>(url, POOL_OPTIONS));
   // A dropped idle connection must not crash the process.
   p.on("error", (err) => console.warn("[db] idle connection error:", err.message));
   const c = new PrismaClient({ adapter: new PrismaPg(p) });

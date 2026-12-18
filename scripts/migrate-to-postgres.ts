@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { MongoClient, ObjectId, type Document } from "mongodb";
 import pg from "pg";
+import { pgConfig } from "../server/lib/pgSession";
 
 const args = new Set(process.argv.slice(2));
 const argValue = (name: string) =>
@@ -235,7 +236,7 @@ async function main() {
   });
   await mongo.connect();
   const source = mongo.db(dbName);
-  const pool = new pg.Pool({ connectionString: pgUrl, max: 2 });
+  const pool = new pg.Pool(pgConfig<pg.PoolConfig>(pgUrl, { max: 2 }));
   const started = new Date();
   const log = (...m: unknown[]) => console.log(`[${new Date().toISOString()}]`, ...m);
 

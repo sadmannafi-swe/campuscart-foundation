@@ -95,14 +95,37 @@ Neon console (Billing → Usage) before cutover and weekly after.
 
 ## Cutover plan (needs explicit approval)
 
-1. Announce a short maintenance window (writes paused).
-2. Enable write freeze, take a fresh MongoDB backup (`npm run db:mongo-backup -- --yes`).
-3. Run the copy into an empty `campuscart` database on the Neon main branch, then
-   `--verify`. Any mismatch → abort, unfreeze, stay on MongoDB.
-4. Deploy the PostgreSQL build with `CC_FUNCTION_REGION=sin1`, Production env vars set.
-5. Smoke-test sign-in, browse, checkout, seller and admin flows; lift the freeze.
-6. Rollback: redeploy the previous MongoDB deployment (instant promote in Vercel).
-   MongoDB is never modified or deleted during or after the cutover.
+The step-by-step procedure, go/no-go criteria and rollback are in
+[CUTOVER_RUNBOOK.md](CUTOVER_RUNBOOK.md). In short: firewall write freeze → final
+encrypted MongoDB backup → schema on the empty `campuscart` database of the Neon
+`production` branch → full copy and `--verify` → independent checks (all must pass) →
+Production `DATABASE_URL` (DML-only `campuscart_app`, pooled) and `CC_FUNCTION_REGION=sin1`
+→ deploy, smoke-test → lift the freeze. Rollback is Vercel Instant Rollback to the MongoDB
+deployment; MongoDB is never modified or deleted during or after the cutover.
+
+## Time zones
+
+`@prisma/adapter-pg` assumes the session runs in UTC. On a session in another zone it
+stores dates that zone's offset too early (it sends them without an offset) and reads
+`timestamptz` values that offset too late (it replaces the offset PostgreSQL sends with
+`+00:00`). Prisma's own round trips then look right while the stored instants are wrong,
+and everything written correctly (`now()` defaults, raw SQL, the MongoDB copy) reads back
+shifted. Measured on a local server set to Asia/Dhaka: 12:34Z was stored as 06:34Z, and the
+Phase 5 copy read back 6 hours late. That would have mis-timed session expiry, the
+12-hour admin re-auth, orders and messages. Neon sessions default to GMT, so nothing
+stored on Neon was affected.
+
+- Every connection the app and the scripts open pins `TimeZone=UTC` with the startup
+  option `-c TimeZone=UTC` (`server/lib/pgSession.ts`), on pooled (PgBouncer) and direct
+  Neon connections alike; any `options` already in the URL are kept.
+- The production role also has `ALTER ROLE campuscart_app SET TimeZone = 'UTC'`.
+- `requireDatabase` checks the session zone once per instance and answers 503 rather than
+  serve shifted dates if it is ever not UTC.
+- `server/timezone.test.ts` runs the app on a database whose default zone is Asia/Dhaka
+  and checks round trips, sessions (30-day expiry, expired sessions refused), the admin
+  12-hour limit at 11 h and 13 h, orders, notifications, chat messages and the expiry
+  housekeeping, comparing against an independent reader. Without the pin 8 of its 10
+  tests fail (dates 6 h off, and the 503 guard trips).
 
 ## Phase 3: what changed in the backend
 
@@ -126,9 +149,12 @@ column cannot. The mapping keeps the API identical:
 - Fields MongoDB writes on every new record (product `category_other`, `subcategory`,
   `item_type`, `original_price`, `size_chart`; store `category_other`, `whatsapp`,
   `contact_links`, `delivery`, `setup_prompt_seen_at`, `platform_fee_acknowledged_at`;
-  pre-owned `category_other`) are always returned, as `null` when empty. Older production
-  records that lack them now return `null` instead of leaving the field out; every client
-  and server path treats the two the same.
+  pre-owned `category_other`, `subcategory`, `item_type`; product variant `sku`, `volume`,
+  `weight`) are always returned, as `null` when empty. Older production records that
+  lack them now return `null` instead of leaving the field out; every client and server
+  path treats the two the same. Products without variants return `variants: []`. The
+  public catalogue still strips variant `sku`. `server/responseShape.test.ts` pins these
+  shapes.
 - Fields that MongoDB writes only sometimes (for example complaint `reporter_role`, order
   `payment_trx_key`) are still left out when NULL.
 - `setup_prompt_seen_at` was the one field where the difference mattered: the seller app

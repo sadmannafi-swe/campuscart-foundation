@@ -14,6 +14,7 @@
  */
 import path from "node:path";
 import pg from "pg";
+import { pgConfig } from "../server/lib/pgSession";
 import { createBackup, MIN_PASSPHRASE_LENGTH } from "../server/lib/backup";
 import { isLocalPostgresUrl, postgresHost } from "../server/lib/dbSafety";
 import { databaseNameOf } from "../server/lib/prisma";
@@ -57,7 +58,9 @@ if (!isLocalPostgresUrl(url) && !flag("--yes"))
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outDir = path.resolve(option("--out") || path.join("backups", `${dbName}-${stamp}`));
 
-const client = new pg.Client({ connectionString: url, application_name: "campuscart-backup" });
+const client = new pg.Client(
+  pgConfig<pg.ClientConfig>(url, { application_name: "campuscart-backup" }),
+);
 try {
   await client.connect();
   console.log(`Backing up "${dbName}" → ${outDir}`);

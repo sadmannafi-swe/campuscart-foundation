@@ -3,7 +3,8 @@ import { toNodeHandler } from "better-auth/node";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { getAuth, googleConfig, trustedOrigins } from "./lib/auth";
 import { reportConfigIssues } from "./lib/config";
-import { databaseMisconfigured, ensureDatabase, purgeExpiredRows } from "./lib/db";
+import { databaseMisconfigured, ensureDatabase, purgeExpiredRows, sessionTimeZone } from "./lib/db";
+import { isUtcTimeZone } from "./lib/pgSession";
 import { dbStatus } from "./lib/health";
 import { isMailConfigured } from "./lib/mailer";
 import { userWriteLimits } from "./lib/userRateLimit";
@@ -113,6 +114,13 @@ export function createApp() {
       await purgeExpiredRows();
     } catch (err) {
       logError("db", err, "database set-up failed; serving the request anyway:");
+    }
+    // A session outside UTC would shift every date read back (session expiry included):
+    // refuse rather than serve wrong times. If the check itself fails, serve as usual.
+    const tz = await sessionTimeZone().catch(() => null);
+    if (tz !== null && !isUtcTimeZone(tz)) {
+      logError("db", new Error(`database session time zone is ${tz}, not UTC`));
+      return res.status(503).json({ error: "Service temporarily unavailable." });
     }
     return next();
   };

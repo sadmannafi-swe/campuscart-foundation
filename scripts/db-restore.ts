@@ -13,6 +13,7 @@
  */
 import path from "node:path";
 import pg from "pg";
+import { pgConfig } from "../server/lib/pgSession";
 import { assertRestoreName, restoreBackup } from "../server/lib/backup";
 import { isLocalPostgresUrl, postgresHost } from "../server/lib/dbSafety";
 import { databaseNameOf } from "../server/lib/prisma";
@@ -44,7 +45,9 @@ if (!isLocalPostgresUrl(url) && !args.includes("--yes"))
     `This writes into the database "${name}" on ${postgresHost(url)}.\n  Run again with --yes to confirm.`,
   );
 
-const client = new pg.Client({ connectionString: url, application_name: "campuscart-restore" });
+const client = new pg.Client(
+  pgConfig<pg.ClientConfig>(url, { application_name: "campuscart-restore" }),
+);
 try {
   await client.connect();
   console.log(`Restoring ${path.resolve(dir)} → "${name}" (must be empty and migrated)`);

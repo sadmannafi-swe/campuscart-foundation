@@ -9,6 +9,7 @@
  * Exit code 0 = everything as expected, 1 = something needs attention, 2 = not configured.
  */
 import pg from "pg";
+import { pgConfig } from "../server/lib/pgSession";
 import { auditAuthIndexes } from "../server/lib/authIndexAudit";
 import { databaseHostOf, databaseNameOf } from "../server/lib/prisma";
 
@@ -18,10 +19,9 @@ if (!url) {
   process.exit(2);
 }
 
-const client = new pg.Client({
-  connectionString: url,
-  application_name: "campuscart-auth-index-check",
-});
+const client = new pg.Client(
+  pgConfig<pg.ClientConfig>(url, { application_name: "campuscart-auth-index-check" }),
+);
 try {
   await client.connect();
   // Belt and braces: this session cannot write even by mistake.

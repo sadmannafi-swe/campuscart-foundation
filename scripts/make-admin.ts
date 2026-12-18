@@ -3,6 +3,7 @@
 // transaction. Prints only the e-mail you passed in.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { pgConfig } from "../server/lib/pgSession";
 
 const email = process.argv[2]?.trim().toLowerCase();
 if (!email) {
@@ -14,7 +15,9 @@ if (!url) {
   console.error("DATABASE_URL is not set (put it in .env.local; never paste it into a chat).");
   process.exit(2);
 }
-const client = new pg.Client({ connectionString: url, application_name: "campuscart-make-admin" });
+const client = new pg.Client(
+  pgConfig<pg.ClientConfig>(url, { application_name: "campuscart-make-admin" }),
+);
 await client.connect();
 try {
   await client.query("BEGIN");

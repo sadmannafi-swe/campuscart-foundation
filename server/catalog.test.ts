@@ -716,7 +716,11 @@ describe.skipIf(!TEST_DB)("catalogue API against PostgreSQL", () => {
       expect(body).not.toMatch(/"user_id"|"moderation|"sku"|SECRET-SKU|owner-/);
     }
     const shirt = (await catalog({ q: "club", limit: "60" })).items[0]!;
-    expect(shirt.variants).toEqual([{ id: "v1", options: { Size: "M" }, price: 350, stock: 3 }]);
+    // volume / weight are always present (null when unset), as variants made through the API
+    // have them; the SKU is private.
+    expect(shirt.variants).toEqual([
+      { id: "v1", options: { Size: "M" }, price: 350, stock: 3, volume: null, weight: null },
+    ]);
   });
 
   it("rejects an unknown marketplace without caching the error", async () => {

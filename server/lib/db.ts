@@ -842,12 +842,11 @@ function variantDoc(row: Row): ProductVariant {
         ? null
         : Number(plainNumber(row["price"])),
     stock: row["stock"] as number,
+    // Always present (null when unset), as the MongoDB backend stored them.
+    sku: (row["sku"] ?? null) as string | null,
+    volume: (row["volume"] ?? null) as ProductVariant["volume"],
+    weight: (row["weight"] ?? null) as ProductVariant["weight"],
   };
-  if (row["sku"] !== null && row["sku"] !== undefined) v.sku = row["sku"] as string;
-  if (row["volume"] !== null && row["volume"] !== undefined)
-    v.volume = row["volume"] as ProductVariant["volume"];
-  if (row["weight"] !== null && row["weight"] !== undefined)
-    v.weight = row["weight"] as ProductVariant["weight"];
   return v;
 }
 
@@ -1101,7 +1100,9 @@ export const preowned = mapper<
   Prisma.PreOwnedListingUncheckedCreateInput,
   Prisma.PreOwnedListingUncheckedUpdateInput
 >({
-  optional: ["subcategory", "item_type", "price_type", "sold_price"],
+  // subcategory / item_type: MongoDB stored them (often null) on every listing since the
+  // category tree; the API keeps returning them as `null` rather than leaving them out.
+  optional: ["price_type", "sold_price"],
 });
 export const bloodRequests = mapper<
   BloodRequestDoc,
@@ -1223,9 +1224,27 @@ export function ensureDatabase(): Promise<void> {
   return ready;
 }
 
+let timeZone: Promise<string> | undefined;
+
+/**
+ * The time zone of the app's database sessions, read once per process. Sessions are
+ * pinned to UTC (pgSession.ts); anything else would shift every date the app reads.
+ * A failed read is retried on a later request.
+ */
+export function sessionTimeZone(): Promise<string> {
+  timeZone ??= db().$queryRaw<{ tz: string }[]>`SELECT current_setting('TimeZone') AS tz`
+    .then((rows) => String(rows[0]?.tz ?? ""))
+    .catch((err: unknown) => {
+      timeZone = undefined;
+      throw err;
+    });
+  return timeZone;
+}
+
 /** Test helper: run the start-up work again (a fresh database). */
 export function resetDatabaseStateForTests(): void {
   ready = undefined;
+  timeZone = undefined;
 }
 
 let lastPurge = 0;
