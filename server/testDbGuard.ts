@@ -14,10 +14,11 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { assertSafeTestDatabase } from "./lib/dbSafety";
 import { adminClient, dropDatabase, TEMPLATE_DB, withDatabase } from "./testing/pgTestDb";
 
-const SERVER_DIR = path.dirname(new URL(import.meta.url).pathname);
+const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(SERVER_DIR);
 
 /** Test files under server/ that only run with a test database. */
@@ -30,7 +31,7 @@ export function databaseTestFiles(dir = SERVER_DIR): string[] {
       entry.name.endsWith(".test.ts") &&
       readFileSync(full, "utf8").includes("skipIf(!TEST_DB)")
     )
-      out.push(path.relative(path.dirname(SERVER_DIR), full));
+      out.push(path.relative(path.dirname(SERVER_DIR), full).split(path.sep).join("/"));
   }
   return out.sort();
 }
@@ -91,11 +92,16 @@ export default async function setup() {
     await create.end();
   }
   const templateUrl = withDatabase(url, TEMPLATE_DB);
-  execFileSync(path.join(ROOT, "node_modules/.bin/prisma"), ["migrate", "deploy"], {
-    cwd: ROOT,
-    env: { ...process.env, DATABASE_URL: templateUrl, DIRECT_URL: templateUrl },
-    stdio: "pipe",
-  });
+  // Prisma's CLI run with this Node: node_modules/.bin/prisma is a .cmd shim on Windows.
+  execFileSync(
+    process.execPath,
+    [path.join(ROOT, "node_modules/prisma/build/index.js"), "migrate", "deploy"],
+    {
+      cwd: ROOT,
+      env: { ...process.env, DATABASE_URL: templateUrl, DIRECT_URL: templateUrl },
+      stdio: "pipe",
+    },
+  );
 
   return async () => {
     // Leftovers of a crashed run, and the template.

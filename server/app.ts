@@ -77,9 +77,15 @@ export function createApp() {
 
   // Public liveness check: only whether the API can reach its database.
   // Configuration details are admin-only (GET /api/admin/health).
+  // Server-Timing reports the database round trip (SELECT 1) as seen by the function.
   app.get("/api/health", async (_req, res) => {
+    const started = performance.now();
     const db = await dbStatus();
-    res.set("cache-control", "no-store").json({ ok: db === "ok", db });
+    const dur = (performance.now() - started).toFixed(1);
+    res
+      .set("cache-control", "no-store")
+      .set("server-timing", `db;dur=${dur}`)
+      .json({ ok: db === "ok", db });
   });
 
   // Which sign-in methods the login pages should offer.

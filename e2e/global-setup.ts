@@ -32,11 +32,16 @@ async function freshDatabase(): Promise<void> {
     await admin.end();
   }
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  execFileSync(path.join(root, "node_modules/.bin/prisma"), ["migrate", "deploy"], {
-    cwd: root,
-    env: { ...process.env, DATABASE_URL, DIRECT_URL: DATABASE_URL },
-    stdio: "ignore",
-  });
+  // Prisma's CLI run with this Node: node_modules/.bin/prisma is a .cmd shim on Windows.
+  execFileSync(
+    process.execPath,
+    [path.join(root, "node_modules/prisma/build/index.js"), "migrate", "deploy"],
+    {
+      cwd: root,
+      env: { ...process.env, DATABASE_URL, DIRECT_URL: DATABASE_URL },
+      stdio: "ignore",
+    },
+  );
 }
 
 /**
