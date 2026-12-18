@@ -4,14 +4,13 @@
  * Pending verification), "pay next month only", the dashboard's outstanding fees
  * (popup), admin monthly tracking with filters and totals, overdue suspension and
  * restoring only stores suspended for unpaid fees.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { randomUUID } from "node:crypto";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CANT_PAY =
   "You cannot pay this month's platform fee yet. Payment will be available next month.";
@@ -20,23 +19,19 @@ const CANT_PAY =
 const dhaka = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(Date.UTC(y, m - 1, d, h - 6, min));
 
-describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Monthly platform fee billing", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
   let billing: typeof import("./lib/billing");
-  const dbName = `cc_fee_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     process.env["CRON_SECRET"] = "cron-secret-for-tests-123";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("monthlyFees");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     billing = await import("./lib/billing");
     const { createApp } = await import("./app");
     app = createApp();
@@ -44,8 +39,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
 
   afterAll(async () => {
     vi.useRealTimers();
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   type Agent = ReturnType<typeof request.agent>;
@@ -111,8 +105,8 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     when: Date,
     extra: { refunded_amount?: number; shipping_fee?: number } = {},
   ) {
-    const store = (await db.col.stores().findOne({ _id: storeId }))!;
-    await db.col.orders().insertOne({
+    const store = (await t.col.stores().findOne({ _id: storeId }))!;
+    await t.col.orders().insertOne({
       _id: randomUUID(),
       buyer_id: "buyer",
       store_id: storeId,
@@ -161,17 +155,14 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
 
   it("setup: admin, payment numbers, five approved stores and real orders", async () => {
     const admin = await signUp(EMAIL.admin, "Admin");
-    await client
-      .db(dbName)
-      .collection("user")
-      .updateOne({ email: EMAIL.admin }, { $set: { emailVerified: true } });
+    await t.collection("user").updateOne({ email: EMAIL.admin }, { $set: { emailVerified: true } });
     for (const k of ["a", "b", "c", "d", "e"] as const) {
       const s = await signUp(EMAIL[k], `Seller ${k.toUpperCase()}`);
       store[k] = await openStore(s, `Store ${k.toUpperCase()}`);
       expect(
         (await post(admin, `/api/admin/stores/${store[k]}/status`, { status: "approved" })).status,
       ).toBe(200);
-      await db.col
+      await t.col
         .stores()
         .updateOne({ _id: store[k] }, { $set: { created_at: dhaka(2027, 1, 1) } });
     }
@@ -224,7 +215,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     expect(r.body).toMatchObject({ status: "upcoming", payable: false });
     expect(r.body.message).toMatch(/hasn't started/);
     expect((await outstanding(a)).body).toEqual({ fees: [], total: 0 });
-    expect(await db.col.invoices().countDocuments({})).toBe(0);
+    expect(await t.col.invoices().countDocuments({})).toBe(0);
     expect((await month(a, "2027-13")).status).toBe(400);
   });
 
@@ -249,7 +240,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     // one bill per seller and month, however often the job runs
     expect(await billing.generateInvoices(new Date())).toBe(0);
     expect(
-      await db.col.invoices().countDocuments({ store_id: store["a"], billing_month: "2027-02" }),
+      await t.col.invoices().countDocuments({ store_id: store["a"], billing_month: "2027-02" }),
     ).toBe(1);
   });
 
@@ -378,7 +369,7 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
     let r = await month(e, "2027-02"); // runs the billing sweep
     expect(r.body).toMatchObject({ status: "overdue", payable: true });
     expect(r.body.message).toMatch(/deadline \(10 Mar 2027\) has passed/);
-    const storeE = await db.col.stores().findOne({ _id: store["e"] });
+    const storeE = await t.col.stores().findOne({ _id: store["e"] });
     expect(storeE).toMatchObject({ status: "suspended" });
     expect(storeE!.fee_suspension).toMatchObject({ previous_status: "approved" });
     expect((await e.get("/api/seller/payments")).status).toBe(200); // still reachable
@@ -387,10 +378,10 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       status: "overdue",
     });
     // D was already unpublished by an admin: not taken over by the fee suspension
-    const storeD = await db.col.stores().findOne({ _id: store["d"] });
+    const storeD = await t.col.stores().findOne({ _id: store["d"] });
     expect(storeD!.status).toBe("suspended");
     expect(storeD!.fee_suspension).toBeUndefined();
-    const audit = await db.col
+    const audit = await t.col
       .paymentAudit()
       .findOne({ store_id: store["e"], action: "auto_suspend_unpaid_fee" });
     expect(audit).toBeTruthy();
@@ -437,9 +428,9 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       });
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     }
-    expect((await db.col.stores().findOne({ _id: store["e"] }))!.status).toBe("approved");
+    expect((await t.col.stores().findOne({ _id: store["e"] }))!.status).toBe("approved");
     expect(
-      await db.col
+      await t.col
         .paymentAudit()
         .findOne({ store_id: store["e"], action: "auto_republish_fee_paid" }),
     ).toBeTruthy();
@@ -450,6 +441,6 @@ describe.skipIf(!MONGO)("Monthly platform fee billing", () => {
       verified_amount: 50,
     });
     expect((await month(d, "2027-02")).body.status).toBe("paid");
-    expect((await db.col.stores().findOne({ _id: store["d"] }))!.status).toBe("suspended");
+    expect((await t.col.stores().findOne({ _id: store["d"] }))!.status).toBe("suspended");
   });
 });

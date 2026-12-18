@@ -76,7 +76,25 @@ import {
   type SocialKind,
   type StoreContactLinks,
 } from "../../shared/storeContact";
-import { col, toApi, type ProductDoc, type SellerDoc, type StoreDoc } from "../lib/db";
+import {
+  db,
+  isNotFound,
+  isUniqueViolation,
+  ORDER_INCLUDE,
+  orders as orderRows,
+  paymentStatusIs,
+  paymentStatusNot,
+  PRODUCT_INCLUDE,
+  products as productRows,
+  reviews as reviewRows,
+  sellerIdentities,
+  sellers as sellerRows,
+  stores as storeRows,
+  toApi,
+  type ProductDoc,
+  type SellerDoc,
+  type StoreDoc,
+} from "../lib/db";
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
 import { notifyStatusChange } from "../lib/notify";
 import { netSales } from "../lib/billing";
@@ -103,8 +121,10 @@ import {
 export const sellerRouter = Router();
 sellerRouter.use(requireUser);
 
-const sellerOf = (userId: string) => col.sellers().findOne({ user_id: userId });
-const storeOf = (userId: string) => col.stores().findOne({ user_id: userId });
+const sellerOf = async (userId: string) =>
+  sellerRows.maybe(await db().seller.findUnique({ where: { user_id: userId } }));
+const storeOf = async (userId: string) =>
+  storeRows.maybe(await db().store.findFirst({ where: { user_id: userId } }));
 
 async function requireStore(userId: string): Promise<StoreDoc> {
   const store = await storeOf(userId);
@@ -173,18 +193,19 @@ sellerRouter.post("/account", async (req, res) => {
     ? await withinUploadLimit(assertOwnPrivateId(body.student_id_image, u.id), true)
     : null;
   try {
-    await col.sellers().insertOne(seller);
+    await db().seller.create({ data: sellerRows.data(seller) });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000)
-      throw new HttpError(409, "You already have a seller account");
+    if (isUniqueViolation(err)) throw new HttpError(409, "You already have a seller account");
     throw err;
   }
-  await col.sellerIdentities().insertOne({
-    _id: seller._id,
-    user_id: u.id,
-    student_id: body.student_id,
-    student_id_image: idImage,
-    created_at: now,
+  await db().sellerIdentity.create({
+    data: sellerIdentities.data({
+      _id: seller._id,
+      user_id: u.id,
+      student_id: body.student_id,
+      student_id_image: idImage,
+      created_at: now,
+    }),
   });
   res.status(201).json(toApi(seller));
 });
@@ -460,7 +481,7 @@ async function cleanDeliveryTime(
     if (input.same_day.products !== "all") {
       const ids = [...new Set(input.same_day.products)];
       if (ids.length === 0) throw badRequest("Pick at least one product for same-day delivery.");
-      const own = await col.products().countDocuments({ _id: { $in: ids }, store_id: store._id });
+      const own = await db().product.count({ where: { id: { in: ids }, store_id: store._id } });
       if (own !== ids.length) throw badRequest("Same-day products must be your own products.");
       products = ids;
     }
@@ -577,10 +598,9 @@ sellerRouter.post("/store", async (req, res) => {
     updated_at: now,
   };
   try {
-    await col.stores().insertOne(store);
+    await db().store.create({ data: storeRows.data(store) });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000)
-      throw new HttpError(409, "You already have a store");
+    if (isUniqueViolation(err)) throw new HttpError(409, "You already have a store");
     throw err;
   }
   res.status(201).json(toApi(store));
@@ -648,7 +668,7 @@ sellerRouter.patch("/store", async (req, res) => {
     set.logo_path = body.logo_url
       ? await withinUploadLimit(assertOwnImageUrl(body.logo_url, "store-logo", u.id))
       : null;
-  await col.stores().updateOne({ _id: store._id }, { $set: set });
+  await db().store.update({ where: { id: store._id }, data: storeRows.patch(set) });
   // Listings are found by their store's name too.
   if (body.name !== undefined) forgetMarketplaceSearch(store.university_slug);
   res.json({ ok: true });
@@ -658,12 +678,10 @@ sellerRouter.patch("/store", async (req, res) => {
 sellerRouter.post("/store/setup-prompt", async (req, res) => {
   const u = me(req);
   await requireStore(u.id);
-  await col
-    .stores()
-    .updateOne(
-      { user_id: u.id, setup_prompt_seen_at: { $in: [null] } },
-      { $set: { setup_prompt_seen_at: new Date() } },
-    );
+  await db().store.updateMany({
+    where: { user_id: u.id, setup_prompt_seen_at: null },
+    data: { setup_prompt_seen_at: new Date() },
+  });
   res.json({ ok: true });
 });
 
@@ -681,22 +699,23 @@ sellerRouter.patch("/settings", async (req, res) => {
     }),
     req.body,
   );
-  const r = await col.sellers().updateOne(
-    { user_id: u.id },
-    {
-      $set: {
-        order_email_enabled: body.order_email_enabled,
-        notification_email: body.notification_email || null,
-        updated_at: new Date(),
-      },
+  const r = await db().seller.updateMany({
+    where: { user_id: u.id },
+    data: {
+      order_email_enabled: body.order_email_enabled,
+      notification_email: body.notification_email || null,
+      updated_at: new Date(),
     },
-  );
-  if (r.matchedCount === 0) throw notFound("Seller account not found");
+  });
+  if (r.count === 0) throw notFound("Seller account not found");
   res.json({ ok: true });
 });
 
 sellerRouter.get("/identity", async (req, res) => {
-  const identity = await col.sellerIdentities().findOne({ user_id: me(req).id });
+  const identity = await db().sellerIdentity.findFirst({
+    where: { user_id: me(req).id },
+    select: { student_id: true },
+  });
   res.json({ student_id: identity?.student_id ?? null });
 });
 
@@ -782,11 +801,13 @@ export function checkOriginalPrice(
 sellerRouter.get("/products", async (req, res) => {
   const store = await storeOf(me(req).id);
   if (!store) return res.json([]);
-  const list = await col
-    .products()
-    .find({ store_id: store._id })
-    .sort({ created_at: -1 })
-    .toArray();
+  const list = productRows.docs(
+    await db().product.findMany({
+      where: { store_id: store._id },
+      include: PRODUCT_INCLUDE,
+      orderBy: { created_at: "desc" },
+    }),
+  );
   return res.json(list.map((p) => toApi(p)));
 });
 
@@ -828,7 +849,7 @@ sellerRouter.post("/products", async (req, res) => {
   };
   // With variants, availability follows their stock (never the client's toggle).
   if (product.variants!.length > 0) product.in_stock = variantsInStock(product.variants!);
-  await col.products().insertOne(product);
+  await db().product.create({ data: productRows.data(product) });
   forgetMarketplaceSearch(product.university_slug);
   res.status(201).json(toApi(product));
 });
@@ -861,7 +882,12 @@ sellerRouter.patch("/products/:id", async (req, res) => {
     touchesVariants ||
     body.in_stock !== undefined ||
     oneCategoryField
-      ? await col.products().findOne({ _id: req.params["id"], user_id: u.id })
+      ? productRows.maybe(
+          await db().product.findFirst({
+            where: { id: String(req.params["id"] ?? ""), user_id: u.id },
+            include: PRODUCT_INCLUDE,
+          }),
+        )
       : null;
   if (body.category !== undefined || body.category_other !== undefined) {
     if (oneCategoryField && !current) throw notFound("Product not found");
@@ -914,25 +940,32 @@ sellerRouter.patch("/products/:id", async (req, res) => {
     set.images = await withinUploadLimit(
       body.images.map((url) => assertOwnImageUrl(url, "product", u.id)),
     );
-  const updated = await col
-    .products()
-    .findOneAndUpdate(
-      { _id: req.params["id"], user_id: u.id },
-      { $set: set },
-      { projection: { university_slug: 1 } },
-    );
+  // The owner check is part of the update's own condition (id + user_id).
+  const updated = await db()
+    .product.update({
+      where: { id: String(req.params["id"] ?? ""), user_id: u.id },
+      data: productRows.patch(set),
+      select: { university_slug: true },
+    })
+    .catch((err: unknown) => {
+      if (isNotFound(err)) return null;
+      throw err;
+    });
   if (!updated) throw notFound("Product not found");
   forgetMarketplaceSearch(updated.university_slug);
   res.json({ ok: true });
 });
 
 sellerRouter.delete("/products/:id", async (req, res) => {
-  const removed = await col
-    .products()
-    .findOneAndDelete(
-      { _id: req.params["id"], user_id: me(req).id },
-      { projection: { university_slug: 1 } },
-    );
+  const removed = await db()
+    .product.delete({
+      where: { id: String(req.params["id"] ?? ""), user_id: me(req).id },
+      select: { university_slug: true },
+    })
+    .catch((err: unknown) => {
+      if (isNotFound(err)) return null;
+      throw err;
+    });
   if (!removed) throw notFound("Product not found");
   forgetMarketplaceSearch(removed.university_slug);
   res.json({ ok: true });
@@ -941,12 +974,14 @@ sellerRouter.delete("/products/:id", async (req, res) => {
 // ---- Orders & reviews -------------------------------------------------------
 
 sellerRouter.get("/orders", async (req, res) => {
-  const orders = await col
-    .orders()
-    .find({ seller_user_id: me(req).id })
-    .sort({ created_at: -1 })
-    .limit(500)
-    .toArray();
+  const orders = orderRows.docs(
+    await db().order.findMany({
+      where: { seller_user_id: me(req).id },
+      include: ORDER_INCLUDE,
+      orderBy: { created_at: "desc" },
+      take: 500,
+    }),
+  );
   res.json(orders.map(orderToApi));
 });
 
@@ -956,7 +991,12 @@ sellerRouter.post("/orders/:id/status", async (req, res) => {
     z.object({ status: z.enum(ORDER_STATUSES as [string, ...string[]]) }),
     req.body,
   );
-  const order = await col.orders().findOne({ _id: req.params["id"], seller_user_id: u.id });
+  const order = orderRows.maybe(
+    await db().order.findFirst({
+      where: { id: String(req.params["id"] ?? ""), seller_user_id: u.id },
+      include: ORDER_INCLUDE,
+    }),
+  );
   if (!order) throw notFound("Order not found");
   const next = status as OrderStatus;
   const current = normalizeOrderStatus(order.status); // old pending/processing/shipped = confirmed
@@ -973,21 +1013,23 @@ sellerRouter.post("/orders/:id/status", async (req, res) => {
   }
   // Compare-and-set so two tabs can't race each other (and a payment submitted
   // meanwhile can't slip past the check above).
-  const updated = await col.orders().findOneAndUpdate(
-    {
-      _id: order._id,
+  const changed = await db().order.updateMany({
+    where: {
+      id: order._id,
       status: order.status,
-      ...(next === "delivered" ? { "payment.status": { $ne: "pending_verification" } } : {}),
+      ...(next === "delivered" ? { AND: [paymentStatusNot("pending_verification")] } : {}),
     },
-    {
-      $set: {
-        status: next,
-        updated_at: new Date(),
-        ...(next === "delivered" ? { delivered_at: new Date() } : {}),
-      },
+    data: {
+      status: next,
+      updated_at: new Date(),
+      ...(next === "delivered" ? { delivered_at: new Date() } : {}),
     },
-    { returnDocument: "after" },
-  );
+  });
+  const updated = changed.count
+    ? orderRows.maybe(
+        await db().order.findUnique({ where: { id: order._id }, include: ORDER_INCLUDE }),
+      )
+    : null;
   if (!updated) throw new HttpError(409, "The order changed meanwhile — refresh and try again");
   // The compare-and-set above makes this run once per order.
   if (next === "cancelled") await restockOrder(updated);
@@ -1038,12 +1080,14 @@ sellerRouter.get("/payment-verifications", async (req, res) => {
   const scope = { seller_user_id: u.id };
   const [counts, orders] = await Promise.all([
     verificationCounts(scope),
-    col
-      .orders()
-      .find({ ...scope, ...ONLINE_PAYMENT, "payment.status": status })
-      .sort(status === "pending_verification" ? { created_at: 1 } : { updated_at: -1 })
-      .limit(300)
-      .toArray(),
+    db()
+      .order.findMany({
+        where: { AND: [scope, ONLINE_PAYMENT, paymentStatusIs(status)] },
+        include: ORDER_INCLUDE,
+        orderBy: status === "pending_verification" ? { created_at: "asc" } : { updated_at: "desc" },
+        take: 300,
+      })
+      .then(orderRows.docs),
   ]);
   const names = await storeNames(orders.map((o) => o.store_id));
   const out: PaymentVerificationList = {
@@ -1056,11 +1100,14 @@ sellerRouter.get("/payment-verifications", async (req, res) => {
 /** One payment in full: transaction details, the screenshot and its history. */
 sellerRouter.get("/payment-verifications/:orderId", async (req, res) => {
   const u = me(req);
-  const order = await col.orders().findOne({
-    _id: String(req.params["orderId"] ?? ""),
-    seller_user_id: u.id,
-    ...ONLINE_PAYMENT,
-  });
+  const order = orderRows.maybe(
+    await db().order.findFirst({
+      where: {
+        AND: [{ id: String(req.params["orderId"] ?? ""), seller_user_id: u.id }, ONLINE_PAYMENT],
+      },
+      include: ORDER_INCLUDE,
+    }),
+  );
   if (!order) throw notFound("Payment not found");
   const names = await storeNames([order.store_id]);
   res.json(await verificationDetail(order, names.get(order.store_id) ?? ""));
@@ -1078,11 +1125,13 @@ export function dhakaMonthStart(now = new Date()): Date {
  */
 sellerRouter.get("/earnings", async (req, res) => {
   const u = me(req);
-  const orders = await col
-    .orders()
-    .find({ seller_user_id: u.id, status: { $ne: "cancelled" } })
-    .sort({ created_at: -1 })
-    .toArray();
+  const orders = orderRows.docs(
+    await db().order.findMany({
+      where: { seller_user_id: u.id, status: { not: "cancelled" } },
+      include: ORDER_INCLUDE,
+      orderBy: { created_at: "desc" },
+    }),
+  );
   const delivered = orders.filter((o) => o.status === "delivered");
   const deliveredAt = (o: (typeof orders)[number]) => o.delivered_at ?? o.updated_at;
   const monthStart = dhakaMonthStart();
@@ -1139,15 +1188,13 @@ sellerRouter.put("/auto-reply", async (req, res) => {
     }),
     req.body,
   );
-  await col.stores().updateOne(
-    { _id: store._id },
-    {
-      $set: {
-        auto_reply: { enabled: body.enabled, message: body.message },
-        updated_at: new Date(),
-      },
-    },
-  );
+  await db().store.update({
+    where: { id: store._id },
+    data: storeRows.patch({
+      auto_reply: { enabled: body.enabled, message: body.message },
+      updated_at: new Date(),
+    }),
+  });
   res.json({ enabled: body.enabled, message: body.message, default_message: DEFAULT_AUTO_REPLY });
 });
 
@@ -1162,22 +1209,23 @@ sellerRouter.get("/analytics", async (req, res) => {
 sellerRouter.get("/followers", async (req, res) => {
   const store = await storeOf(me(req).id);
   res.json({
-    follower_count: store ? await col.storeFollows().countDocuments({ store_id: store._id }) : 0,
+    follower_count: store ? await db().storeFollow.count({ where: { store_id: store._id } }) : 0,
   });
 });
 
 sellerRouter.get("/reviews", async (req, res) => {
-  const products = await col
-    .products()
-    .find({ user_id: me(req).id }, { projection: { name: 1 } })
-    .toArray();
-  const nameById = new Map(products.map((p) => [p._id, p.name]));
-  const reviews = await col
-    .reviews()
-    .find({ product_id: { $in: [...nameById.keys()] } })
-    .sort({ created_at: -1 })
-    .limit(300)
-    .toArray();
+  const products = await db().product.findMany({
+    where: { user_id: me(req).id },
+    select: { id: true, name: true },
+  });
+  const nameById = new Map(products.map((p) => [p.id, p.name]));
+  const reviews = reviewRows.docs(
+    await db().review.findMany({
+      where: { product_id: { in: [...nameById.keys()] } },
+      orderBy: { created_at: "desc" },
+      take: 300,
+    }),
+  );
   const out: SellerReview[] = reviews.map((r) => ({
     id: r._id,
     author: r.author_name || "CampusCart buyer",

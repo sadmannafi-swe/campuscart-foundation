@@ -5,14 +5,13 @@
  * - a store that hasn't saved delivery settings is pickup only;
  * - Moderators see orders without payment records (TrxIDs, wallet and sender numbers);
  * - the seller's new-order notice says when an online payment is waiting to be checked.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { UNIVERSITIES, isOpenUniversity } from "../shared/universities";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CLOSED = ["nsu", "brac", "ewu", "du"];
 
@@ -28,29 +27,23 @@ describe("launch configuration (no database)", () => {
   });
 });
 
-describe.skipIf(!MONGO)("DIU public launch (API)", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("DIU public launch (API)", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_launch_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("launch");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -93,8 +86,7 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
 
   it("sets up an admin, a buyer, an approved DIU store and a Moderator", async () => {
     admin = await signUp("admin@diu.edu.bd", "Admin");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     buyer = await signUp("buyer@diu.edu.bd", "Buyer One");
@@ -146,7 +138,7 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
     expect(role, JSON.stringify(notes)).toBeTruthy();
     const r = await post(mod, "/api/notifications/read", { ids: notes.map((n) => n.id) });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(await db.col.notifications().countDocuments({ user_id: modId, read_at: null })).toBe(0);
+    expect(await t.col.notifications().countDocuments({ user_id: modId, read_at: null })).toBe(0);
   });
 
   describe("only DIU is open", () => {
@@ -174,7 +166,7 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
       const otherId = await userIdOf(other);
       r = await post(other, "/api/seller/account", sellerAccount(otherId, "nsu"));
       expect(r.status, JSON.stringify(r.body)).toBe(400);
-      expect(await db.col.sellers().countDocuments({ user_id: otherId })).toBe(0);
+      expect(await t.col.sellers().countDocuments({ user_id: otherId })).toBe(0);
 
       const buyerId = await userIdOf(buyer);
       r = await post(buyer, "/api/preowned", {
@@ -213,7 +205,7 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
         expect((await post(buyer, "/api/orders", body)).status).toBe(400);
       const r = await post(buyer, "/api/orders", { ...base, fulfillment: "pickup" });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o).toMatchObject({ shipping_fee: 0, total: 100, fulfillment: { method: "pickup" } });
     });
 
@@ -245,7 +237,7 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       order = r.body.ids[0];
-      const note = await db.col
+      const note = await t.col
         .notifications()
         .findOne({ user_id: sellerId, kind: "new_order", order_id: order });
       expect(note?.body).toMatch(/bKash payment to verify/);
@@ -287,12 +279,12 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
       let r = await patch(seller, `/api/seller/products/${pen}`, { images: [img("big")] });
       expect(r.status, JSON.stringify(r.body)).toBe(400);
       expect(r.body.error).toMatch(/8 MB/);
-      expect((await db.col.products().findOne({ _id: pen }))?.images ?? []).not.toContain(
+      expect((await t.col.products().findOne({ _id: pen }))?.images ?? []).not.toContain(
         img("big"),
       );
       r = await patch(seller, `/api/seller/products/${pen}`, { images: [img("ok")] });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      expect((await db.col.products().findOne({ _id: pen }))?.images).toEqual([img("ok")]);
+      expect((await t.col.products().findOne({ _id: pen }))?.images).toEqual([img("ok")]);
     });
 
     it("rejects an oversized private photo (profile photo, payment screenshot)", async () => {
@@ -314,7 +306,7 @@ describe.skipIf(!MONGO)("DIU public launch (API)", () => {
         proof_ids: { [store]: `campuscart/payment-proof/${buyerId}/shot` },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(400);
-      expect(await db.col.orders().countDocuments({ "payment.trx_id": "TRXBIGPROOF1" })).toBe(0);
+      expect(await t.col.orders().countDocuments({ "payment.trx_id": "TRXBIGPROOF1" })).toBe(0);
     });
 
     it("an image exactly at the limit, or of unknown size, is accepted", async () => {

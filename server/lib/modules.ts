@@ -1,10 +1,9 @@
 import type { Request } from "express";
-import { ObjectId } from "mongodb";
 import { z } from "zod";
 import type { PublicOwner } from "../../shared/types";
 import { isOpenUniversity } from "../../shared/universities";
 import { assertOwnImageUrl, withinUploadLimit } from "./cloudinary";
-import { col } from "./db";
+import { db } from "./db";
 import { forbidden, loadSession, notFound, type SessionUser } from "./http";
 
 /** The signed-in user if there is one; public pages work without logging in. */
@@ -15,25 +14,19 @@ export async function optionalUser(req: Request): Promise<SessionUser | null> {
   return user;
 }
 
-/** Better Auth stores user ids as ObjectIds; everything else refers to them as strings. */
-export const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
-
 /** Public names for a set of user ids (name and join date only, never contact details). */
 export async function publicOwners(ids: string[]): Promise<Map<string, PublicOwner>> {
   const unique = [...new Set(ids)];
-  const docs = await col
-    .users()
-    .find({ _id: { $in: unique.map(userKey) } } as never, {
-      projection: { name: 1, createdAt: 1 },
-    })
-    .toArray();
+  const docs = await db().user.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, name: true, createdAt: true },
+  });
   const map = new Map<string, PublicOwner>();
   for (const d of docs) {
-    const id = String(d["_id"]);
-    map.set(id, {
-      id,
-      name: String(d["name"] ?? "").trim() || "CampusCart student",
-      member_since: d["createdAt"] instanceof Date ? d["createdAt"].toISOString() : null,
+    map.set(d.id, {
+      id: d.id,
+      name: String(d.name ?? "").trim() || "CampusCart student",
+      member_since: d.createdAt instanceof Date ? d.createdAt.toISOString() : null,
     });
   }
   for (const id of unique)
@@ -60,22 +53,22 @@ export function ownerFields(
 }
 
 export async function isAdmin(userId: string): Promise<boolean> {
-  const doc = await col.users().findOne({ _id: userKey(userId) } as never, {
-    projection: { role: 1 },
-  });
+  const doc = await db().user.findUnique({ where: { id: userId }, select: { role: true } });
   // Moderators review hidden listings too (the moderation queue is theirs as well).
-  return doc?.["role"] === "admin" || doc?.["role"] === "moderator";
+  return doc?.role === "admin" || doc?.role === "moderator";
 }
 
-/** Literal text match: user input never becomes a regular expression. */
-export const textMatch = (q: string) =>
-  new RegExp(
-    q
-      .trim()
-      .slice(0, 80)
-      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    "i",
-  );
+/**
+ * Case-insensitive literal "contains" match. Prisma's `contains` is an ILIKE that does
+ * NOT escape `%`, `_` or `\`, so they are escaped here: user input is never a pattern.
+ */
+export const textMatch = (q: string) => ({
+  contains: escapeLike(q.trim().slice(0, 80)),
+  mode: "insensitive" as const,
+});
+
+/** `%`, `_` and `\` as literal characters in a LIKE pattern (default escape `\`). */
+export const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 export const universityField = z
   .string()

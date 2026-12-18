@@ -1,32 +1,48 @@
-// Usage: npm run make-admin -- someone@example.com   (needs MONGODB_URI in .env.local)
+// Usage: npm run make-admin -- someone@example.com   (needs DATABASE_URL in .env.local)
+// Promotes an existing account to admin and records it in the admin audit log, in one
+// transaction. Prints only the e-mail you passed in.
 import { randomUUID } from "node:crypto";
-import { MongoClient } from "mongodb";
+import pg from "pg";
 
 const email = process.argv[2]?.trim().toLowerCase();
 if (!email) {
   console.error("Usage: npm run make-admin -- <email>");
   process.exit(1);
 }
-const client = new MongoClient(process.env["MONGODB_URI"] ?? "");
+const url = process.env["DATABASE_URL"]?.trim();
+if (!url) {
+  console.error("DATABASE_URL is not set (put it in .env.local; never paste it into a chat).");
+  process.exit(2);
+}
+const client = new pg.Client({ connectionString: url, application_name: "campuscart-make-admin" });
 await client.connect();
-const db = client.db(process.env["MONGODB_DB"] || "campuscart");
-const users = db.collection("user");
-const user = await users.findOne({ email }, { projection: { role: 1 } });
-const r = await users.updateOne({ email }, { $set: { role: "admin" } });
-// Role changes are audited wherever they happen (see the admin console's user history).
-if (user && user["role"] !== "admin")
-  await db.collection<{ _id: string; [key: string]: unknown }>("admin_audit_log").insertOne({
-    _id: randomUUID(),
-    actor_id: "cli:make-admin",
-    action: "user_role_admin",
-    target_type: "user",
-    target_id: String(user._id),
-    note: "Promoted with npm run make-admin",
-    created_at: new Date(),
-  });
-console.log(
-  r.matchedCount
-    ? `✓ ${email} is now an admin`
-    : `No account with e-mail ${email} — sign up first.`,
-);
-await client.close();
+try {
+  await client.query("BEGIN");
+  const { rows } = await client.query<{ id: string; role: string | null }>(
+    `SELECT id, role FROM "user" WHERE lower(email) = $1 FOR UPDATE`,
+    [email],
+  );
+  const user = rows[0];
+  if (!user) {
+    await client.query("ROLLBACK");
+    console.log(`No account with e-mail ${email} — sign up first.`);
+  } else {
+    await client.query(`UPDATE "user" SET role = 'admin', "updatedAt" = now() WHERE id = $1`, [
+      user.id,
+    ]);
+    // Role changes are audited wherever they happen (see the admin console's user history).
+    if (user.role !== "admin")
+      await client.query(
+        `INSERT INTO admin_audit_log (id, actor_id, action, target_type, target_id, note, created_at)
+         VALUES ($1, 'cli:make-admin', 'user_role_admin', 'user', $2, 'Promoted with npm run make-admin', now())`,
+        [randomUUID(), user.id],
+      );
+    await client.query("COMMIT");
+    console.log(`✓ ${email} is now an admin`);
+  }
+} catch (err) {
+  await client.query("ROLLBACK").catch(() => {});
+  throw err;
+} finally {
+  await client.end();
+}

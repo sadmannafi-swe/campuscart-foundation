@@ -3,7 +3,7 @@ import { toNodeHandler } from "better-auth/node";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { getAuth, googleConfig, trustedOrigins } from "./lib/auth";
 import { reportConfigIssues } from "./lib/config";
-import { databaseMisconfigured, ensureIndexes } from "./lib/db";
+import { databaseMisconfigured, ensureDatabase, purgeExpiredRows } from "./lib/db";
 import { dbStatus } from "./lib/health";
 import { isMailConfigured } from "./lib/mailer";
 import { userWriteLimits } from "./lib/userRateLimit";
@@ -93,18 +93,20 @@ export function createApp() {
   });
 
   const requireDatabase = async (_req: Request, res: Response, next: NextFunction) => {
-    if (!process.env["MONGODB_URI"]) {
+    if (!process.env["DATABASE_URL"]) {
       return res.status(503).json({ error: "Service is not configured yet (database missing)." });
     }
     if (databaseMisconfigured()) {
       return res.status(503).json({ error: "Preview database not configured." });
     }
-    // Indexes are set-up work: if they can't be created (permissions, a transient
-    // Atlas error) the request must still be served, never answered with a 500.
+    // Set-up and housekeeping (reference data once per process; expired rate-limit and
+    // account-type rows at most every 10 minutes): if they fail, the request must still
+    // be served, never answered with a 500.
     try {
-      await ensureIndexes();
+      await ensureDatabase();
+      await purgeExpiredRows();
     } catch (err) {
-      logError("db", err, "ensureIndexes failed; serving the request anyway:");
+      logError("db", err, "database set-up failed; serving the request anyway:");
     }
     return next();
   };

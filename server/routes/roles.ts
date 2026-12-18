@@ -10,7 +10,6 @@
  *   /api/admin/roles…                  the Administrative Roles page: Admins only, never Moderators
  */
 import { Router } from "express";
-import { ObjectId } from "mongodb";
 import { z } from "zod";
 import {
   ACCOUNT_ROLES,
@@ -24,7 +23,15 @@ import {
   type StaffSellerRow,
 } from "../../shared/roles";
 import { UNIVERSITIES } from "../../shared/universities";
-import { col, type StaffRoleDoc } from "../lib/db";
+import {
+  db,
+  notifications,
+  Prisma,
+  staffRoles,
+  stores as storeRows,
+  type StaffRoleDoc,
+} from "../lib/db";
+import { textMatch } from "../lib/modules";
 import {
   badRequest,
   HttpError,
@@ -58,8 +65,6 @@ rolesRouter.use(
   ],
   requireUser,
 );
-
-const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
 
 async function sessionOf(req: Parameters<typeof loadAuth>[0]) {
   const auth = await loadAuth(req);
@@ -99,16 +104,16 @@ async function requireOwnStaffRole(userId: string) {
 rolesRouter.get("/account/staff/profile", async (req, res) => {
   const u = me(req);
   const role = await requireOwnStaffRole(u.id);
-  const record = await col.staffRoles().findOne({ active_key: u.id });
+  const record = staffRoles.maybe(await db().staffRole.findUnique({ where: { active_key: u.id } }));
   const profile = record?.profile ?? null;
   if (!profile) {
     // Prefill from what the Buyer profile already holds, for the person to confirm.
     const [user, store] = await Promise.all([
-      col.users().findOne({ _id: userKey(u.id) } as never) as Promise<Record<
-        string,
-        unknown
-      > | null>,
-      col.stores().findOne({ user_id: u.id }, { projection: { university_slug: 1 } }),
+      db().user.findUnique({
+        where: { id: u.id },
+        select: { name: true, phone: true, department: true, studentId: true },
+      }) as Promise<Record<string, unknown> | null>,
+      db().store.findFirst({ where: { user_id: u.id }, select: { university_slug: true } }),
     ]);
     const phone = String(user?.["phone"] ?? "")
       .replace(/[\s-]/g, "")
@@ -151,32 +156,30 @@ rolesRouter.put("/account/staff/profile", async (req, res) => {
   );
   if ("error" in check) throw badRequest(check.error);
   const now = new Date();
-  const updated = await col
-    .staffRoles()
-    .updateOne(
-      { active_key: u.id, role },
-      { $set: { profile: check.value, profile_completed_at: now, updated_at: now } },
-    );
-  if (updated.matchedCount === 0) {
+  const updated = await db().staffRole.updateMany({
+    where: { active_key: u.id, role },
+    data: staffRoles.patch({ profile: check.value, profile_completed_at: now, updated_at: now }),
+  });
+  if (updated.count === 0) {
     // A role from before role history: start its record with the profile.
-    const user = (await col.users().findOne({ _id: userKey(u.id) } as never, {
-      projection: { email: 1 },
-    })) as Record<string, unknown> | null;
-    await col.staffRoles().insertOne({
-      _id: crypto.randomUUID(),
-      user_id: u.id,
-      email: String(user?.["email"] ?? ""),
-      role,
-      status: "active",
-      active_key: u.id,
-      assigned_by: "system:before-role-history",
-      assigned_at: null,
-      ended_at: null,
-      ended_by: null,
-      end_note: null,
-      profile: check.value,
-      profile_completed_at: now,
-      updated_at: now,
+    const user = await db().user.findUnique({ where: { id: u.id }, select: { email: true } });
+    await db().staffRole.create({
+      data: staffRoles.data({
+        _id: crypto.randomUUID(),
+        user_id: u.id,
+        email: String(user?.email ?? ""),
+        role,
+        status: "active",
+        active_key: u.id,
+        assigned_by: "system:before-role-history",
+        assigned_at: null,
+        ended_at: null,
+        ended_by: null,
+        end_note: null,
+        profile: check.value,
+        profile_completed_at: now,
+        updated_at: now,
+      }),
     });
   }
   const out: StaffProfileState = { role, completed: true, profile: check.value };
@@ -203,16 +206,20 @@ rolesRouter.get("/account/role-notices", async (req, res) => {
   const u = me(req);
   const role = await staffRoleOf(u.id);
   if (!role) return res.set("cache-control", "no-store").json([]);
-  const notes = await col
-    .notifications()
-    .find({ user_id: u.id, kind: ROLE_NOTICE_KIND, read_at: null })
-    .sort({ created_at: -1 })
-    .limit(5)
-    .toArray();
-  const active = await col.staffRoles().findOne({ active_key: u.id }, { projection: { _id: 1 } });
+  const notes = notifications.docs(
+    await db().notification.findMany({
+      where: { user_id: u.id, kind: ROLE_NOTICE_KIND, read_at: null },
+      orderBy: { created_at: "desc" },
+      take: 5,
+    }),
+  );
+  const active = await db().staffRole.findUnique({
+    where: { active_key: u.id },
+    select: { id: true },
+  });
   // Only the notice of the current assignment (older ones are for an ended role).
   const out: RoleNotice[] = notes
-    .filter((n) => !active || n._id === roleNoticeId(active._id))
+    .filter((n) => !active || n._id === roleNoticeId(active.id))
     .slice(0, 1)
     .map((n) => ({
       id: n._id,
@@ -226,12 +233,15 @@ rolesRouter.get("/account/role-notices", async (req, res) => {
 
 /** POST /api/account/role-notices/:id/read — read or dismissed: not shown again. */
 rolesRouter.post("/account/role-notices/:id/read", async (req, res) => {
-  await col
-    .notifications()
-    .updateOne(
-      { _id: String(req.params["id"]), user_id: me(req).id, kind: ROLE_NOTICE_KIND, read_at: null },
-      { $set: { read_at: new Date() } },
-    );
+  await db().notification.updateMany({
+    where: {
+      id: String(req.params["id"]),
+      user_id: me(req).id,
+      kind: ROLE_NOTICE_KIND,
+      read_at: null,
+    },
+    data: { read_at: new Date() },
+  });
   res.json({ ok: true });
 });
 
@@ -257,13 +267,11 @@ const iso = (d: Date | null | undefined) => (d instanceof Date ? d.toISOString()
 
 async function usersById(ids: string[]) {
   const unique = [...new Set(ids.filter((id) => id && !id.startsWith("system:")))];
-  const docs = (await col
-    .users()
-    .find({ _id: { $in: unique.map(userKey) } } as never, {
-      projection: { name: 1, email: 1, role: 1 },
-    })
-    .toArray()) as Record<string, unknown>[];
-  return new Map(docs.map((d) => [String(d["_id"]), d]));
+  const docs = await db().user.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, name: true, email: true, role: true },
+  });
+  return new Map(docs.map((d) => [d.id, d as Record<string, unknown>]));
 }
 
 const matches = (q: string, ...values: (string | null | undefined)[]) =>
@@ -276,25 +284,26 @@ adminRolesRouter.get("/", async (req, res) => {
     .toLowerCase()
     .slice(0, 80);
   const viewer = me(req).id;
-  const staffUsers = (await col
-    .users()
-    .find({ role: { $in: ["admin", "moderator"] } } as never, {
-      projection: { name: 1, email: 1, role: 1 },
+  const staffUsers = (
+    await db().user.findMany({
+      where: { role: { in: ["admin", "moderator"] } },
+      select: { id: true, name: true, email: true, role: true },
+      take: 500,
     })
-    .limit(500)
-    .toArray()) as Record<string, unknown>[];
+  ).map(({ id, ...rest }) => ({ _id: id, ...rest }) as Record<string, unknown>);
   const ids = staffUsers.map((u) => String(u["_id"]));
-  const records = await col
-    .staffRoles()
-    .find({ active_key: { $in: ids } })
-    .toArray();
+  const records = staffRoles.docs(
+    await db().staffRole.findMany({ where: { active_key: { in: ids } } }),
+  );
   const recordBy = new Map(records.map((r) => [r.user_id, r]));
-  const ended = await col
-    .staffRoles()
-    .find({ status: { $in: ["removed", "resigned", "replaced"] } })
-    .sort({ ended_at: -1 })
-    .limit(200)
-    .toArray();
+  const ended = staffRoles.docs(
+    await db().staffRole.findMany({
+      where: { status: { in: ["removed", "resigned", "replaced"] } },
+      // MongoDB sorted a missing ended_at last in a descending sort; so does NULLS LAST.
+      orderBy: { ended_at: { sort: "desc", nulls: "last" } },
+      take: 200,
+    }),
+  );
   const people = await usersById([
     ...records.map((r) => r.assigned_by),
     ...ended.flatMap((r) => [r.user_id, r.ended_by ?? ""]),
@@ -353,51 +362,38 @@ adminRolesRouter.get("/sellers", async (req, res) => {
     }),
     req.query,
   );
-  const filter: Record<string, unknown> = {};
-  if (query.status) filter["status"] = query.status;
+  const where: Prisma.StoreWhereInput = {};
+  if (query.status) where.status = query.status;
   if (query.q) {
-    const text = query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const sellers = await col
-      .sellers()
-      .find(
-        {
-          $or: [
-            { full_name: { $regex: text, $options: "i" } },
-            { email: { $regex: text, $options: "i" } },
-          ],
-        } as never,
-        { projection: { _id: 1 } },
-      )
-      .limit(500)
-      .toArray();
-    filter["$or"] = [
-      { name: { $regex: text, $options: "i" } },
-      { seller_id: { $in: sellers.map((s) => s._id) } },
-    ];
+    const sellers = await db().seller.findMany({
+      where: { OR: [{ full_name: textMatch(query.q) }, { email: textMatch(query.q) }] },
+      select: { id: true },
+      take: 500,
+    });
+    where.OR = [{ name: textMatch(query.q) }, { seller_id: { in: sellers.map((s) => s.id) } }];
   }
   const [stores, total] = await Promise.all([
-    col
-      .stores()
-      .find(filter as never)
-      .sort({ created_at: -1 })
-      .skip((query.page - 1) * SELLER_PAGE)
-      .limit(SELLER_PAGE)
-      .toArray(),
-    col.stores().countDocuments(filter as never),
+    db()
+      .store.findMany({
+        where,
+        orderBy: { created_at: "desc" },
+        skip: (query.page - 1) * SELLER_PAGE,
+        take: SELLER_PAGE,
+      })
+      .then(storeRows.docs),
+    db().store.count({ where }),
   ]);
-  const sellerDocs = await col
-    .sellers()
-    .find({ _id: { $in: stores.map((s) => s.seller_id) } })
-    .toArray();
-  const sellerBy = new Map(sellerDocs.map((s) => [s._id, s]));
-  const counts = await col
-    .products()
-    .aggregate<{ _id: string; n: number }>([
-      { $match: { store_id: { $in: stores.map((s) => s._id) } } },
-      { $group: { _id: "$store_id", n: { $sum: 1 } } },
-    ])
-    .toArray();
-  const countBy = new Map(counts.map((c) => [c._id, c.n]));
+  const sellerDocs = await db().seller.findMany({
+    where: { id: { in: stores.map((s) => s.seller_id) } },
+    select: { id: true, full_name: true, email: true },
+  });
+  const sellerBy = new Map(sellerDocs.map((s) => [s.id, s]));
+  const counts = await db().product.groupBy({
+    by: ["store_id"],
+    where: { store_id: { in: stores.map((s) => s._id) } },
+    _count: { _all: true },
+  });
+  const countBy = new Map(counts.map((c) => [c.store_id, c._count._all]));
   const accountEmails = await usersById(stores.map((s) => s.user_id));
   const sellers: StaffSellerRow[] = stores.map((s) => {
     const seller = sellerBy.get(s.seller_id) as Record<string, unknown> | undefined;

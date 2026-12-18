@@ -1,26 +1,21 @@
 /**
  * Rate limiting and account lockout (real MongoDB, limiter enabled).
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Campus-friendly rate limits + account lockout", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_rl_${Date.now()}`;
 
   beforeAll(async () => {
-    process.env["MONGODB_URI"] ??= MONGO;
     process.env["RATE_LIMIT_IN_TESTS"] = "true";
     delete process.env["GMAIL_CLIENT_ID"];
-    client = new MongoClient(MONGO!);
-    await client.connect();
-    (await import("./lib/db")).setDbForTests(client, dbName);
+    t = await openTestDatabase("ratelimit");
     (await import("./lib/auth")).resetAuthForTests();
     app = (await import("./app")).createApp();
   });
@@ -28,8 +23,7 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
   afterAll(async () => {
     delete process.env["RATE_LIMIT_IN_TESTS"];
     (await import("./lib/auth")).resetAuthForTests();
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const send = (path: string, body: object, ip: string) =>
@@ -86,18 +80,14 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
     // a classmate on the same IP is fine
     expect((await signIn("student1@diu.edu.bd", "password123", "192.0.2.99")).status).toBe(200);
     // once the lock expires, the right password works and clears the counter
-    await client
-      .db(dbName)
+    await t
       .collection("auth_attempts")
       .updateOne(
         { _id: "alice@diu.edu.bd" as never },
         { $set: { locked_until: new Date(Date.now() - 1000) } },
       );
     expect((await signIn("alice@diu.edu.bd", "password123", "192.0.2.100")).status).toBe(200);
-    const doc = await client
-      .db(dbName)
-      .collection("auth_attempts")
-      .findOne({ _id: "alice@diu.edu.bd" as never });
+    const doc = await t.collection("auth_attempts").findOne({ _id: "alice@diu.edu.bd" as never });
     expect(doc?.["failures"]).toBe(0);
   });
 
@@ -138,13 +128,19 @@ describe.skipIf(!MONGO)("Campus-friendly rate limits + account lockout", () => {
     expect(
       (await request(app).post("/api/uploads/sign").set("origin", ORIGIN).send({})).status,
     ).toBe(401);
-    // Counters carry an expiry and a TTL index removes them.
-    const counters = client.db(dbName).collection("api_rate_limits");
+    // Counters carry an expiry, and housekeeping removes expired ones (PostgreSQL has no
+    // TTL index; reads check the expiry themselves).
+    const counters = t.collection("api_rate_limits");
     expect(await counters.findOne({}, { sort: { expires_at: 1 } })).toMatchObject({
       expires_at: expect.any(Date),
     });
-    const ttl = (await counters.indexes()).find((i) => i.key["expires_at"] === 1);
-    expect(ttl?.expireAfterSeconds).toBe(0);
+    const before = await counters.countDocuments();
+    expect(before).toBeGreaterThan(0);
+    const { purgeExpiredRows } = await import("./lib/db");
+    await purgeExpiredRows(new Date(), true);
+    expect(await counters.countDocuments()).toBe(before);
+    await purgeExpiredRows(new Date(Date.now() + 2 * 86_400_000), true);
+    expect(await counters.countDocuments()).toBe(0);
   });
 
   it("says plainly that password reset is unavailable while e-mail isn't configured", async () => {

@@ -1,6 +1,7 @@
 # MongoDB → PostgreSQL (Neon) migration
 
-Status: **in progress — production still runs on MongoDB Atlas.** Nothing in this
+Status: **Phase 3 (backend on PostgreSQL) done on branch `claude/upbeat-darwin-2nfz42`, tested
+against a local PostgreSQL 17 — production still runs on MongoDB Atlas.** Nothing in this
 document switches production traffic. The final cutover happens only after every check
 below passes **and** the owner gives explicit approval.
 
@@ -20,7 +21,8 @@ below passes **and** the owner gives explicit approval.
 | Schema (tables, indexes, constraints)                  | `prisma/schema.prisma`                                                              |
 | SQL migrations                                         | `prisma/migrations/` (`npm run db:migrate`)                                         |
 | Prisma config (connection URL from env, never in code) | `prisma.config.ts`                                                                  |
-| Runtime client, preview guard, row ↔ document mapping  | `server/lib/prisma.ts`                                                              |
+| Runtime client, preview guard                          | `server/lib/prisma.ts`                                                              |
+| Row ↔ document mapping, includes, `withTx`             | `server/lib/db.ts`                                                                  |
 | Copy + verify tool                                     | `scripts/migrate-to-postgres.ts`                                                    |
 | Function region switch                                 | `CC_FUNCTION_REGION` in `scripts/build-vercel.mjs` (`bom1` default, `sin1` allowed) |
 
@@ -94,10 +96,66 @@ Neon console (Billing → Usage) before cutover and weekly after.
 ## Cutover plan (needs explicit approval)
 
 1. Announce a short maintenance window (writes paused).
-2. Enable write freeze, take a fresh MongoDB backup (`/api/admin/backup` JSON).
+2. Enable write freeze, take a fresh MongoDB backup (`npm run db:mongo-backup -- --yes`).
 3. Run the copy into an empty `campuscart` database on the Neon main branch, then
    `--verify`. Any mismatch → abort, unfreeze, stay on MongoDB.
 4. Deploy the PostgreSQL build with `CC_FUNCTION_REGION=sin1`, Production env vars set.
 5. Smoke-test sign-in, browse, checkout, seller and admin flows; lift the freeze.
 6. Rollback: redeploy the previous MongoDB deployment (instant promote in Vercel).
    MongoDB is never modified or deleted during or after the cutover.
+
+## Phase 3: what changed in the backend
+
+- Every route and library module uses Prisma (`server/lib/db.ts` maps rows back to the
+  document shapes the code and `shared/types.ts` already use). Better Auth runs on
+  `@better-auth/prisma-adapter`; password hashes, user ids and sessions keep their format.
+- Checkout, refunds, payment decisions and role changes run in `withTx` (REPEATABLE READ,
+  retried on serialization conflicts). Stock is reserved with a conditional decrement
+  (`UPDATE … SET stock = stock - n WHERE stock >= n`), so two buyers can never both get the
+  last unit (tested with concurrent checkouts).
+- MongoDB TTL indexes (rate limits, role sessions) are replaced by `purgeExpiredRows`.
+- Backups: `npm run db:backup` / `db:restore` are now PostgreSQL; the MongoDB tools are
+  `db:mongo-backup` / `db:mongo-restore` / `check:auth-indexes:mongo` (rollback copy).
+- The `mongodb` package stays installed until MongoDB is retired.
+
+### Null versus missing fields
+
+MongoDB could tell a field set to `null` from a field that was never written; one NULL
+column cannot. The mapping keeps the API identical:
+
+- Fields MongoDB writes on every new record (product `category_other`, `subcategory`,
+  `item_type`, `original_price`, `size_chart`; store `category_other`, `whatsapp`,
+  `contact_links`, `delivery`, `setup_prompt_seen_at`, `platform_fee_acknowledged_at`;
+  pre-owned `category_other`) are always returned, as `null` when empty. Older production
+  records that lack them now return `null` instead of leaving the field out; every client
+  and server path treats the two the same.
+- Fields that MongoDB writes only sometimes (for example complaint `reporter_role`, order
+  `payment_trx_key`) are still left out when NULL.
+- `setup_prompt_seen_at` was the one field where the difference mattered: the seller app
+  shows the one-time "Set Up Your Store" prompt only when it is exactly `null`, and stores
+  created before that feature (field missing) were never prompted. The copy tool marks such
+  stores as seen (`setup_prompt_seen_at = created_at`) and reports how many. Read-only
+  check on production: 0 stores hold an explicit `null`, 2 have no field.
+
+## Rehearsal (local, no production data)
+
+Run on 2026-12-18 with only local data:
+
+1. The MongoDB app from `main` ran its own browser suite (42/42) against a local MongoDB,
+   which created real accounts (Better Auth password hashes), stores, products, orders,
+   payments and audit rows; chats, a review, a follow, a pre-owned listing, a blood request
+   and a complaint were then added through the MongoDB API.
+2. `migrate-to-postgres.ts` copied it into an empty local PostgreSQL database: dry run
+   clean, copy committed, every table ✓ (counts, field-by-field, checksums), money totals
+   equal, 0 unbalanced orders.
+3. The PostgreSQL API was started on the copy: all four test accounts signed in with the
+   passwords set under MongoDB; a wrong password was refused.
+4. API parity: the MongoDB API (on the source) and the PostgreSQL API (on the copy) were
+   asked the same 101 GET requests as anonymous, buyer, seller, pending seller and admin.
+   99 returned identical JSON; the 2 others differ only in the "now" timestamp of the
+   analytics range.
+5. `db:backup` → `db:verify-backup` → `db:restore` into a fresh database: 35 tables,
+   93 rows; source and restore fingerprints (counts, money totals, password hashes) equal.
+
+This proves the tools and the code on realistic shapes, **not** the production copy: the
+copy, `--verify`, sign-in and the parity check must be repeated on Neon before cutover.

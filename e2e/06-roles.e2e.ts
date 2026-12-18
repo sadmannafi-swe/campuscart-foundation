@@ -1,5 +1,4 @@
-import { MongoClient } from "mongodb";
-import { ACCOUNTS, BASE, DB_NAME, MONGO_URI, PASSWORD, assertLocalMongo } from "./env";
+import { ACCOUNTS, BASE, PASSWORD, e2eDb } from "./env";
 import { expect, signIn, test } from "./fixtures";
 
 const MOD = { email: "moderator@e2e.test", name: "Tania Moderator" };
@@ -21,16 +20,11 @@ test.describe("administrative roles and account switching", () => {
     });
     // 422: already signed up by an earlier attempt of this file
     expect(r.ok() || r.status() === 422, `sign up: ${r.status()}`).toBe(true);
-    assertLocalMongo(MONGO_URI);
-    const client = new MongoClient(MONGO_URI);
+    const client = await e2eDb();
     try {
-      await client.connect();
-      await client
-        .db(DB_NAME)
-        .collection("user")
-        .updateOne({ email: MOD.email }, { $set: { emailVerified: true } });
+      await client.query(`UPDATE "user" SET "emailVerified" = true WHERE email = $1`, [MOD.email]);
     } finally {
-      await client.close();
+      await client.end();
     }
   });
 

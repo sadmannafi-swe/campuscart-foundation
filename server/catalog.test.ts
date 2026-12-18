@@ -2,12 +2,12 @@
  * The paged public catalogue (Phase 3G): filters, sorting and paging on the server that
  * return exactly what the old in-browser filter returned, product links, cart lookups,
  * category counts and search suggestions.
- * The API parts run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0.
+ * The API parts run with TEST_DATABASE_URL (a local PostgreSQL server).
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import {
   CATALOG_MAX_PAGE,
   CATALOG_PAGE_SIZE,
@@ -25,8 +25,6 @@ import { openCampusForTests } from "./testCampuses";
 
 // Separation tests use a second campus (NSU), which is closed at launch.
 openCampusForTests("nsu");
-
-const MONGO = process.env["TEST_MONGODB_URI"];
 
 describe("product links", () => {
   it("builds the name + id-prefix slug the app has always used", () => {
@@ -137,58 +135,67 @@ describe("catalogue filters", () => {
     now: new Date("2026-06-01T00:00:00Z"),
   };
   const base = parseCatalogQuery({});
+  const NOT_HIDDEN = { OR: [{ moderation: null }, { moderation: { not: "hidden" } }] };
+  const visible = (storeIds: string[]) => ({
+    AND: [NOT_HIDDEN],
+    is_active: true,
+    university_slug: "diu",
+    store_id: { in: storeIds },
+  });
+  const parts = (f: { AND?: unknown }) => f.AND as Record<string, unknown>[];
+
+  // The offers filter names a column (price), which needs a client; it never connects.
+  beforeAll(async () => {
+    const { setPrismaForTests } = await import("./lib/prisma");
+    await setPrismaForTests("postgresql://unit:unit@127.0.0.1:1/unit_test_no_connection");
+  });
+  afterAll(async () => (await import("./lib/prisma")).closePrisma());
 
   it("always limits to active, visible listings of approved stores in this marketplace", () => {
-    expect(catalogFilter("diu", base, ctx)).toEqual({
-      moderation: { $ne: "hidden" },
-      is_active: true,
-      university_slug: "diu",
-      store_id: { $in: ["s1", "s2"] },
-    });
+    expect(catalogFilter("diu", base, ctx)).toEqual({ AND: [visible(["s1", "s2"])] });
   });
 
   it("never widens a store filter beyond the approved stores", () => {
-    expect(catalogFilter("diu", { ...base, stores: ["s2", "s3"] }, ctx)["store_id"]).toEqual({
-      $in: ["s2"],
-    });
+    expect(parts(catalogFilter("diu", { ...base, stores: ["s2", "s3"] }, ctx))[0]).toEqual(
+      visible(["s2"]),
+    );
   });
 
   it("featured means the admin's pick or a running promotion bought by that store", () => {
-    expect(catalogFilter("diu", { ...base, featured: true }, ctx)["$and"]).toEqual([
-      { $or: [{ featured_university_slug: "diu" }, { store_id: "s1", _id: "p9" }] },
+    expect(parts(catalogFilter("diu", { ...base, featured: true }, ctx)).slice(1)).toEqual([
+      { OR: [{ featured_university_slug: "diu" }, { store_id: "s1", id: "p9" }] },
     ]);
   });
 
   it("a search narrows to the listings it matched, under the same visibility rules", () => {
     const f = catalogFilter("diu", { ...base, q: "notes" }, { ...ctx, matchIds: ["p1", "p2"] });
-    expect(f).toEqual({
-      moderation: { $ne: "hidden" },
-      is_active: true,
-      university_slug: "diu",
-      store_id: { $in: ["s1", "s2"] },
-      _id: { $in: ["p1", "p2"] },
-    });
+    expect(f).toEqual({ AND: [visible(["s1", "s2"]), { id: { in: ["p1", "p2"] } }] });
     // The search text itself never reaches the database query.
     expect(JSON.stringify(f)).not.toContain("notes");
   });
 
   it("new = created in the last 3 days; offers compare the was-price with the price", () => {
-    const f = catalogFilter("diu", { ...base, fresh: true, offers: true, instock: true }, ctx);
-    expect(f["created_at"]).toEqual({ $gt: new Date("2026-05-29T00:00:00Z") });
-    expect(f["in_stock"]).toBe(true);
-    expect(f["$and"]).toEqual([{ $expr: { $gt: ["$original_price", "$price"] } }]);
+    const f = parts(
+      catalogFilter("diu", { ...base, fresh: true, offers: true, instock: true }, ctx),
+    );
+    expect(f).toContainEqual({ created_at: { gt: new Date("2026-05-29T00:00:00Z") } });
+    expect(f).toContainEqual({ in_stock: true });
+    const offer = f.find((p) => "original_price" in p) as {
+      original_price: { gt: { name: string; modelName: string } };
+    };
+    // A column reference (original_price > price), not a fixed number.
+    expect(offer.original_price.gt).toMatchObject({ name: "price", modelName: "Product" });
   });
 
   it("every sort ends in a unique tie-breaker so pages never overlap", () => {
-    for (const s of CATALOG_SORTS) expect(Object.keys(catalogSort(s)).at(-1)).toBe("_id");
+    for (const s of CATALOG_SORTS) expect(catalogSort(s).at(-1)).toEqual({ id: "asc" });
   });
 });
 
-describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("catalogue API against PostgreSQL", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_catalog_${Date.now()}`;
   const NOW = Date.now();
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
 
@@ -259,7 +266,7 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
       store_id: S.gadget,
       category: "electronics",
       price: 2500,
-      original_price: 2000, // lower than the price: not an offer
+      original_price: null, // no "was" price: not an offer (the database rejects one at or below the price)
       in_stock: false,
       created_at: at(40),
     }),
@@ -396,16 +403,13 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
   });
 
   beforeAll(async () => {
-    process.env["MONGODB_URI"] ??= MONGO;
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("catalog");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
-    await db.col
+    await t.col
       .stores()
       .insertMany([
         store(S.alpha, { name: "Alpha Books" }),
@@ -413,8 +417,8 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
         store(S.pending, { name: "Pending Shop", status: "pending", approved_at: null }),
         store(S.north, { name: "North Store", university_slug: "nsu" }),
       ]);
-    await db.col.products().insertMany([...visible, ...Object.values(hidden)]);
-    await db.col.reviews().insertMany([
+    await t.col.products().insertMany([...visible, ...Object.values(hidden)]);
+    await t.col.reviews().insertMany([
       review(P.notes._id, 5, 1),
       review(P.notes._id, 4, 2),
       ...[4, 4, 3].map((r, i) => review(P.notes2._id, r, 10 + i)),
@@ -430,7 +434,7 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
       // 23 / 5 = 4.6: sorts above Calculus Notes' 4.5.
       ...[5, 5, 5, 4, 4].map((r, i) => review(P.kit._id, r, 400 + i)),
     ]);
-    await db.col.promotions().insertMany([
+    await t.col.promotions().insertMany([
       // Running: the mouse is featured; the paper belongs to another store, so it isn't.
       promotion({ product_ids: [P.mouse._id, P.paper._id] }),
       // Ended: the lamp is not featured any more.
@@ -439,8 +443,7 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const legacy = async () => {
@@ -501,7 +504,7 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
         created_at: at(200 + i),
       }),
     );
-    await db.col.products().insertMany(many);
+    await t.col.products().insertMany(many);
     try {
       const nsu = async (page: number) => {
         const r = await request(app).get(`/api/catalog?university=nsu&limit=1&page=${page}`);
@@ -520,7 +523,7 @@ describe.skipIf(!MONGO)("catalogue API against MongoDB", () => {
         has_more: false,
       });
     } finally {
-      await db.col.products().deleteMany({ _id: { $in: many.map((p) => p._id) } });
+      await t.col.products().deleteMany({ _id: { $in: many.map((p) => p._id) } });
     }
   });
 

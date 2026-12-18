@@ -63,8 +63,17 @@ import {
   revenueSummary,
 } from "../lib/billing";
 import {
-  col,
-  getClient,
+  db,
+  invoices as invoiceRows,
+  isUniqueViolation,
+  paymentAudit,
+  paymentConfig,
+  paymentSubmissions,
+  Prisma,
+  promotions as promotionRows,
+  sellers as sellerRows,
+  stores as storeRows,
+  withTx,
   type PaymentConfigDoc,
   type PaymentSubmissionDoc,
   type PlatformInvoiceDoc,
@@ -91,7 +100,7 @@ const CONFIG_ID = "default";
 
 async function getConfig(): Promise<PaymentConfigDoc> {
   return (
-    (await col.paymentConfig().findOne({ _id: CONFIG_ID })) ?? {
+    paymentConfig.maybe(await db().paymentConfig.findUnique({ where: { id: CONFIG_ID } })) ?? {
       _id: CONFIG_ID,
       bkash_number: "",
       nagad_number: "",
@@ -129,11 +138,11 @@ const methodName = (m: PaymentMethod) => (m === "bkash" ? "bKash" : "Nagad");
 
 async function productNames(ids: string[]): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
-  const list = await col
-    .products()
-    .find({ _id: { $in: [...new Set(ids)] } }, { projection: { name: 1 } })
-    .toArray();
-  return new Map(list.map((p) => [p._id, p.name]));
+  const list = await db().product.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, name: true },
+  });
+  return new Map(list.map((p) => [p.id, p.name]));
 }
 
 function submissionLabel(s: PaymentSubmissionDoc): string {
@@ -202,7 +211,11 @@ async function monthSummary(store: StoreDoc, key: string, now: Date): Promise<Mo
   const period = billingPeriod(store.created_at, key);
   const { sales, orders } =
     salesStart < end ? await eligibleSales(store._id, salesStart, end) : { sales: 0, orders: 0 };
-  const invoice = await col.invoices().findOne({ store_id: store._id, billing_month: key });
+  const invoice = invoiceRows.maybe(
+    await db().platformInvoice.findUnique({
+      where: { store_id_billing_month: { store_id: store._id, billing_month: key } },
+    }),
+  );
   // A billable month's fee is computed on the billable part only.
   const billable = period
     ? period.start.getTime() === salesStart.getTime()
@@ -312,12 +325,12 @@ async function sellerFeeMonth(store: StoreDoc, key: string, now: Date): Promise<
   }
   const { status, message } = monthStatus(key, now, summary.billable, summary.invoice);
   const sub = summary.invoice
-    ? await col
-        .paymentSubmissions()
-        .find({ invoice_id: summary.invoice.id })
-        .sort({ submitted_at: -1 })
-        .limit(1)
-        .next()
+    ? paymentSubmissions.maybe(
+        await db().paymentSubmission.findFirst({
+          where: { invoice_id: summary.invoice.id },
+          orderBy: { submitted_at: "desc" },
+        }),
+      )
     : null;
   return {
     month: key,
@@ -342,7 +355,7 @@ export const sellerPaymentsRouter = Router();
 sellerPaymentsRouter.use(requireUser);
 
 async function myStore(userId: string): Promise<StoreDoc> {
-  const store = await col.stores().findOne({ user_id: userId });
+  const store = storeRows.maybe(await db().store.findFirst({ where: { user_id: userId } }));
   if (!store) throw notFound("Create your store first");
   return store;
 }
@@ -354,17 +367,19 @@ sellerPaymentsRouter.get("/payments", async (req, res) => {
   const current = monthKeyOf(now);
   const period = billingPeriod(store.created_at, current);
   const live = period ? await eligibleSales(store._id, period.start, period.end) : null;
+  const p = db();
   const [fresh, invoices, config, promotions, submissions] = await Promise.all([
-    col.stores().findOne({ _id: store._id }),
-    col.invoices().find({ store_id: store._id }).sort({ billing_month: -1 }).limit(60).toArray(),
+    p.store.findUnique({ where: { id: store._id } }).then(storeRows.maybe),
+    p.platformInvoice
+      .findMany({ where: { store_id: store._id }, orderBy: { billing_month: "desc" }, take: 60 })
+      .then(invoiceRows.docs),
     getConfig(),
-    col.promotions().find({ store_id: store._id }).sort({ created_at: -1 }).limit(100).toArray(),
-    col
-      .paymentSubmissions()
-      .find({ store_id: store._id })
-      .sort({ submitted_at: -1 })
-      .limit(200)
-      .toArray(),
+    p.promotion
+      .findMany({ where: { store_id: store._id }, orderBy: { created_at: "desc" }, take: 100 })
+      .then(promotionRows.docs),
+    p.paymentSubmission
+      .findMany({ where: { store_id: store._id }, orderBy: { submitted_at: "desc" }, take: 200 })
+      .then(paymentSubmissions.docs),
   ]);
   const names = await productNames(promotions.flatMap((p) => p.product_ids));
   const out: SellerPaymentsOverview = {
@@ -402,12 +417,12 @@ sellerPaymentsRouter.get("/payments/outstanding", async (req, res) => {
   const store = await myStore(me(req).id);
   await sweepQuietly();
   const now = new Date();
-  const bills = await col
-    .invoices()
-    .find({ store_id: store._id, status: { $in: ["pending", "rejected"] }, fee: { $gt: 0 } })
-    .sort({ billing_month: 1 })
-    .limit(24)
-    .toArray();
+  const bills = await db().platformInvoice.findMany({
+    where: { store_id: store._id, status: { in: ["pending", "rejected"] }, fee: { gt: 0 } },
+    orderBy: { billing_month: "asc" },
+    take: 24,
+    select: { billing_month: true },
+  });
   const fees = (
     await Promise.all(bills.map((b) => sellerFeeMonth(store, b.billing_month, now)))
   ).filter((f) => f.payable);
@@ -433,15 +448,17 @@ sellerPaymentsRouter.post("/promotions", async (req, res) => {
   if (ids.length > pkg.max_products)
     throw badRequest(`${pkg.name} features up to ${pkg.max_products} products.`);
   const owned = ids.length
-    ? await col
-        .products()
-        .countDocuments({ _id: { $in: ids }, store_id: store._id, is_active: true, ...NOT_HIDDEN })
+    ? await db().product.count({
+        where: { id: { in: ids }, store_id: store._id, is_active: true, AND: [NOT_HIDDEN] },
+      })
     : 0;
   if (owned !== ids.length)
     throw badRequest("You can only promote active products from your own store.");
-  const open = await col.promotions().countDocuments({
-    store_id: store._id,
-    status: { $in: ["awaiting_payment", "payment_submitted", "payment_rejected"] },
+  const open = await db().promotion.count({
+    where: {
+      store_id: store._id,
+      status: { in: ["awaiting_payment", "payment_submitted", "payment_rejected"] },
+    },
   });
   if (open >= 3) throw new HttpError(409, "Finish or cancel your unpaid promotion requests first.");
   const now = new Date();
@@ -466,7 +483,7 @@ sellerPaymentsRouter.post("/promotions", async (req, res) => {
     created_at: now,
     updated_at: now,
   };
-  await col.promotions().insertOne(doc);
+  await db().promotion.create({ data: promotionRows.data(doc) });
   res.status(201).json(promotionToApi(doc, await productNames(ids), now));
 });
 
@@ -476,13 +493,12 @@ sellerPaymentsRouter.post("/promotions", async (req, res) => {
  * products can't be featured.
  */
 async function featuringPromotion(storeId: string, now = new Date()) {
-  const list = await col
-    .promotions()
-    .find({ store_id: storeId, status: "active", expires_at: { $gt: now } })
-    .sort({ starts_at: 1 })
-    .limit(1)
-    .toArray();
-  return list[0] ?? null;
+  return promotionRows.maybe(
+    await db().promotion.findFirst({
+      where: { store_id: storeId, status: "active", expires_at: { gt: now } },
+      orderBy: { starts_at: "asc" },
+    }),
+  );
 }
 
 async function featuringOut(storeId: string): Promise<SellerFeaturing> {
@@ -522,33 +538,29 @@ sellerPaymentsRouter.post("/products/:id/feature", async (req, res) => {
     );
   const pkg = PROMOTION_PACKAGES.find((x) => x.id === promo.package_id)!;
   if (featured) {
-    const product = await col
-      .products()
-      .findOne({ _id: productId, store_id: store._id, is_active: true, ...NOT_HIDDEN });
+    const product = await db().product.findFirst({
+      where: { id: productId, store_id: store._id, is_active: true, AND: [NOT_HIDDEN] },
+      select: { id: true },
+    });
     if (!product) throw badRequest("You can only feature active products from your own store.");
-    // Atomic limit: add only while there's room (or it's already in).
-    const r = await col.promotions().updateOne(
-      {
-        _id: promo._id,
-        $or: [
-          { product_ids: productId },
-          { $expr: { $lt: [{ $size: "$product_ids" }, pkg.max_products] } },
-        ],
-      },
-      { $addToSet: { product_ids: productId }, $set: { updated_at: new Date() } },
-    );
-    if (r.matchedCount === 0)
+    // Atomic limit, in one statement: add only while there's room (or it's already in).
+    const r = await db().$executeRaw`
+      UPDATE featured_promotions
+      SET product_ids = CASE WHEN ${productId} = ANY(product_ids) THEN product_ids
+                             ELSE array_append(product_ids, ${productId}) END,
+          updated_at = ${new Date()}
+      WHERE id = ${promo._id}
+        AND (${productId} = ANY(product_ids) OR cardinality(product_ids) < ${pkg.max_products})`;
+    if (r === 0)
       throw new HttpError(
         409,
         `${promo.package_name} features up to ${pkg.max_products} products. Unfeature one first.`,
       );
   } else {
-    await col
-      .promotions()
-      .updateOne(
-        { _id: promo._id },
-        { $pull: { product_ids: productId }, $set: { updated_at: new Date() } },
-      );
+    await db().$executeRaw`
+      UPDATE featured_promotions
+      SET product_ids = array_remove(product_ids, ${productId}), updated_at = ${new Date()}
+      WHERE id = ${promo._id}`;
   }
   res.json(await featuringOut(store._id));
 });
@@ -556,15 +568,15 @@ sellerPaymentsRouter.post("/products/:id/feature", async (req, res) => {
 /** Drop a promotion request that hasn't been paid (or whose payment was rejected). */
 sellerPaymentsRouter.delete("/promotions/:id", async (req, res) => {
   const store = await myStore(me(req).id);
-  const r = await col.promotions().updateOne(
-    {
-      _id: req.params["id"],
+  const r = await db().promotion.updateMany({
+    where: {
+      id: String(req.params["id"] ?? ""),
       store_id: store._id,
-      status: { $in: ["awaiting_payment", "payment_rejected"] },
+      status: { in: ["awaiting_payment", "payment_rejected"] },
     },
-    { $set: { status: "cancelled", updated_at: new Date() } },
-  );
-  if (!r.matchedCount) throw new HttpError(409, "This promotion can't be cancelled.");
+    data: { status: "cancelled", updated_at: new Date() },
+  });
+  if (!r.count) throw new HttpError(409, "This promotion can't be cancelled.");
   res.json({ ok: true });
 });
 
@@ -600,7 +612,11 @@ sellerPaymentsRouter.post("/payments", async (req, res) => {
   let promo: PromotionDoc | null = null;
   if (body.type === "platform_fee") {
     if (!body.invoice_id) throw badRequest("Choose the platform fee you are paying.");
-    invoice = await col.invoices().findOne({ _id: body.invoice_id, store_id: store._id });
+    invoice = invoiceRows.maybe(
+      await db().platformInvoice.findFirst({
+        where: { id: body.invoice_id, store_id: store._id },
+      }),
+    );
     if (!invoice) throw notFound("Invoice not found");
     if (invoice.status === "submitted")
       throw new HttpError(409, "A payment for this fee is already waiting for verification.");
@@ -611,7 +627,9 @@ sellerPaymentsRouter.post("/payments", async (req, res) => {
     // job and sellerFeeMonth bill closed months only), so the running month has none.
   } else {
     if (!body.promotion_id) throw badRequest("Choose the promotion you are paying for.");
-    promo = await col.promotions().findOne({ _id: body.promotion_id, store_id: store._id });
+    promo = promotionRows.maybe(
+      await db().promotion.findFirst({ where: { id: body.promotion_id, store_id: store._id } }),
+    );
     if (!promo) throw notFound("Promotion not found");
     if (promo.status === "payment_submitted")
       throw new HttpError(409, "A payment for this promotion is already waiting for verification.");
@@ -619,7 +637,7 @@ sellerPaymentsRouter.post("/payments", async (req, res) => {
       throw new HttpError(409, "This promotion doesn't need a payment.");
   }
 
-  const seller = await col.sellers().findOne({ _id: store.seller_id });
+  const seller = sellerRows.maybe(await db().seller.findUnique({ where: { id: store.seller_id } }));
   const now = new Date();
   const obligation = invoice ? `platform_fee:${invoice._id}` : `promotion:${promo!._id}`;
   const doc: PaymentSubmissionDoc = {
@@ -655,42 +673,27 @@ sellerPaymentsRouter.post("/payments", async (req, res) => {
     updated_at: now,
   };
 
-  const session = getClient().startSession();
   try {
-    await session.withTransaction(async () => {
-      await col.paymentSubmissions().insertOne(doc, { session });
+    await withTx(async (tx) => {
+      await tx.paymentSubmission.create({ data: paymentSubmissions.data(doc) });
       const moved = invoice
-        ? await col
-            .invoices()
-            .updateOne(
-              { _id: invoice._id, status: { $in: ["pending", "rejected"] } },
-              { $set: { status: "submitted", payment_submission_id: doc._id, updated_at: now } },
-              { session },
-            )
-        : await col.promotions().updateOne(
-            { _id: promo!._id, status: { $in: ["awaiting_payment", "payment_rejected"] } },
-            {
-              $set: {
-                status: "payment_submitted",
-                payment_submission_id: doc._id,
-                updated_at: now,
-              },
-            },
-            { session },
-          );
-      if (!moved.modifiedCount)
-        throw new HttpError(409, "This changed meanwhile — refresh and try again.");
+        ? await tx.platformInvoice.updateMany({
+            where: { id: invoice._id, status: { in: ["pending", "rejected"] } },
+            data: { status: "submitted", payment_submission_id: doc._id, updated_at: now },
+          })
+        : await tx.promotion.updateMany({
+            where: { id: promo!._id, status: { in: ["awaiting_payment", "payment_rejected"] } },
+            data: { status: "payment_submitted", payment_submission_id: doc._id, updated_at: now },
+          });
+      if (!moved.count) throw new HttpError(409, "This changed meanwhile — refresh and try again.");
     });
   } catch (err) {
-    const e = err as { code?: number; keyPattern?: Record<string, unknown> };
-    if (e.code === 11000) {
-      if (e.keyPattern?.["trx_key"])
+    if (isUniqueViolation(err)) {
+      if (isUniqueViolation(err, "trx_key"))
         throw new HttpError(409, "This transaction ID has already been submitted.");
       throw new HttpError(409, "A payment for this is already waiting for verification.");
     }
     throw err;
-  } finally {
-    await session.endSession();
   }
   res.status(201).json(sellerSubmission(doc));
 });
@@ -714,23 +717,16 @@ const URGENCY: PaymentDisplayStatus[] = [
 
 /** Delivered sales per store in [start, end). */
 async function salesByStore(start: Date, end: Date): Promise<Map<string, number>> {
-  const rows = await col
-    .orders()
-    .aggregate<{ _id: string; sales: number }>([
-      { $match: { status: "delivered" } },
-      { $addFields: { at: { $ifNull: ["$delivered_at", "$updated_at"] } } },
-      { $match: { at: { $gte: start, $lt: end } } },
-      {
-        $group: {
-          _id: "$store_id",
-          sales: {
-            $sum: { $max: [0, { $subtract: ["$subtotal", { $ifNull: ["$refunded_amount", 0] }] }] },
-          },
-        },
-      },
-    ])
-    .toArray();
-  return new Map(rows.map((r) => [r._id, money(r.sales)]));
+  // Orders delivered before `delivered_at` existed fall back to their last update.
+  const rows = await db().$queryRaw<{ store_id: string; sales: string }[]>`
+    SELECT store_id,
+           SUM(GREATEST(0, subtotal - COALESCE(refunded_amount, 0)))::text AS sales
+    FROM orders
+    WHERE status = 'delivered'
+      AND COALESCE(delivered_at, updated_at) >= ${start}
+      AND COALESCE(delivered_at, updated_at) < ${end}
+    GROUP BY store_id`;
+  return new Map(rows.map((r) => [r.store_id, money(Number(r.sales))]));
 }
 
 adminPaymentsRouter.get("/overview", async (_req, res) => {
@@ -738,37 +734,37 @@ adminPaymentsRouter.get("/overview", async (_req, res) => {
   const now = new Date();
   const current = monthKeyOf(now);
   const previous = addMonths(current, -1);
+  const p = db();
   const [stores, curSales, prevSales, invoices, unpaid, paidRows, promos, pending] =
     await Promise.all([
-      col.stores().find({}).sort({ created_at: -1 }).limit(2000).toArray(),
+      p.store.findMany({ orderBy: { created_at: "desc" }, take: 2000 }).then(storeRows.docs),
       salesByStore(monthStart(current), monthEnd(current)),
       salesByStore(monthStart(previous), monthEnd(previous)),
-      col.invoices().find({ billing_month: previous }).toArray(),
-      col
-        .invoices()
-        .find({ status: { $in: [...UNPAID] }, fee: { $gt: 0 } })
-        .toArray(),
-      col
-        .paymentSubmissions()
-        .aggregate<{ _id: string; at: Date }>([
-          { $match: { status: "confirmed" } },
-          { $group: { _id: "$store_id", at: { $max: "$verified_at" } } },
-        ])
-        .toArray(),
-      col
-        .promotions()
-        .find({ status: "active", starts_at: { $lte: now }, expires_at: { $gt: now } })
-        .toArray(),
-      col.paymentSubmissions().find({ status: "pending_verification" }).toArray(),
+      p.platformInvoice.findMany({ where: { billing_month: previous } }).then(invoiceRows.docs),
+      p.platformInvoice
+        .findMany({ where: { status: { in: [...UNPAID] }, fee: { gt: 0 } } })
+        .then(invoiceRows.docs),
+      p.paymentSubmission.groupBy({
+        by: ["store_id"],
+        where: { status: "confirmed" },
+        _max: { verified_at: true },
+      }),
+      p.promotion
+        .findMany({
+          where: { status: "active", starts_at: { lte: now }, expires_at: { gt: now } },
+        })
+        .then(promotionRows.docs),
+      p.paymentSubmission
+        .findMany({ where: { status: "pending_verification" } })
+        .then(paymentSubmissions.docs),
     ]);
   const revenue = await revenueSummary();
-  const sellers = await col
-    .sellers()
-    .find({ _id: { $in: stores.map((s) => s.seller_id) } })
-    .toArray();
+  const sellers = sellerRows.docs(
+    await p.seller.findMany({ where: { id: { in: stores.map((s) => s.seller_id) } } }),
+  );
   const sellerById = new Map(sellers.map((s) => [s._id, s]));
   const invByStore = new Map(invoices.map((i) => [i.store_id, i]));
-  const paidAt = new Map(paidRows.map((r) => [r._id, r.at]));
+  const paidAt = new Map(paidRows.map((r) => [r.store_id, r._max.verified_at]));
   const pendingStores = new Set(pending.map((p) => p.store_id));
 
   const rows: AdminStorePaymentRow[] = stores.map((s) => {
@@ -820,32 +816,31 @@ adminPaymentsRouter.get("/monthly", async (req, res) => {
   await sweepQuietly();
   const now = new Date();
   const closed = month < monthKeyOf(now);
+  const p = db();
   const [stores, invoices, sales] = await Promise.all([
-    col
-      .stores()
-      .find({ created_at: { $lt: monthEnd(month) } })
-      .sort({ name: 1 })
-      .limit(5000)
-      .toArray(),
-    col.invoices().find({ billing_month: month }).toArray(),
+    p.store
+      .findMany({ where: { created_at: { lt: monthEnd(month) } }, take: 5000 })
+      // By name in code-point order (as before), not the database's collation.
+      .then((rows) =>
+        storeRows.docs(rows).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+      ),
+    p.platformInvoice.findMany({ where: { billing_month: month } }).then(invoiceRows.docs),
     salesByStore(monthStart(month), monthEnd(month)),
   ]);
   const invByStore = new Map(invoices.map((i) => [i.store_id, i]));
   const [sellers, subs] = await Promise.all([
-    col
-      .sellers()
-      .find(
-        { _id: { $in: [...new Set(stores.map((s) => s.seller_id))] } },
-        { projection: { full_name: 1 } },
-      )
-      .toArray(),
-    col
-      .paymentSubmissions()
-      .find({ invoice_id: { $in: invoices.map((i) => i._id) } })
-      .sort({ submitted_at: -1 })
-      .toArray(),
+    p.seller.findMany({
+      where: { id: { in: [...new Set(stores.map((s) => s.seller_id))] } },
+      select: { id: true, full_name: true },
+    }),
+    p.paymentSubmission
+      .findMany({
+        where: { invoice_id: { in: invoices.map((i) => i._id) } },
+        orderBy: { submitted_at: "desc" },
+      })
+      .then(paymentSubmissions.docs),
   ]);
-  const sellerName = new Map(sellers.map((s) => [s._id, s.full_name]));
+  const sellerName = new Map(sellers.map((s) => [s.id, s.full_name]));
   const noNames = new Map<string, string>();
   const rows: AdminMonthlyFeeRow[] = [];
   for (const store of stores) {
@@ -909,30 +904,33 @@ adminPaymentsRouter.get("/monthly", async (req, res) => {
 
 adminPaymentsRouter.get("/submissions", async (req, res) => {
   const status = req.query["status"];
-  const filter: Record<string, unknown> = {};
+  const where: Prisma.PaymentSubmissionWhereInput = {};
   if (status === "pending_verification" || status === "confirmed" || status === "rejected")
-    filter["status"] = status;
-  const list = await col
-    .paymentSubmissions()
-    .find(filter)
-    .sort({ submitted_at: status === "pending_verification" ? 1 : -1 })
-    .limit(500)
-    .toArray();
+    where.status = status;
+  const list = paymentSubmissions.docs(
+    await db().paymentSubmission.findMany({
+      where,
+      orderBy: { submitted_at: status === "pending_verification" ? "asc" : "desc" },
+      take: 500,
+    }),
+  );
   const names = await productNames(list.flatMap((s) => s.product_ids));
   res.json(list.map((s) => adminSubmission(s, names)));
 });
 
-async function adminPromotions(filter: Record<string, unknown>): Promise<AdminPromotion[]> {
+async function adminPromotions(where: Prisma.PromotionWhereInput): Promise<AdminPromotion[]> {
   const now = new Date();
-  const list = await col.promotions().find(filter).sort({ created_at: -1 }).limit(500).toArray();
+  const list = promotionRows.docs(
+    await db().promotion.findMany({ where, orderBy: { created_at: "desc" }, take: 500 }),
+  );
   const [names, stores] = await Promise.all([
     productNames(list.flatMap((p) => p.product_ids)),
-    col
-      .stores()
-      .find({ _id: { $in: list.map((p) => p.store_id) } }, { projection: { name: 1 } })
-      .toArray(),
+    db().store.findMany({
+      where: { id: { in: list.map((p) => p.store_id) } },
+      select: { id: true, name: true },
+    }),
   ]);
-  const storeName = new Map(stores.map((s) => [s._id, s.name]));
+  const storeName = new Map(stores.map((s) => [s.id, s.name]));
   return list.map((p) => ({
     ...promotionToApi(p, names, now),
     store_id: p.store_id,
@@ -943,11 +941,13 @@ async function adminPromotions(filter: Record<string, unknown>): Promise<AdminPr
 }
 
 adminPaymentsRouter.get("/promotions", async (_req, res) => {
-  res.json(await adminPromotions({ status: { $ne: "cancelled" } }));
+  res.json(await adminPromotions({ status: { not: "cancelled" } }));
 });
 
-async function auditEntries(filter: Record<string, unknown>): Promise<PaymentAuditEntry[]> {
-  const list = await col.paymentAudit().find(filter).sort({ created_at: -1 }).limit(300).toArray();
+async function auditEntries(where: Prisma.PaymentAuditWhereInput): Promise<PaymentAuditEntry[]> {
+  const list = paymentAudit.docs(
+    await db().paymentAudit.findMany({ where, orderBy: { created_at: "desc" }, take: 300 }),
+  );
   const owners = await publicOwners(list.map((a) => a.actor_id).filter((id) => id !== "system"));
   return list.map((a) => ({
     id: a._id,
@@ -970,7 +970,7 @@ adminPaymentsRouter.get("/audit", async (req, res) => {
 });
 
 async function storeOr404(id: string | undefined): Promise<StoreDoc> {
-  const store = id ? await col.stores().findOne({ _id: id }) : null;
+  const store = id ? storeRows.maybe(await db().store.findUnique({ where: { id } })) : null;
   if (!store) throw notFound("Store not found");
   return store;
 }
@@ -979,15 +979,25 @@ adminPaymentsRouter.get("/stores/:id", async (req, res) => {
   await sweepQuietly();
   const store = await storeOr404(req.params["id"]);
   const now = new Date();
-  const seller = await col.sellers().findOne({ _id: store.seller_id });
+  const seller = sellerRows.maybe(await db().seller.findUnique({ where: { id: store.seller_id } }));
   // Monthly history: from the store's first month (free months included) to now.
   const first = monthKeyOf(store.created_at);
   const months: MonthlySales[] = [];
   for (let key = monthKeyOf(now), n = 0; key >= first && n < 24; key = addMonths(key, -1), n++)
     months.push(await monthSummary(store, key, now));
   const [invoices, subs] = await Promise.all([
-    col.invoices().find({ store_id: store._id }).sort({ billing_month: -1 }).toArray(),
-    col.paymentSubmissions().find({ store_id: store._id }).sort({ submitted_at: -1 }).toArray(),
+    db()
+      .platformInvoice.findMany({
+        where: { store_id: store._id },
+        orderBy: { billing_month: "desc" },
+      })
+      .then(invoiceRows.docs),
+    db()
+      .paymentSubmission.findMany({
+        where: { store_id: store._id },
+        orderBy: { submitted_at: "desc" },
+      })
+      .then(paymentSubmissions.docs),
   ]);
   const names = await productNames(subs.flatMap((s) => s.product_ids));
   const out: AdminStorePayments = {
@@ -1036,125 +1046,123 @@ const confirmSchema = z.object({
 adminPaymentsRouter.post("/submissions/:id/confirm", async (req, res) => {
   const admin = me(req);
   const body = parse(confirmSchema, req.body);
-  const session = getClient().startSession();
+  const subId = String(req.params["id"] ?? "");
   let result: { starts_at?: string; expires_at?: string } = {};
-  try {
-    await session.withTransaction(async () => {
-      result = {};
-      const now = new Date();
-      const sub = await col.paymentSubmissions().findOneAndUpdate(
-        { _id: req.params["id"], status: "pending_verification" },
-        {
-          $set: {
-            status: "confirmed",
-            verified_amount: money(body.verified_amount),
-            verified_by: admin.id,
-            verified_at: now,
-            updated_at: now,
-            ...(body.note ? { admin_note: body.note } : {}),
-          },
-          $unset: { open_key: "" },
-        },
-        { session, returnDocument: "after" },
-      );
-      if (!sub) throw new HttpError(409, "This payment is no longer waiting for verification.");
-      // Accepting less than the bill needs a written reason (kept in the audit log).
-      if (money(body.verified_amount) < money(sub.expected_amount) && !body.note) {
-        throw badRequest(
-          `Received less than the expected ৳${money(sub.expected_amount)}. Reject it, or add a note explaining why you accept it.`,
-        );
-      }
-      if (sub.type === "platform_fee") {
-        const inv = await col.invoices().findOneAndUpdate(
-          { _id: sub.invoice_id!, status: "submitted", payment_submission_id: sub._id },
-          {
-            $set: {
-              status: "paid",
-              paid_amount: money(body.verified_amount),
-              paid_at: now,
-              verified_by: admin.id,
-              updated_at: now,
-            },
-          },
-          { session },
-        );
-        if (!inv)
-          throw new HttpError(409, "The invoice changed meanwhile — refresh and try again.");
-        await audit(
-          {
-            actor_id: admin.id,
-            store_id: sub.store_id,
-            target_type: "invoice",
-            target_id: inv._id,
-            action: "confirm_payment",
-            previous_status: "submitted",
-            new_status: "paid",
-            note:
-              body.note ??
-              `Verified ৳${money(body.verified_amount)} via ${methodName(sub.method)} (${sub.trx_id})`,
-          },
-          session,
-        );
-        await notifySeller(
-          sub.seller_user_id,
-          "payment_confirmed",
-          "Platform fee payment confirmed",
-          `Your ${monthLabel(inv.billing_month)} platform fee is paid. Thank you!`,
-          session,
-        );
-        await restoreIfSettled(sub.store_id, admin.id, session);
-      } else {
-        const promo = await col.promotions().findOne({ _id: sub.promotion_id! }, { session });
-        if (!promo || promo.status !== "payment_submitted")
-          throw new HttpError(409, "The promotion changed meanwhile — refresh and try again.");
-        const starts = await nextPromotionStart(promo.store_id, now, session);
-        const expires = new Date(starts.getTime() + promo.duration_hours * 3600_000);
-        await col.promotions().updateOne(
-          { _id: promo._id, status: "payment_submitted" },
-          {
-            $set: {
-              status: "active",
-              starts_at: starts,
-              expires_at: expires,
-              approved_by: admin.id,
-              approved_at: now,
-              updated_at: now,
-            },
-          },
-          { session },
-        );
-        result = { starts_at: starts.toISOString(), expires_at: expires.toISOString() };
-        await audit(
-          {
-            actor_id: admin.id,
-            store_id: sub.store_id,
-            target_type: "promotion",
-            target_id: promo._id,
-            action: "confirm_payment_activate_promotion",
-            previous_status: "payment_submitted",
-            new_status: "active",
-            note:
-              body.note ??
-              `Verified ৳${money(body.verified_amount)} via ${methodName(sub.method)} (${sub.trx_id})`,
-          },
-          session,
-        );
-        const when =
-          starts.getTime() === now.getTime()
-            ? "is live now"
-            : `starts ${starts.toLocaleString("en-GB", { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" })}, after your current promotion`;
-        await notifySeller(
-          sub.seller_user_id,
-          "promotion_active",
-          `${promo.package_name} confirmed`,
-          `Payment confirmed — your promotion ${when} and runs for ${promo.duration_days} days.`,
-          session,
-        );
-      }
+  await withTx(async (tx) => {
+    result = {};
+    const now = new Date();
+    // Compare-and-set: only a payment still waiting for verification.
+    const changed = await tx.paymentSubmission.updateMany({
+      where: { id: subId, status: "pending_verification" },
+      data: {
+        status: "confirmed",
+        verified_amount: money(body.verified_amount),
+        verified_by: admin.id,
+        verified_at: now,
+        updated_at: now,
+        open_key: null,
+        ...(body.note ? { admin_note: body.note } : {}),
+      },
     });
-  } finally {
-    await session.endSession();
-  }
+    const sub = changed.count
+      ? paymentSubmissions.maybe(await tx.paymentSubmission.findUnique({ where: { id: subId } }))
+      : null;
+    if (!sub) throw new HttpError(409, "This payment is no longer waiting for verification.");
+    // Accepting less than the bill needs a written reason (kept in the audit log).
+    if (money(body.verified_amount) < money(sub.expected_amount) && !body.note) {
+      throw badRequest(
+        `Received less than the expected ৳${money(sub.expected_amount)}. Reject it, or add a note explaining why you accept it.`,
+      );
+    }
+    if (sub.type === "platform_fee") {
+      const paid = await tx.platformInvoice.updateMany({
+        where: { id: sub.invoice_id!, status: "submitted", payment_submission_id: sub._id },
+        data: {
+          status: "paid",
+          paid_amount: money(body.verified_amount),
+          paid_at: now,
+          verified_by: admin.id,
+          updated_at: now,
+        },
+      });
+      const inv = paid.count
+        ? await tx.platformInvoice.findUnique({
+            where: { id: sub.invoice_id! },
+            select: { id: true, billing_month: true },
+          })
+        : null;
+      if (!inv) throw new HttpError(409, "The invoice changed meanwhile — refresh and try again.");
+      await audit(
+        {
+          actor_id: admin.id,
+          store_id: sub.store_id,
+          target_type: "invoice",
+          target_id: inv.id,
+          action: "confirm_payment",
+          previous_status: "submitted",
+          new_status: "paid",
+          note:
+            body.note ??
+            `Verified ৳${money(body.verified_amount)} via ${methodName(sub.method)} (${sub.trx_id})`,
+        },
+        tx,
+      );
+      await notifySeller(
+        sub.seller_user_id,
+        "payment_confirmed",
+        "Platform fee payment confirmed",
+        `Your ${monthLabel(inv.billing_month)} platform fee is paid. Thank you!`,
+        tx,
+      );
+      await restoreIfSettled(sub.store_id, admin.id, tx);
+    } else {
+      const promo = promotionRows.maybe(
+        await tx.promotion.findUnique({ where: { id: sub.promotion_id! } }),
+      );
+      if (!promo || promo.status !== "payment_submitted")
+        throw new HttpError(409, "The promotion changed meanwhile — refresh and try again.");
+      const starts = await nextPromotionStart(promo.store_id, now, tx);
+      const expires = new Date(starts.getTime() + promo.duration_hours * 3600_000);
+      await tx.promotion.updateMany({
+        where: { id: promo._id, status: "payment_submitted" },
+        data: {
+          status: "active",
+          starts_at: starts,
+          expires_at: expires,
+          approved_by: admin.id,
+          approved_at: now,
+          updated_at: now,
+        },
+      });
+      result = { starts_at: starts.toISOString(), expires_at: expires.toISOString() };
+      await audit(
+        {
+          actor_id: admin.id,
+          store_id: sub.store_id,
+          target_type: "promotion",
+          target_id: promo._id,
+          action: "confirm_payment_activate_promotion",
+          previous_status: "payment_submitted",
+          new_status: "active",
+          note:
+            body.note ??
+            `Verified ৳${money(body.verified_amount)} via ${methodName(sub.method)} (${sub.trx_id})`,
+        },
+        tx,
+      );
+      const when =
+        starts.getTime() === now.getTime()
+          ? "is live now"
+          : `starts ${starts.toLocaleString("en-GB", { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" })}, after your current promotion`;
+      await notifySeller(
+        sub.seller_user_id,
+        "promotion_active",
+        `${promo.package_name} confirmed`,
+        `Payment confirmed — your promotion ${when} and runs for ${promo.duration_days} days.`,
+        tx,
+      );
+    }
+  });
   res.json({ ok: true, ...result });
 });
 
@@ -1167,85 +1175,80 @@ const rejectSchema = z.object({
 adminPaymentsRouter.post("/submissions/:id/reject", async (req, res) => {
   const admin = me(req);
   const body = parse(rejectSchema, req.body);
-  const session = getClient().startSession();
-  try {
-    await session.withTransaction(async () => {
-      const now = new Date();
-      const sub = await col.paymentSubmissions().findOneAndUpdate(
-        { _id: req.params["id"], status: "pending_verification" },
-        {
-          $set: {
-            status: "rejected",
-            rejection_reason: body.reason,
-            verified_by: admin.id,
-            verified_at: now,
-            updated_at: now,
-            ...(body.note ? { admin_note: body.note } : {}),
-          },
-          // Free the bill and the TrxID so a corrected payment can be submitted.
-          $unset: { open_key: "", trx_key: "" },
-        },
-        { session, returnDocument: "after" },
-      );
-      if (!sub) throw new HttpError(409, "This payment is no longer waiting for verification.");
-      if (sub.type === "platform_fee") {
-        await col
-          .invoices()
-          .updateOne(
-            { _id: sub.invoice_id!, status: "submitted" },
-            { $set: { status: "rejected", updated_at: now } },
-            { session },
-          );
-      } else {
-        await col
-          .promotions()
-          .updateOne(
-            { _id: sub.promotion_id!, status: "payment_submitted" },
-            { $set: { status: "payment_rejected", updated_at: now } },
-            { session },
-          );
-      }
-      await audit(
-        {
-          actor_id: admin.id,
-          store_id: sub.store_id,
-          target_type: "submission",
-          target_id: sub._id,
-          action: "reject_payment",
-          previous_status: "pending_verification",
-          new_status: "rejected",
-          note: body.reason + (body.note ? ` — ${body.note}` : ""),
-        },
-        session,
-      );
-      await notifySeller(
-        sub.seller_user_id,
-        "payment_rejected",
-        "Payment could not be verified",
-        `${submissionLabel(sub)}: ${body.reason}. Please check and submit the payment again.`,
-        session,
-      );
+  const subId = String(req.params["id"] ?? "");
+  await withTx(async (tx) => {
+    const now = new Date();
+    const changed = await tx.paymentSubmission.updateMany({
+      where: { id: subId, status: "pending_verification" },
+      data: {
+        status: "rejected",
+        rejection_reason: body.reason,
+        verified_by: admin.id,
+        verified_at: now,
+        updated_at: now,
+        ...(body.note ? { admin_note: body.note } : {}),
+        // Free the bill and the TrxID so a corrected payment can be submitted.
+        open_key: null,
+        trx_key: null,
+      },
     });
-  } finally {
-    await session.endSession();
-  }
+    const sub = changed.count
+      ? paymentSubmissions.maybe(await tx.paymentSubmission.findUnique({ where: { id: subId } }))
+      : null;
+    if (!sub) throw new HttpError(409, "This payment is no longer waiting for verification.");
+    if (sub.type === "platform_fee") {
+      await tx.platformInvoice.updateMany({
+        where: { id: sub.invoice_id!, status: "submitted" },
+        data: { status: "rejected", updated_at: now },
+      });
+    } else {
+      await tx.promotion.updateMany({
+        where: { id: sub.promotion_id!, status: "payment_submitted" },
+        data: { status: "payment_rejected", updated_at: now },
+      });
+    }
+    await audit(
+      {
+        actor_id: admin.id,
+        store_id: sub.store_id,
+        target_type: "submission",
+        target_id: sub._id,
+        action: "reject_payment",
+        previous_status: "pending_verification",
+        new_status: "rejected",
+        note: body.reason + (body.note ? ` — ${body.note}` : ""),
+      },
+      tx,
+    );
+    await notifySeller(
+      sub.seller_user_id,
+      "payment_rejected",
+      "Payment could not be verified",
+      `${submissionLabel(sub)}: ${body.reason}. Please check and submit the payment again.`,
+      tx,
+    );
+  });
   res.json({ ok: true });
 });
 
 adminPaymentsRouter.post("/submissions/:id/note", async (req, res) => {
   const { note } = parse(z.object({ note: z.string().trim().min(1).max(500) }), req.body);
-  const sub = await col
-    .paymentSubmissions()
-    .findOneAndUpdate(
-      { _id: req.params["id"] },
-      { $set: { admin_note: note, updated_at: new Date() } },
-    );
+  const id = String(req.params["id"] ?? "");
+  // The record as it was before the note (its status is unchanged by it).
+  const sub = await db().paymentSubmission.findUnique({
+    where: { id },
+    select: { id: true, store_id: true, status: true },
+  });
   if (!sub) throw notFound("Payment not found");
+  await db().paymentSubmission.update({
+    where: { id },
+    data: { admin_note: note, updated_at: new Date() },
+  });
   await audit({
     actor_id: me(req).id,
     store_id: sub.store_id,
     target_type: "submission",
-    target_id: sub._id,
+    target_id: sub.id,
     action: "add_note",
     previous_status: sub.status,
     new_status: sub.status,
@@ -1267,7 +1270,9 @@ const invoiceStatusSchema = z.object({
 adminPaymentsRouter.post("/invoices/:id/status", async (req, res) => {
   const admin = me(req);
   const body = parse(invoiceStatusSchema, req.body);
-  const inv = await col.invoices().findOne({ _id: req.params["id"] });
+  const inv = invoiceRows.maybe(
+    await db().platformInvoice.findUnique({ where: { id: String(req.params["id"] ?? "") } }),
+  );
   if (!inv) throw notFound("Invoice not found");
   if (inv.status === "not_due") throw badRequest("There is no fee to collect for this month.");
   if (inv.status === "submitted")
@@ -1299,11 +1304,11 @@ adminPaymentsRouter.post("/invoices/:id/status", async (req, res) => {
             verified_by: null,
             overdue: false,
           };
-  const r = await col
-    .invoices()
-    .updateOne({ _id: inv._id, status: inv.status }, { $set: { ...set, updated_at: now } });
-  if (!r.modifiedCount)
-    throw new HttpError(409, "The invoice changed meanwhile — refresh and try again.");
+  const r = await db().platformInvoice.updateMany({
+    where: { id: inv._id, status: inv.status },
+    data: { ...invoiceRows.patch(set), updated_at: now },
+  });
+  if (!r.count) throw new HttpError(409, "The invoice changed meanwhile — refresh and try again.");
   await audit({
     actor_id: admin.id,
     store_id: inv.store_id,
@@ -1338,20 +1343,19 @@ adminPaymentsRouter.post("/stores/:id/publication", async (req, res) => {
         : "Only an unpublished store can be re-published.",
     );
   const now = new Date();
-  await col.stores().updateOne(
-    { _id: store._id, status: from },
-    {
-      $set: {
-        status: to,
-        updated_at: now,
-        ...(to === "approved" ? { approved_at: now } : { featured_university_slug: null }),
-      },
-      $unset: { fee_suspension: "" },
+  await db().store.updateMany({
+    where: { id: store._id, status: from },
+    data: {
+      status: to,
+      updated_at: now,
+      fee_suspension: Prisma.DbNull,
+      ...(to === "approved" ? { approved_at: now } : { featured_university_slug: null }),
     },
-  );
-  await col
-    .sellers()
-    .updateOne({ _id: store.seller_id }, { $set: { status: to, updated_at: now } });
+  });
+  await db().seller.updateMany({
+    where: { id: store.seller_id },
+    data: { status: to, updated_at: now },
+  });
   await audit({
     actor_id: admin.id,
     store_id: store._id,
@@ -1408,13 +1412,12 @@ adminPaymentsRouter.put("/config", async (req, res) => {
   if (body.nagad_enabled && !body.nagad_number)
     throw badRequest("Add the Nagad number before enabling Nagad.");
   const before = await getConfig();
-  await col
-    .paymentConfig()
-    .updateOne(
-      { _id: CONFIG_ID },
-      { $set: { ...body, updated_by: admin.id, updated_at: new Date() } },
-      { upsert: true },
-    );
+  const fields = { ...body, updated_by: admin.id, updated_at: new Date() };
+  await db().paymentConfig.upsert({
+    where: { id: CONFIG_ID },
+    create: { id: CONFIG_ID, ...fields },
+    update: fields,
+  });
   const describe = (
     c: Pick<PaymentConfigDoc, "bkash_enabled" | "nagad_enabled" | "bkash_number" | "nagad_number">,
   ) =>

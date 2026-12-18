@@ -2,15 +2,14 @@
  * Admin-surface hardening: Better Auth's own admin endpoints are closed (in every
  * spelling), admin actions need a sign-in from the last 12 hours, and unknown
  * /api paths answer 404 instead of 401.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { readFileSync } from "node:fs";
 import { isBlockedAuthPath } from "./app";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
 describe("isBlockedAuthPath", () => {
@@ -42,29 +41,24 @@ describe("isBlockedAuthPath", () => {
   });
 });
 
-describe.skipIf(!MONGO)("admin surface", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("admin surface", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_test_adminsec_${Date.now()}`;
 
   beforeAll(async () => {
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("adminSecurity");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
-  const users = () => client.db(dbName).collection("user");
-  const sessions = () => client.db(dbName).collection("session");
+  const users = () => t.collection("user");
+  const sessions = () => t.collection("session");
 
   async function signUp(email: string) {
     const a = request.agent(app);
@@ -207,17 +201,14 @@ describe.skipIf(!MONGO)("admin surface", () => {
 
     const buyer = await signUp("buyer-sweep@diu.edu.bd");
     const seller = await signUp("seller-sweep@diu.edu.bd");
-    await client
-      .db(dbName)
-      .collection("stores")
-      .insertOne({
-        _id: "11111111-1111-4111-8111-111111111111" as never,
-        seller_id: seller.id,
-        name: "Sweep Store",
-        status: "approved",
-        university_slug: "diu",
-        created_at: new Date(),
-      });
+    await t.collection("stores").insertOne({
+      _id: "11111111-1111-4111-8111-111111111111" as never,
+      seller_id: seller.id,
+      name: "Sweep Store",
+      status: "approved",
+      university_slug: "diu",
+      created_at: new Date(),
+    });
     const anon = request(app);
     for (const [method, path] of endpoints) {
       const send = (agent: typeof anon) =>

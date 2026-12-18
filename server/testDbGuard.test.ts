@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { databaseTestFiles, testDbDecision } from "./testDbGuard";
 
-const URI_KEY = ["TEST", "MONGODB", "URI"].join("_");
+const URI_KEY = ["TEST", "DATABASE", "URL"].join("_");
 
 describe("test database guard", () => {
   it("checks the database whenever a URI is given", () => {
-    expect(testDbDecision({ [URI_KEY]: "mongodb://127.0.0.1/?replicaSet=rs0" })).toBe("check");
-    expect(testDbDecision({ [URI_KEY]: "mongodb://x", CI: "true" })).toBe("check");
+    expect(testDbDecision({ [URI_KEY]: "postgresql://postgres:x@127.0.0.1:5432/postgres" })).toBe(
+      "check",
+    );
+    expect(testDbDecision({ [URI_KEY]: "postgresql://x", CI: "true" })).toBe("check");
   });
 
   it("fails without a database in CI or when explicitly required", () => {

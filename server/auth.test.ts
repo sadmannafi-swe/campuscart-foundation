@@ -1,18 +1,16 @@
 /**
  * Better Auth, privacy and authorization tests against a real MongoDB.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Auth, privacy and authorization", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_auth_${Date.now()}`;
   const mails: Array<{ to: string; body: string }> = [];
   const realFetch = globalThis.fetch;
 
@@ -39,11 +37,8 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
       }
       return realFetch(url, init);
     });
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("auth");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     (await import("./lib/auth")).resetAuthForTests();
     app = (await import("./app")).createApp();
   });
@@ -57,11 +52,10 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
       "GMAIL_SENDER",
     ])
       delete process.env[k];
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
-  const users = () => client.db(dbName).collection("user");
+  const users = () => t.collection("user");
   const post = (a: ReturnType<typeof request.agent>, url: string, body: object = {}) =>
     a.post(url).set("origin", ORIGIN).send(body);
 
@@ -368,7 +362,7 @@ describe.skipIf(!MONGO)("Auth, privacy and authorization", () => {
     const r = await post(a, "/api/seller/account", body);
     expect(r.status).toBe(403);
     expect(r.body.error).toMatch(/Confirm your e-mail/);
-    expect(await client.db(dbName).collection("sellers").countDocuments()).toBe(0);
+    expect(await t.collection("sellers").countDocuments()).toBe(0);
     await users().updateOne({ email: "newseller@diu.edu.bd" }, { $set: { emailVerified: true } });
     expect((await post(a, "/api/seller/account", body)).status).toBe(201);
   });

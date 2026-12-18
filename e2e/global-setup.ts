@@ -1,16 +1,43 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { request, type APIRequestContext } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import pg from "pg";
 import {
   ACCOUNTS,
   BASE,
   CLOUD_NAME,
+  DATABASE_URL,
   DB_NAME,
-  MONGO_URI,
+  MAINTENANCE_URL,
   PASSWORD,
   PRODUCT,
   STORE,
-  assertLocalMongo,
+  assertLocalDatabase,
+  e2eDb,
 } from "./env";
+
+/** Drop and re-create the throwaway e2e database, then apply the schema migrations. */
+async function freshDatabase(): Promise<void> {
+  assertLocalDatabase(DATABASE_URL);
+  assertLocalDatabase(MAINTENANCE_URL);
+  if (!/^campuscart_e2e$/.test(DB_NAME)) throw new Error("Unexpected e2e database name");
+  const admin = new pg.Client({ connectionString: MAINTENANCE_URL });
+  await admin.connect();
+  try {
+    // Only ever the throwaway e2e database on this machine.
+    await admin.query(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`);
+    await admin.query(`CREATE DATABASE "${DB_NAME}"`);
+  } finally {
+    await admin.end();
+  }
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  execFileSync(path.join(root, "node_modules/.bin/prisma"), ["migrate", "deploy"], {
+    cwd: root,
+    env: { ...process.env, DATABASE_URL, DIRECT_URL: DATABASE_URL },
+    stdio: "ignore",
+  });
+}
 
 /**
  * Starts every run from an empty local database, then creates through the real API:
@@ -18,19 +45,14 @@ import {
  * approval. The buyer signs up in the browser test itself.
  */
 export default async function globalSetup(): Promise<void> {
-  assertLocalMongo(MONGO_URI);
-  const client = new MongoClient(MONGO_URI);
-  await client.connect();
+  await freshDatabase();
+  const client = await e2eDb();
   try {
-    const db = client.db(DB_NAME);
-    // Only ever the throwaway e2e database on this machine.
-    await db.dropDatabase();
-
     const admin = await signUp(ACCOUNTS.admin);
     // ADMIN_EMAILS accounts must also have a verified e-mail before the console opens.
-    await db
-      .collection("user")
-      .updateOne({ email: ACCOUNTS.admin.email }, { $set: { emailVerified: true } });
+    await client.query(`UPDATE "user" SET "emailVerified" = true WHERE email = $1`, [
+      ACCOUNTS.admin.email,
+    ]);
 
     const seller = await signUp(ACCOUNTS.seller);
     const sellerId = await userId(seller);
@@ -61,7 +83,7 @@ export default async function globalSetup(): Promise<void> {
 
     await Promise.all([admin, seller, pending].map((r) => r.dispose()));
   } finally {
-    await client.close();
+    await client.end();
   }
 }
 

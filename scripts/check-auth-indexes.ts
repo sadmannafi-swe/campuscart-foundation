@@ -1,50 +1,52 @@
 /**
- * READ-ONLY check of the Better Auth collections: are the lookup indexes there, and are
- * any must-be-unique values duplicated? Prints counts only (never e-mails, tokens or ids)
- * and never writes: it runs listIndexes and aggregations only.
+ * READ-ONLY check of the Better Auth tables on PostgreSQL: are the lookup indexes there,
+ * and are any must-be-unique values duplicated? Prints counts only (never e-mails, tokens
+ * or ids) and never writes: it reads the catalog and runs counting queries.
  *
- *   npm run check:auth-indexes            # uses MONGODB_URI / MONGODB_DB from .env.local
+ *   npm run check:auth-indexes            # uses DATABASE_URL from .env.local
+ *   npm run check:auth-indexes:mongo      # the MongoDB source / rollback database
  *
  * Exit code 0 = everything as expected, 1 = something needs attention, 2 = not configured.
  */
-import { MongoClient } from "mongodb";
+import pg from "pg";
 import { auditAuthIndexes } from "../server/lib/authIndexAudit";
+import { databaseHostOf, databaseNameOf } from "../server/lib/prisma";
 
-const uri = process.env["MONGODB_URI"];
-if (!uri) {
-  console.error("MONGODB_URI is not set (put it in .env.local; never paste it into a chat).");
+const url = process.env["DATABASE_URL"]?.trim();
+if (!url) {
+  console.error("DATABASE_URL is not set (put it in .env.local; never paste it into a chat).");
   process.exit(2);
 }
-const dbName = process.env["MONGODB_DB"] || "campuscart";
 
-const client = new MongoClient(uri, {
-  appName: "campuscart-auth-index-check",
-  readPreference: "secondaryPreferred",
-  serverSelectionTimeoutMS: 10_000,
+const client = new pg.Client({
+  connectionString: url,
+  application_name: "campuscart-auth-index-check",
 });
 try {
   await client.connect();
-  const audit = await auditAuthIndexes(client.db(dbName));
-  console.log(`Database: ${dbName}\n\nIndexes:`);
+  // Belt and braces: this session cannot write even by mistake.
+  await client.query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
+  const audit = await auditAuthIndexes(client);
+  console.log(`Database: ${databaseNameOf(url)} on ${databaseHostOf(url)}\n\nIndexes:`);
   for (const i of audit.indexes) {
     const state = !i.present ? "MISSING" : i.ok ? "ok" : "present but NOT unique";
     console.log(
-      `  ${i.ok ? "✓" : "✗"} ${i.collection} ${JSON.stringify(i.key)} — ${state} (${i.owner})`,
+      `  ${i.ok ? "✓" : "✗"} ${i.table} (${i.columns.join(", ")}) — ${state} (${i.owner})`,
     );
   }
   console.log("\nDuplicates (must be 0):");
   for (const d of audit.duplicates)
     console.log(
-      `  ${d.duplicateValues === 0 ? "✓" : "✗"} ${d.name}: ${d.duplicateValues} duplicated value(s), ${d.affectedDocuments} document(s)`,
+      `  ${d.duplicateValues === 0 ? "✓" : "✗"} ${d.name}: ${d.duplicateValues} duplicated value(s), ${d.affectedRows} row(s)`,
     );
   const problems =
     audit.indexes.some((i) => !i.ok) || audit.duplicates.some((d) => d.duplicateValues > 0);
   console.log(
     problems
-      ? "\nSomething needs attention. Better Auth creates its indexes on first use; a missing unique index usually means duplicates exist."
+      ? "\nSomething needs attention. Indexes come from the Prisma migrations: run `npx prisma migrate status`."
       : "\nAll good.",
   );
   process.exitCode = problems ? 1 : 0;
 } finally {
-  await client.close();
+  await client.end();
 }

@@ -3,7 +3,6 @@ import { hasBuyerProfile } from "../lib/staff";
 import { z } from "zod";
 import { isHiddenProduct, NOT_HIDDEN } from "../lib/productVisibility";
 import { normalizeOrderStatus, type Order } from "../../shared/types";
-import type { ClientSession } from "mongodb";
 import { variantLabel, variantPrice } from "../../shared/variants";
 import {
   cashoutQuote,
@@ -16,13 +15,26 @@ import {
   type Wallet,
 } from "../../shared/sellerPayments";
 import {
-  col,
-  getClient,
+  db,
+  dbOr,
+  emailOutbox,
+  isUniqueViolation,
+  ORDER_INCLUDE,
+  orders as orderRows,
+  paymentStatusNot,
+  Prisma,
+  PRODUCT_INCLUDE,
+  products as productRows,
+  reviews,
+  sellers,
+  stores as storeRows,
   toApi,
+  withTx,
   type OrderDoc,
   type OrderItemDoc,
   type ProductDoc,
   type StoreDoc,
+  type Tx,
 } from "../lib/db";
 import {
   badRequest,
@@ -125,14 +137,17 @@ ordersRouter.post("/orders/payment-options", async (req, res) => {
     z.object({ product_ids: z.array(z.string().uuid()).min(1).max(50) }),
     req.body,
   );
-  const products = await col
-    .products()
-    .find({ _id: { $in: product_ids }, is_active: true, ...NOT_HIDDEN })
-    .toArray();
-  const stores = await col
-    .stores()
-    .find({ _id: { $in: [...new Set(products.map((p) => p.store_id))] }, status: "approved" })
-    .toArray();
+  const products = productRows.docs(
+    await db().product.findMany({
+      where: { id: { in: product_ids }, is_active: true, AND: [NOT_HIDDEN] },
+      include: PRODUCT_INCLUDE,
+    }),
+  );
+  const stores = storeRows.docs(
+    await db().store.findMany({
+      where: { id: { in: [...new Set(products.map((p) => p.store_id))] }, status: "approved" },
+    }),
+  );
   const out: StorePaymentOptions[] = stores.map((st) => ({
     store_id: st._id,
     store_name: st.name,
@@ -182,19 +197,23 @@ ordersRouter.post("/orders", async (req, res) => {
       true,
     );
 
-  const session = getClient().startSession();
   const created: OrderDoc[] = [];
   try {
-    await session.withTransaction(async () => {
+    // One transaction (retried on a write conflict): every order, stock reservation,
+    // notification and e-mail job is saved, or none is.
+    await withTx(async (tx) => {
       created.length = 0;
-      const products = await col
-        .products()
-        .find({ _id: { $in: productIds } }, { session })
-        .toArray();
-      const stores = await col
-        .stores()
-        .find({ _id: { $in: [...new Set(products.map((p) => p.store_id))] } }, { session })
-        .toArray();
+      const products = productRows.docs(
+        await tx.product.findMany({
+          where: { id: { in: productIds } },
+          include: PRODUCT_INCLUDE,
+        }),
+      );
+      const stores = storeRows.docs(
+        await tx.store.findMany({
+          where: { id: { in: [...new Set(products.map((p) => p.store_id))] } },
+        }),
+      );
       const storeById = new Map(stores.map((s) => [s._id, s]));
       if (
         products.length !== productIds.length ||
@@ -287,15 +306,13 @@ ordersRouter.post("/orders", async (req, res) => {
           if (!line.variant_id) throw badRequest(`Choose an option for ${p.name}`);
           if (!v) throw badRequest(`The option you chose for ${p.name} is no longer available`);
           const label = variantLabel(p.variant_options ?? [], v.options);
-          const r = await col.products().updateOne(
-            {
-              _id: p._id,
-              variants: { $elemMatch: { id: v.id, stock: { $gte: line.quantity } } },
-            },
-            { $inc: { "variants.$.stock": -line.quantity } },
-            { session },
-          );
-          if (r.modifiedCount !== 1) {
+          // Conditional decrement in one statement: it never takes stock below zero, and a
+          // concurrent order on the same variant makes one of the two retry (write conflict).
+          const r = await tx.productVariant.updateMany({
+            where: { product_id: p._id, id: v.id, stock: { gte: line.quantity } },
+            data: { stock: { decrement: line.quantity } },
+          });
+          if (r.count !== 1) {
             throw badRequest(
               v.stock > 0
                 ? `Only ${v.stock} left of ${p.name} (${label})`
@@ -320,14 +337,13 @@ ordersRouter.post("/orders", async (req, res) => {
         });
       }
       // A variant product whose last unit just sold shows as out of stock.
-      await col.products().updateMany(
-        {
-          _id: { $in: products.filter((p) => (p.variants ?? []).length > 0).map((p) => p._id) },
-          variants: { $not: { $elemMatch: { stock: { $gt: 0 } } } },
+      await tx.product.updateMany({
+        where: {
+          id: { in: products.filter((p) => (p.variants ?? []).length > 0).map((p) => p._id) },
+          variants: { none: { stock: { gt: 0 } } },
         },
-        { $set: { in_stock: false } },
-        { session },
-      );
+        data: { in_stock: false },
+      });
 
       const now = new Date();
       for (const store of stores) {
@@ -407,14 +423,16 @@ ordersRouter.post("/orders", async (req, res) => {
           created_at: now,
           updated_at: now,
         };
-        await col.orders().insertOne(order, { session });
-        await notifyNewOrder(order, session);
+        await tx.order.create({ data: orderRows.data(order) });
+        await notifyNewOrder(order, tx);
 
-        const seller = await col.sellers().findOne({ _id: store.seller_id }, { session });
+        const seller = sellers.maybe(
+          await tx.seller.findUnique({ where: { id: store.seller_id } }),
+        );
         const to = (seller?.notification_email || seller?.email || "").trim();
         if (seller?.order_email_enabled && to) {
-          await col.emailOutbox().insertOne(
-            {
+          await tx.emailJob.create({
+            data: emailOutbox.data({
               _id: newId(),
               kind: "seller_new_order",
               order_id: order._id,
@@ -425,19 +443,16 @@ ordersRouter.post("/orders", async (req, res) => {
               locked_at: null,
               sent_at: null,
               created_at: now,
-            },
-            { session },
-          );
+            }),
+          });
         }
         created.push(order);
       }
     });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000)
+    if (isUniqueViolation(err, "payment_trx_key"))
       throw new HttpError(409, "This TrxID has already been used for another order");
     throw err;
-  } finally {
-    await session.endSession();
   }
 
   // E-mail sellers right away; anything that fails stays queued for the cron retry.
@@ -452,46 +467,52 @@ ordersRouter.post("/orders", async (req, res) => {
 });
 
 /** Give a cancelled order's variant units back to stock (variants deleted since are skipped). */
-export async function restockOrder(order: OrderDoc, session?: ClientSession) {
+export async function restockOrder(order: OrderDoc, tx?: Tx) {
+  const p = dbOr(tx);
   for (const item of order.items) {
     if (!item.product_id || !item.variant_id) continue;
-    await col
-      .products()
-      .updateOne(
-        { _id: item.product_id, "variants.id": item.variant_id },
-        { $inc: { "variants.$.stock": item.quantity }, $set: { in_stock: true } },
-        session ? { session } : {},
-      );
+    const r = await p.productVariant.updateMany({
+      where: { product_id: item.product_id, id: item.variant_id },
+      data: { stock: { increment: item.quantity } },
+    });
+    if (r.count)
+      await p.product.updateMany({ where: { id: item.product_id }, data: { in_stock: true } });
   }
 }
 
 ordersRouter.get("/orders", async (req, res) => {
-  const orders = await col
-    .orders()
-    .find({ buyer_id: me(req).id })
-    .sort({ created_at: -1 })
-    .limit(200)
-    .toArray();
+  const orders = orderRows.docs(
+    await db().order.findMany({
+      where: { buyer_id: me(req).id },
+      include: ORDER_INCLUDE,
+      orderBy: { created_at: "desc" },
+      take: 200,
+    }),
+  );
   res.json(orders.map(orderToApi));
 });
 
 ordersRouter.post("/orders/:id/cancel", async (req, res) => {
-  const order = await col.orders().findOneAndUpdate(
-    {
-      _id: req.params["id"],
+  const id = String(req.params["id"] ?? "");
+  // Compare-and-set: only a confirmed order whose payment the seller hasn't confirmed.
+  // Once the seller has confirmed receiving the money, cancelling is the seller's call
+  // (they arrange the refund).
+  const changed = await db().order.updateMany({
+    where: {
+      id,
       buyer_id: me(req).id,
       status: "confirmed",
-      // Once the seller has confirmed receiving the money, cancelling is the
-      // seller's call (they arrange the refund).
-      "payment.status": { $ne: "verified" },
+      AND: [paymentStatusNot("verified")],
     },
-    { $set: { status: "cancelled", updated_at: new Date() } },
-    { returnDocument: "after" },
-  );
+    data: { status: "cancelled", updated_at: new Date() },
+  });
+  const order = changed.count
+    ? orderRows.maybe(await db().order.findUnique({ where: { id }, include: ORDER_INCLUDE }))
+    : null;
   if (!order) {
-    const existing = await col
-      .orders()
-      .findOne({ _id: String(req.params["id"] ?? ""), buyer_id: me(req).id });
+    const existing = orderRows.maybe(
+      await db().order.findFirst({ where: { id, buyer_id: me(req).id }, include: ORDER_INCLUDE }),
+    );
     if (existing?.status === "confirmed" && existing.payment?.status === "verified") {
       throw new HttpError(
         409,
@@ -522,7 +543,12 @@ ordersRouter.post("/orders/:id/same-day", async (req, res) => {
     }),
     req.body,
   );
-  const order = await col.orders().findOne({ _id: String(req.params["id"] ?? "") });
+  const order = orderRows.maybe(
+    await db().order.findUnique({
+      where: { id: String(req.params["id"] ?? "") },
+      include: ORDER_INCLUDE,
+    }),
+  );
   const role =
     order?.buyer_id === u.id ? "buyer" : order?.seller_user_id === u.id ? "seller" : null;
   if (!order || !role) throw new HttpError(404, "Order not found");
@@ -560,15 +586,21 @@ ordersRouter.post("/orders/:id/same-day", async (req, res) => {
     };
   }
   // Only changes the arrangement it read: two answers at once can't both win.
-  const updated = await col.orders().findOneAndUpdate(
-    {
-      _id: order._id,
+  const changed = await db().order.updateMany({
+    where: {
+      id: order._id,
       status: "confirmed",
-      ...(current ? { "same_day.status": current.status } : { same_day: { $exists: false } }),
+      ...(current
+        ? { same_day: { path: ["status"], equals: current.status } }
+        : { same_day: { equals: Prisma.DbNull } }),
     },
-    { $set: { same_day: next, updated_at: now } },
-    { returnDocument: "after" },
-  );
+    data: { same_day: orderRows.patch({ same_day: next }).same_day!, updated_at: now },
+  });
+  const updated = changed.count
+    ? orderRows.maybe(
+        await db().order.findUnique({ where: { id: order._id }, include: ORDER_INCLUDE }),
+      )
+    : null;
   if (!updated) throw new HttpError(409, "The order changed meanwhile. Reload and try again.");
   await notifySameDay(updated, other, body.action);
   res.json(orderToApi(updated));
@@ -589,26 +621,31 @@ const reviewSchema = z.object({
 ordersRouter.post("/reviews", async (req, res) => {
   const buyer = me(req);
   const body = parse(reviewSchema, req.body);
-  const order = await col
-    .orders()
-    .findOne({ _id: body.order_id, buyer_id: buyer.id, status: "delivered" });
+  const order = orderRows.maybe(
+    await db().order.findFirst({
+      where: { id: body.order_id, buyer_id: buyer.id, status: "delivered" },
+      include: ORDER_INCLUDE,
+    }),
+  );
   if (!order) throw badRequest("Only your delivered purchases can be reviewed");
   if (!order.items.some((i) => i.product_id === body.product_id))
     throw badRequest("This product is not part of your order");
   const id = newId();
   try {
-    await col.reviews().insertOne({
-      _id: id,
-      order_id: body.order_id,
-      product_id: body.product_id,
-      buyer_id: buyer.id,
-      author_name: buyer.name?.trim() || "CampusCart buyer",
-      rating: body.rating,
-      comment: body.comment,
-      created_at: new Date(),
+    await db().review.create({
+      data: reviews.data({
+        _id: id,
+        order_id: body.order_id,
+        product_id: body.product_id,
+        buyer_id: buyer.id,
+        author_name: buyer.name?.trim() || "CampusCart buyer",
+        rating: body.rating,
+        comment: body.comment,
+        created_at: new Date(),
+      }),
     });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) {
+    if (isUniqueViolation(err)) {
       throw new HttpError(409, "You have already reviewed this product for this order");
     }
     throw err;

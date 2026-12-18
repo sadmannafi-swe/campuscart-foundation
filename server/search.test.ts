@@ -2,12 +2,12 @@
  * Relevance search (server/lib/search.ts, shared/search.ts): partial words, typos, other
  * spellings and words in any order find listings, exact matches rank first, and the
  * live visibility rules, filters, sorts and paging still apply.
- * The API parts run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0.
+ * The API parts run with TEST_DATABASE_URL (a local PostgreSQL server).
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import type { CatalogPage, PreOwnedListing, ScopedSearchResult } from "../shared/types";
 import { parseSearch } from "../shared/search";
 import type { PreOwnedDoc, ProductDoc, StoreDoc } from "./lib/db";
@@ -24,8 +24,6 @@ import { openCampusForTests } from "./testCampuses";
 
 // Separation tests use a second campus (NSU), which is closed at launch.
 openCampusForTests("nsu");
-
-const MONGO = process.env["TEST_MONGODB_URI"];
 
 /** The listings the brief names, a few look-alikes and some unrelated ones. */
 const NAMES = {
@@ -298,11 +296,10 @@ describe("the search index cache", () => {
   });
 });
 
-describe.skipIf(!MONGO)("search API against MongoDB", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("search API against PostgreSQL", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_search_${Date.now()}`;
   const NOW = Date.now();
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000);
 
@@ -430,15 +427,12 @@ describe.skipIf(!MONGO)("search API against MongoDB", () => {
   };
 
   beforeAll(async () => {
-    process.env["MONGODB_URI"] ??= MONGO;
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("search");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
-    await db.col
+    await t.col
       .stores()
       .insertMany([
         store(S.tech, { name: "Tech Corner" }),
@@ -446,13 +440,12 @@ describe.skipIf(!MONGO)("search API against MongoDB", () => {
         store(S.pending, { name: "Pending Shop", status: "pending", approved_at: null }),
         store(S.north, { name: "North Store", university_slug: "nsu" }),
       ]);
-    await db.col.products().insertMany([...Object.values(P), ...unseen]);
-    await db.col.preowned().insertMany(Object.values(U));
+    await t.col.products().insertMany([...Object.values(P), ...unseen]);
+    await t.col.preowned().insertMany(Object.values(U));
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const catalog = async (params: Record<string, string>, university = "diu") => {

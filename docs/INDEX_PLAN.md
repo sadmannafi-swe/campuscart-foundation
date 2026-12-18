@@ -1,5 +1,9 @@
 # CampusCart index plan (Phase 3H)
 
+> This plan describes the **MongoDB** indexes (production until the PostgreSQL cutover). The
+> PostgreSQL indexes are defined in `prisma/schema.prisma` / `prisma/migrations/`; the MongoDB
+> audit script is now `scripts/check-auth-indexes-mongo.ts`.
+
 **Status: proposal only.** Nothing here has been applied to production, and
 `INDEX_SPECS` in `server/lib/db.ts` is unchanged. Every index below needs the
 owner's approval before it is added there, because `ensureIndexes()` creates new

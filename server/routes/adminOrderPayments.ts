@@ -7,7 +7,16 @@ import {
   type AdminPaymentVerificationList,
 } from "../../shared/paymentVerification";
 import { logAdmin } from "../lib/adminAudit";
-import { col, type OrderDoc, type PaymentHistoryDoc } from "../lib/db";
+import type { Prisma } from "../generated/prisma/client";
+import {
+  db,
+  ORDER_INCLUDE,
+  orders as orderRows,
+  paymentStatusIs,
+  type OrderDoc,
+  type PaymentHistoryDoc,
+} from "../lib/db";
+import { escapeLike } from "../lib/modules";
 import { badRequest, me, notFound, parse, requireAdmin, uuid } from "../lib/http";
 import {
   ONLINE_PAYMENT,
@@ -44,31 +53,39 @@ adminOrderPaymentsRouter.get("/", async (req, res) => {
     }),
     req.query,
   );
-  const filter: Record<string, unknown> = { ...ONLINE_PAYMENT, "payment.status": q.status };
+  const and: Prisma.OrderWhereInput[] = [ONLINE_PAYMENT, paymentStatusIs(q.status)];
   if (q.q) {
     const term = q.q.replace(/^#/, "");
-    const rx = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    const stores = await col
-      .stores()
-      .find({ name: rx }, { projection: { _id: 1 } })
-      .limit(50)
-      .toArray();
-    filter["$or"] = [
-      { _id: new RegExp(`^${term.replace(/[^0-9a-f-]/gi, "")}`, "i") },
-      { "payment.trx_id": rx },
-      { customer_name: rx },
-      { customer_phone: rx },
-      { store_id: { $in: stores.map((s) => s._id) } },
-    ];
+    const like = { contains: escapeLike(term), mode: "insensitive" as const };
+    const [stores, trx] = await Promise.all([
+      db().store.findMany({ where: { name: like }, select: { id: true }, take: 50 }),
+      // TrxIDs live in the payment JSON: matched case-insensitively like the other fields.
+      db().$queryRaw<{ id: string }[]>`
+        SELECT id FROM orders
+        WHERE payment->>'trx_id' ILIKE ${`%${escapeLike(term)}%`}
+        LIMIT 300`,
+    ]);
+    const idPrefix = term.replace(/[^0-9a-f-]/gi, "").toLowerCase();
+    and.push({
+      OR: [
+        { id: { startsWith: idPrefix } },
+        { id: { in: trx.map((t) => t.id) } },
+        { customer_name: like },
+        { customer_phone: like },
+        { store_id: { in: stores.map((s) => s.id) } },
+      ],
+    });
   }
   const [counts, orders] = await Promise.all([
     verificationCounts({}),
-    col
-      .orders()
-      .find(filter as never)
-      .sort({ created_at: -1 })
-      .limit(300)
-      .toArray(),
+    db()
+      .order.findMany({
+        where: { AND: and },
+        include: ORDER_INCLUDE,
+        orderBy: { created_at: "desc" },
+        take: 300,
+      })
+      .then(orderRows.docs),
   ]);
   const [stores, names] = await Promise.all([
     storeNames(orders.map((o) => o.store_id)),
@@ -89,7 +106,12 @@ adminOrderPaymentsRouter.get("/", async (req, res) => {
 async function loadOrder(raw: string | undefined): Promise<OrderDoc> {
   const id = uuid.safeParse(raw);
   if (!id.success) throw notFound("Payment not found");
-  const order = await col.orders().findOne({ _id: id.data, ...ONLINE_PAYMENT });
+  const order = orderRows.maybe(
+    await db().order.findFirst({
+      where: { AND: [{ id: id.data }, ONLINE_PAYMENT] },
+      include: ORDER_INCLUDE,
+    }),
+  );
   if (!order) throw notFound("Payment not found");
   return order;
 }
@@ -127,11 +149,19 @@ adminOrderPaymentsRouter.post("/:id/review", async (req, res) => {
     at: new Date(),
   };
   // Only the history grows: status, amounts and the rest of the order are untouched.
-  const updated = await col
-    .orders()
-    .findOneAndUpdate({ _id: order._id }, { $push: { "payment.history": entry } } as never, {
-      returnDocument: "after",
-    });
+  const changed = await db().$executeRaw`
+    UPDATE orders
+    SET payment = payment || jsonb_build_object(
+          'history',
+          COALESCE(payment->'history', '[]'::jsonb) || jsonb_build_array(${JSON.stringify(entry)}::jsonb)
+        )
+    WHERE id = ${order._id} AND payment IS NOT NULL`;
+  const updated =
+    changed === 1
+      ? orderRows.maybe(
+          await db().order.findUnique({ where: { id: order._id }, include: ORDER_INCLUDE }),
+        )
+      : null;
   if (!updated) throw notFound("Payment not found");
   await logAdmin(req, "order_payment_review", "order", order._id, note);
   res.json(await detail(updated));

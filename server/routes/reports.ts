@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { OTHER_REASON_MIN, REPORT_REASONS, REPORT_TARGETS } from "../../shared/types";
-import { col } from "../lib/db";
+import { db, isUniqueViolation } from "../lib/db";
 import { badRequest, HttpError, me, newId, notFound, parse, requireUser } from "../lib/http";
 import { getTarget } from "../lib/targets";
 
@@ -30,19 +30,21 @@ reportsRouter.post("/reports", requireUser, async (req, res) => {
     throw notFound("This item is no longer available");
   if (target.owner_id === u.id) throw badRequest("You can't report your own post");
   try {
-    await col.reports().insertOne({
-      _id: newId(),
-      target_type: body.target_type,
-      target_id: body.target_id,
-      reporter_id: u.id,
-      reason: body.reason,
-      details: body.details,
-      status: "open",
-      reviewed_at: null,
-      created_at: new Date(),
+    await db().report.create({
+      data: {
+        id: newId(),
+        target_type: body.target_type,
+        target_id: body.target_id,
+        reporter_id: u.id,
+        reason: body.reason,
+        details: body.details,
+        status: "open",
+        reviewed_at: null,
+        created_at: new Date(),
+      },
     });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000)
+    if (isUniqueViolation(err))
       throw new HttpError(409, "You've already reported this. Our team will review it.");
     throw err;
   }

@@ -15,26 +15,22 @@
  * Kept unchanged: completed orders (the seller's sales and fee records) and chat
  * messages (the other person's conversation too).
  */
-import { ObjectId } from "mongodb";
-import { col, getDb } from "./db";
+import { db } from "./db";
 
 export const DELETED_USER_NAME = "Deleted user";
 
 export async function accountDeletionBlocker(userId: string): Promise<string | null> {
-  const _id = ObjectId.isValid(userId) ? new ObjectId(userId) : userId;
-  const user = await col.users().findOne({ _id } as never, { projection: { role: 1 } });
-  if (user?.["role"] === "admin")
+  const user = await db().user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (user?.role === "admin")
     return "Admin accounts can't be deleted here. Resign from your Admin role first (Admin console → Administrative Roles).";
-  if (user?.["role"] === "moderator")
+  if (user?.role === "moderator")
     return "Moderator accounts can't be deleted here. Resign from your Moderator role first.";
-  if (await col.sellers().findOne({ user_id: userId }, { projection: { _id: 1 } }))
+  if (await db().seller.findFirst({ where: { user_id: userId }, select: { id: true } }))
     return "This account has a seller store. Contact CampusCart support to close the store before deleting your account.";
-  const open = await col
-    .orders()
-    .findOne(
-      { buyer_id: userId, status: { $nin: ["delivered", "cancelled"] } },
-      { projection: { _id: 1 } },
-    );
+  const open = await db().order.findFirst({
+    where: { buyer_id: userId, status: { notIn: ["delivered", "cancelled"] } },
+    select: { id: true },
+  });
   if (open)
     return "You have orders in progress. You can delete your account once they're delivered or cancelled.";
   return null;
@@ -44,28 +40,26 @@ export async function accountDeletionBlocker(userId: string): Promise<string | n
 export async function scrubUserData(userId: string, email: string): Promise<void> {
   // One tag per deleted account keeps the reports' unique (reporter, target) index valid.
   const reporterTag = `deleted-${crypto.randomUUID()}`;
-  await Promise.all([
-    col.notifications().deleteMany({ user_id: userId }),
-    col.storeFollows().deleteMany({ user_id: userId }),
-    col.preowned().deleteMany({ owner_id: userId }),
-    col.bloodRequests().deleteMany({ owner_id: userId }),
-    col.donors().deleteMany({ owner_id: userId }),
-    col.basha().deleteMany({ owner_id: userId }),
-    col.reviews().updateMany({ buyer_id: userId }, { $set: { author_name: "" } }),
-    col
-      .conversations()
-      .updateMany({ buyer_id: userId }, { $set: { buyer_name: DELETED_USER_NAME } }),
-    col.reports().updateMany({ reporter_id: userId }, { $set: { reporter_id: reporterTag } }),
+  const p = db();
+  await p.$transaction([
+    p.notification.deleteMany({ where: { user_id: userId } }),
+    p.storeFollow.deleteMany({ where: { user_id: userId } }),
+    p.preOwnedListing.deleteMany({ where: { owner_id: userId } }),
+    p.bloodRequest.deleteMany({ where: { owner_id: userId } }),
+    p.donorProfile.deleteMany({ where: { owner_id: userId } }),
+    p.bashaListing.deleteMany({ where: { owner_id: userId } }),
+    p.review.updateMany({ where: { buyer_id: userId }, data: { author_name: "" } }),
+    p.conversation.updateMany({
+      where: { buyer_id: userId },
+      data: { buyer_name: DELETED_USER_NAME },
+    }),
+    p.report.updateMany({ where: { reporter_id: userId }, data: { reporter_id: reporterTag } }),
     // Complaints stay for the admins (they concern a seller), but no longer point at the
     // account. The open-complaint lock embeds the user id, so it goes too.
-    col
-      .complaints()
-      .updateMany(
-        { reporter_id: userId },
-        { $set: { reporter_id: reporterTag }, $unset: { open_key: "" } },
-      ),
-    getDb()
-      .collection("auth_attempts")
-      .deleteOne({ _id: email.trim().toLowerCase() } as never),
+    p.complaint.updateMany({
+      where: { reporter_id: userId },
+      data: { reporter_id: reporterTag, open_key: null },
+    }),
+    p.authAttempt.deleteMany({ where: { id: email.trim().toLowerCase() } }),
   ]);
 }

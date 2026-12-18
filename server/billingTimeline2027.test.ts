@@ -7,14 +7,13 @@
  * - On 1 March 2027 each eligible store gets exactly one February invoice, payable
  *   1–10 March; the usual overdue and suspension rules apply from 11 March.
  * - Featured promotions are sold as usual in January and February.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { randomUUID } from "node:crypto";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CRON_SECRET = "cron-secret-for-tests-123";
 
@@ -22,26 +21,22 @@ const CRON_SECRET = "cron-secret-for-tests-123";
 const dhaka = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(Date.UTC(y, m - 1, d, h - 6, min));
 
-describe.skipIf(!MONGO)(
+describe.skipIf(!TEST_DB)(
   "2027 billing timeline: free January, February calculated, paid in March",
   () => {
-    let client: MongoClient;
+    let t: TestDatabase;
     let app: import("express").Express;
     let db: typeof import("./lib/db");
     let billing: typeof import("./lib/billing");
     let types: typeof import("../shared/types");
-    const dbName = `cc_timeline_${Date.now()}`;
 
     beforeAll(async () => {
       process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
       process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
       process.env["CRON_SECRET"] = CRON_SECRET;
       delete process.env["GMAIL_CLIENT_ID"];
-      process.env["MONGODB_URI"] ??= MONGO;
-      client = new MongoClient(MONGO!);
-      await client.connect();
+      t = await openTestDatabase("billingTimeline2027");
       db = await import("./lib/db");
-      db.setDbForTests(client, dbName);
       billing = await import("./lib/billing");
       types = await import("../shared/types");
       const { createApp } = await import("./app");
@@ -50,8 +45,7 @@ describe.skipIf(!MONGO)(
 
     afterAll(async () => {
       vi.useRealTimers();
-      await client.db(dbName).dropDatabase();
-      await client.close();
+      await t.drop();
     });
 
     type Agent = ReturnType<typeof request.agent>;
@@ -116,8 +110,8 @@ describe.skipIf(!MONGO)(
       when: Date,
       extra: { refunded_amount?: number; shipping_fee?: number } = {},
     ) {
-      const store = (await db.col.stores().findOne({ _id: storeId }))!;
-      await db.col.orders().insertOne({
+      const store = (await t.col.stores().findOne({ _id: storeId }))!;
+      await t.col.orders().insertOne({
         _id: randomUUID(),
         buyer_id: "buyer",
         store_id: storeId,
@@ -155,9 +149,9 @@ describe.skipIf(!MONGO)(
         amount: 1, // ignored by the server
         confirmed: true,
       });
-    const invoices = () => db.col.invoices().find({}).toArray();
-    const feeNotes = () => db.col.notifications().countDocuments({ kind: "platform_fee" });
-    const storeStatus = async (id: string) => (await db.col.stores().findOne({ _id: id }))!.status;
+    const invoices = () => t.col.invoices().find({}).toArray();
+    const feeNotes = () => t.col.notifications().countDocuments({ kind: "platform_fee" });
+    const storeStatus = async (id: string) => (await t.col.stores().findOne({ _id: id }))!.status;
 
     const EMAIL = {
       admin: "admin@diu.edu.bd",
@@ -171,8 +165,7 @@ describe.skipIf(!MONGO)(
 
     it("setup: stores opened in December 2026 (one mid-February, one never approved)", async () => {
       const admin = await signUp(EMAIL.admin, "Admin");
-      await client
-        .db(dbName)
+      await t
         .collection("user")
         .updateOne({ email: EMAIL.admin }, { $set: { emailVerified: true } });
       for (const k of ["x", "y", "m", "p"] as const) {
@@ -194,7 +187,7 @@ describe.skipIf(!MONGO)(
             expect(r.status, JSON.stringify(r.body)).toBe(201);
             productsX.push(r.body.id as string);
           }
-        await db.col
+        await t.col
           .stores()
           .updateOne(
             { _id: store[k] },
@@ -261,7 +254,7 @@ describe.skipIf(!MONGO)(
       });
       expect((await outstanding(x)).body).toEqual({ fees: [], total: 0 });
       // Even called directly, a free month is never invoiced.
-      const doc = (await db.col.stores().findOne({ _id: store["x"] }))!;
+      const doc = (await t.col.stores().findOne({ _id: store["x"] }))!;
       expect(await billing.invoiceStoreMonth(doc, "2027-01")).toBeNull();
       expect(await billing.invoiceStoreMonth(doc, "2026-12")).toBeNull();
       // An admin's manual "Run billing check" can't bill January either.
@@ -316,7 +309,7 @@ describe.skipIf(!MONGO)(
       const admin = await signIn(EMAIL.admin);
       expect((await post(admin, "/api/admin/payments/run-billing")).status).toBe(200);
       expect(await invoices()).toEqual([]);
-      expect(await db.col.billingRuns().countDocuments({})).toBe(0);
+      expect(await t.col.billingRuns().countDocuments({})).toBe(0);
       expect(await feeNotes()).toBe(0);
       for (const k of ["x", "y", "m"]) expect(await storeStatus(store[k]!)).toBe("approved");
     });
@@ -351,7 +344,7 @@ describe.skipIf(!MONGO)(
       expect((await outstanding(x)).body).toEqual({ fees: [], total: 0 });
       // No bill exists to pay; a made-up invoice id is refused.
       expect((await pay(x, randomUUID(), "FAKEFEB1")).status).toBeGreaterThanOrEqual(400);
-      expect(await db.col.paymentSubmissions().countDocuments({ type: "platform_fee" })).toBe(0);
+      expect(await t.col.paymentSubmissions().countDocuments({ type: "platform_fee" })).toBe(0);
       // Admins see February as upcoming with the live estimate, nothing generated yet.
       r = await monthly(admin, "2027-02");
       expect(r.body).toMatchObject({ month: "2027-02", closed: false });
@@ -409,13 +402,13 @@ describe.skipIf(!MONGO)(
       expect(by("m")).toMatchObject({ eligible_sales: 4000, fee: 200 });
       expect(by("m").period_start.toISOString()).toBe(dhaka(2027, 2, 15).toISOString());
       expect(list.some((i) => i.store_id === store["p"])).toBe(false); // never approved, no sales
-      expect((await db.col.billingRuns().find({}).toArray()).map((r) => r._id)).toEqual([
+      expect((await t.col.billingRuns().find({}).toArray()).map((r) => r._id)).toEqual([
         "invoices:2027-02",
       ]);
 
       // One reminder per bill, labelled February 2027, due 10 March.
       expect(await feeNotes()).toBe(3);
-      const note = await db.col
+      const note = await t.col
         .notifications()
         .findOne({ kind: "platform_fee", user_id: (await x.get("/api/me")).body.id });
       expect(note).toMatchObject({ title: "Platform fee for February 2027" });
@@ -475,9 +468,9 @@ describe.skipIf(!MONGO)(
 
     it("a January bill, even if one existed, never becomes overdue or suspends a store", async () => {
       // Simulates a stray record (e.g. restored from an old backup) in the test database.
-      const x = (await db.col.stores().findOne({ _id: store["x"] }))!;
+      const x = (await t.col.stores().findOne({ _id: store["x"] }))!;
       const stray = randomUUID();
-      await db.col.invoices().insertOne({
+      await t.col.invoices().insertOne({
         _id: stray,
         store_id: x._id,
         seller_id: x.seller_id,
@@ -501,10 +494,10 @@ describe.skipIf(!MONGO)(
       });
       try {
         expect(await billing.markOverdue(dhaka(2027, 3, 20))).toBe(0);
-        expect((await db.col.invoices().findOne({ _id: stray }))!.overdue).toBe(false);
+        expect((await t.col.invoices().findOne({ _id: stray }))!.overdue).toBe(false);
         expect(await storeStatus(store["x"]!)).toBe("approved");
       } finally {
-        await db.col.invoices().deleteOne({ _id: stray });
+        await t.col.invoices().deleteOne({ _id: stray });
       }
     });
 
@@ -541,7 +534,7 @@ describe.skipIf(!MONGO)(
       expect((await post(q, "/api/seller/store", { ...body, platform_fee_ack: true })).status).toBe(
         409,
       );
-      const stores = await db.col.stores().find({ user_id: uid }).toArray();
+      const stores = await t.col.stores().find({ user_id: uid }).toArray();
       expect(stores).toHaveLength(1);
       expect(stores[0]!.platform_fee_acknowledged_at?.toISOString()).toBe(
         dhaka(2027, 1, 25, 10).toISOString(),
@@ -581,7 +574,7 @@ describe.skipIf(!MONGO)(
         list.find((i) => i.billing_month === "2027-03" && i.store_id === store["y"]),
       ).toMatchObject({ fee: 0, status: "not_due" });
       expect(
-        (await db.col.billingRuns().find({}).sort({ _id: 1 }).toArray()).map((r) => r._id),
+        (await t.col.billingRuns().find({}).sort({ _id: 1 }).toArray()).map((r) => r._id),
       ).toEqual(["invoices:2027-02", "invoices:2027-03"]);
       // Y sold nothing in March: the no-sales message, nothing to pay.
       const y = await signIn(EMAIL.y);

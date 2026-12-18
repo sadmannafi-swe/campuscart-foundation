@@ -26,7 +26,7 @@ async function rankedMarketplace(university: string, q: string): Promise<PublicP
   if (!hits?.length) return [];
   const top = hits.slice(0, MIX_SOURCE_MAX);
   const rank = new Map(top.map((h, i) => [h.id, i]));
-  const found = await marketplaceProducts(university, { _id: { $in: top.map((h) => h.id) } });
+  const found = await marketplaceProducts(university, { id: { in: top.map((h) => h.id) } });
   return found.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
 }
 

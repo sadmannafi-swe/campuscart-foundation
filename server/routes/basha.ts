@@ -7,7 +7,8 @@ import {
   type BashaListing,
   type BashaRoommate,
 } from "../../shared/types";
-import { col, toApi, type BashaDoc } from "../lib/db";
+import type { Prisma } from "../generated/prisma/client";
+import { basha as bashaRows, db, toApi, type BashaDoc } from "../lib/db";
 import {
   badRequest,
   marketplaceParam,
@@ -130,56 +131,67 @@ async function bashaToApi(docs: BashaDoc[], viewer: SessionUser | null): Promise
 }
 
 const sorts = {
-  newest: { created_at: -1 },
-  rent_asc: { rent: 1, created_at: -1 },
-  rent_desc: { rent: -1, created_at: -1 },
-} as const;
+  newest: [{ created_at: "desc" }],
+  rent_asc: [{ rent: "asc" }, { created_at: "desc" }],
+  rent_desc: [{ rent: "desc" }, { created_at: "desc" }],
+} satisfies Record<string, Prisma.BashaListingOrderByWithRelationInput[]>;
+
+const listingById = async (id: unknown) =>
+  typeof id === "string" && id
+    ? bashaRows.maybe(await db().bashaListing.findUnique({ where: { id } }))
+    : null;
 
 bashaRouter.get("/basha", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const filter: Record<string, unknown> = { university_slug: university, moderation: "visible" };
+  const filter: Prisma.BashaListingWhereInput = {
+    university_slug: university,
+    moderation: "visible",
+  };
   const status = req.query["status"];
-  if (status === "rented" || status === "unavailable") filter["status"] = status;
-  else if (status !== "all") filter["status"] = "available";
+  if (status === "rented" || status === "unavailable") filter.status = status;
+  else if (status !== "all") filter.status = "available";
   const type = strParam(req.query["type"]);
-  if (type && (BASHA_TYPES as readonly string[]).includes(type)) filter["type"] = type;
+  if (type && (BASHA_TYPES as readonly string[]).includes(type)) filter.type = type;
   const q = strParam(req.query["q"]);
   if (q)
-    filter["$or"] = [
-      { title: textMatch(q) },
-      { area: textMatch(q) },
-      { description: textMatch(q) },
-    ];
+    filter.OR = [{ title: textMatch(q) }, { area: textMatch(q) }, { description: textMatch(q) }];
   const min = numParam(req.query["min"]);
   const max = numParam(req.query["max"]);
   if (min !== undefined || max !== undefined)
-    filter["rent"] = {
-      ...(min !== undefined && { $gte: min }),
-      ...(max !== undefined && { $lte: max }),
+    filter.rent = {
+      ...(min !== undefined && { gte: min }),
+      ...(max !== undefined && { lte: max }),
     };
   const by = strParam(req.query["available_by"]);
   if (by && /^\d{4}-\d{2}-\d{2}$/.test(by))
-    filter["available_from"] = { $lte: new Date(`${by}T00:00:00.000Z`) };
+    filter.available_from = { lte: new Date(`${by}T00:00:00.000Z`) };
   const wanted = (strParam(req.query["facilities"]) ?? "")
     .split(",")
     .filter((f): f is (typeof BASHA_FACILITY_KEYS)[number] =>
       (BASHA_FACILITY_KEYS as readonly string[]).includes(f),
     );
-  for (const f of wanted) filter[`facilities.${f}`] = true;
+  if (wanted.length) filter.AND = wanted.map((f) => ({ facilities: { path: [f], equals: true } }));
   const sort = sortParam(req.query["sort"], Object.keys(sorts), "newest") as keyof typeof sorts;
-  const docs = await col.basha().find(filter).sort(sorts[sort]).limit(300).toArray();
+  const docs = bashaRows.docs(
+    await db().bashaListing.findMany({ where: filter, orderBy: sorts[sort], take: 300 }),
+  );
   res.json(await bashaToApi(docs, await optionalUser(req)));
 });
 
 bashaRouter.get("/basha/mine", requireUser, async (req, res) => {
   const u = me(req);
-  const docs = await col.basha().find({ owner_id: u.id }).sort({ created_at: -1 }).toArray();
+  const docs = bashaRows.docs(
+    await db().bashaListing.findMany({
+      where: { owner_id: u.id },
+      orderBy: { created_at: "desc" },
+    }),
+  );
   res.json(await bashaToApi(docs, u));
 });
 
 bashaRouter.get("/basha/:id", async (req, res) => {
   const viewer = await optionalUser(req);
-  const doc = await col.basha().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   const canSeeHidden =
     !!viewer && !!doc && (doc.owner_id === viewer.id || (await isAdmin(viewer.id)));
   if (!doc || (doc.moderation !== "visible" && !canSeeHidden)) throw notFound("Listing not found");
@@ -213,13 +225,13 @@ bashaRouter.post("/basha", requireUser, async (req, res) => {
     created_at: now,
     updated_at: now,
   };
-  await col.basha().insertOne(doc);
+  await db().bashaListing.create({ data: bashaRows.data(doc) });
   res.status(201).json((await bashaToApi([doc], u))[0]);
 });
 
 bashaRouter.patch("/basha/:id", requireUser, async (req, res) => {
   const u = me(req);
-  const doc = await col.basha().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   assertOwner(doc, u.id, "Listing");
   const body = parse(listingSchema.partial(), req.body);
   const set: Record<string, unknown> = { updated_at: new Date() };
@@ -248,7 +260,10 @@ bashaRouter.patch("/basha/:id", requireUser, async (req, res) => {
     set["facilities"] = n.facilities;
     set["roommate"] = n.roommate;
   }
-  await col.basha().updateOne({ _id: doc!._id, owner_id: u.id }, { $set: set });
+  await db().bashaListing.updateMany({
+    where: { id: doc!._id, owner_id: u.id },
+    data: bashaRows.patch(set as Partial<BashaDoc>),
+  });
   res.json({ ok: true });
 });
 
@@ -258,18 +273,19 @@ bashaRouter.patch("/basha/:id/status", requireUser, async (req, res) => {
     z.object({ status: z.enum(["available", "rented", "unavailable"]) }),
     req.body,
   );
-  const doc = await col.basha().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   assertOwner(doc, u.id, "Listing");
-  await col
-    .basha()
-    .updateOne({ _id: doc!._id, owner_id: u.id }, { $set: { status, updated_at: new Date() } });
+  await db().bashaListing.updateMany({
+    where: { id: doc!._id, owner_id: u.id },
+    data: { status, updated_at: new Date() },
+  });
   res.json({ ok: true });
 });
 
 bashaRouter.delete("/basha/:id", requireUser, async (req, res) => {
   const u = me(req);
-  const doc = await col.basha().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   assertOwner(doc, u.id, "Listing");
-  await col.basha().deleteOne({ _id: doc!._id, owner_id: u.id });
+  await db().bashaListing.deleteMany({ where: { id: doc!._id, owner_id: u.id } });
   res.json({ ok: true });
 });

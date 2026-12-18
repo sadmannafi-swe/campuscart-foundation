@@ -38,8 +38,15 @@ try {
 if (as) env["VERCEL_ENV"] = as;
 
 const VARIABLES: [name: string, purpose: string][] = [
-  ["MONGODB_URI", "database connection (required)"],
-  ["MONGODB_DB", `database name (default "${PRODUCTION_DB_NAME}"; Preview must use another)`],
+  [
+    "DATABASE_URL",
+    `PostgreSQL connection, pooled (required; Preview must not name "${PRODUCTION_DB_NAME}")`,
+  ],
+  ["DIRECT_URL", "PostgreSQL direct connection for migrations (optional)"],
+  [
+    "MONGODB_URI",
+    "old MongoDB (rollback only; session secret fallback until BETTER_AUTH_SECRET is set)",
+  ],
   ["BETTER_AUTH_SECRET", "session signing secret"],
   ["SITE_URL", "public address used in e-mails and sign-in"],
   ["TRUSTED_ORIGINS", "extra allowed origins (optional)"],
@@ -70,11 +77,11 @@ if (target === "preview") {
   } catch {
     // The runtime refuses this outright, so report it as an error in place of
     // checkConfig's softer warning about the same variable.
-    issues = issues.filter((i) => i.variable !== "MONGODB_DB");
+    issues = issues.filter((i) => i.variable !== "DATABASE_URL");
     issues.unshift({
       level: "error",
-      variable: "MONGODB_DB",
-      message: `a preview may not use "${PRODUCTION_DB_NAME}": every API request would answer 503 until MONGODB_DB names a separate database`,
+      variable: "DATABASE_URL",
+      message: `a preview may not use "${PRODUCTION_DB_NAME}": every API request would answer 503 until DATABASE_URL names a separate database`,
     });
   }
 }

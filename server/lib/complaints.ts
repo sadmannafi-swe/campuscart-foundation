@@ -4,7 +4,7 @@ import type {
   ComplaintTarget,
   MyComplaint,
 } from "../../shared/types";
-import { col, type ComplaintDoc } from "./db";
+import { db, type ComplaintDoc } from "./db";
 import { notifyUser } from "./notify";
 
 /** Most complaints one account can file in 24 hours (on top of the per-hour write limit). */
@@ -101,8 +101,6 @@ export async function notifyReporter(
 
 /** Open complaints about one product, store or order (for the admin view). */
 export const openOnTarget = (type: ComplaintTarget, id: string) =>
-  col.complaints().countDocuments({
-    target_type: type,
-    target_id: id,
-    status: { $in: ["open", "in_review"] },
+  db().complaint.count({
+    where: { target_type: type, target_id: id, status: { in: ["open", "in_review"] } },
   });

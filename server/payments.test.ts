@@ -4,45 +4,39 @@
  * restore, promotion packages and timing, bKash/Nagad submissions, admin
  * verification and access control. Time-dependent steps call the billing engine
  * with explicit dates in 2027; everything else goes through the HTTP API.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { randomUUID } from "node:crypto";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
 /** A Dhaka wall-clock time as a UTC Date (Dhaka = UTC+6). */
 const dhaka = (y: number, m: number, d: number, h = 0, min = 0) =>
   new Date(Date.UTC(y, m - 1, d, h - 6, min));
 
-describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Seller payments: platform fee, promotions, verification", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
   let billing: typeof import("./lib/billing");
-  const dbName = `cc_pay_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     process.env["CRON_SECRET"] = "cron-secret-for-tests-123";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("payments");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     billing = await import("./lib/billing");
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -110,8 +104,8 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     at: Date,
     extra: { refunded_amount?: number; shipping_fee?: number } = {},
   ) {
-    const store = (await db.col.stores().findOne({ _id: storeId }))!;
-    await db.col.orders().insertOne({
+    const store = (await t.col.stores().findOne({ _id: storeId }))!;
+    await t.col.orders().insertOne({
       _id: randomUUID(),
       buyer_id: buyerId,
       store_id: storeId,
@@ -144,8 +138,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
 
   it("sets up an admin, a buyer and four approved stores with real orders", async () => {
     admin = await signUp("admin@diu.edu.bd", "Admin");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     buyer = await signUp("buyer@diu.edu.bd", "Buyer");
@@ -168,7 +161,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
 
     // Store creation dates from the spec (Dhaka time); D opened in the free launch month.
     const setCreated = (id: string, d: Date) =>
-      db.col.stores().updateOne({ _id: id }, { $set: { created_at: d } });
+      t.col.stores().updateOne({ _id: id }, { $set: { created_at: d } });
     await setCreated(storeA, dhaka(2027, 2, 1));
     await setCreated(storeB, dhaka(2027, 2, 15));
     await setCreated(storeC, dhaka(2027, 2, 25));
@@ -207,13 +200,13 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
 
   it("no invoice is ever generated for January 2027", async () => {
     expect(await billing.generateInvoices(dhaka(2027, 2, 1, 0, 10))).toBe(0);
-    expect(await db.col.invoices().countDocuments({})).toBe(0);
+    expect(await t.col.invoices().countDocuments({})).toBe(0);
   });
 
   it("invoices February 2027 on March 1 from delivered sales only (5%)", async () => {
     const created = await billing.generateInvoices(dhaka(2027, 3, 1, 0, 10));
     expect(created).toBe(4);
-    const list = await db.col.invoices().find({}).toArray();
+    const list = await t.col.invoices().find({}).toArray();
     expect(list.every((i) => i.billing_month === "2027-02")).toBe(true);
     const by = (id: string) => list.find((i) => i.store_id === id)!;
     expect(by(storeA)).toMatchObject({ eligible_sales: 10000, fee: 500, order_count: 2 });
@@ -227,7 +220,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       inv[i.store_id] = { id: i._id, fee: i.fee };
     }
     // the seller was told about the fee
-    const note = await db.col
+    const note = await t.col
       .notifications()
       .findOne({ kind: "platform_fee", user_id: await userIdOf(sA) });
     expect(note?.body).toContain("৳500");
@@ -235,15 +228,15 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
 
   it("running the billing job again never duplicates or re-charges", async () => {
     expect(await billing.generateInvoices(dhaka(2027, 3, 1, 0, 10))).toBe(0);
-    await db.col.billingRuns().deleteMany({}); // even without the month marker…
+    await t.col.billingRuns().deleteMany({}); // even without the month marker…
     expect(await billing.generateInvoices(dhaka(2027, 3, 2))).toBe(0); // …the unique index holds
-    expect(await db.col.invoices().countDocuments({})).toBe(4);
+    expect(await t.col.invoices().countDocuments({})).toBe(4);
     await expect(
-      db.col.invoices().insertOne({
-        ...(await db.col.invoices().findOne({ store_id: storeA }))!,
+      t.col.invoices().insertOne({
+        ...(await t.col.invoices().findOne({ store_id: storeA }))!,
         _id: randomUUID(),
       }),
-    ).rejects.toMatchObject({ code: 11000 });
+    ).rejects.toMatchObject({ code: "P2002" });
   });
 
   it("only admins see or change the receiving numbers; sellers see enabled methods only", async () => {
@@ -319,13 +312,13 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       submitted_amount: 100,
     });
     expect(r.body.admin_note).toBeUndefined();
-    const doc = (await db.col.paymentSubmissions().findOne({ _id: subC }))!;
+    const doc = (await t.col.paymentSubmissions().findOne({ _id: subC }))!;
     expect(doc).toMatchObject({
       store_id: storeC,
       store_name: "Store C",
       seller_email: "c@diu.edu.bd",
     });
-    expect((await db.col.invoices().findOne({ _id: inv[storeC]!.id }))!.status).toBe("submitted");
+    expect((await t.col.invoices().findOne({ _id: inv[storeC]!.id }))!.status).toBe("submitted");
     // must tick the confirmation
     const noConfirm = await post(sD, "/api/seller/payments", {
       type: "platform_fee",
@@ -424,14 +417,14 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     });
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/less than the expected/);
-    expect((await db.col.paymentSubmissions().findOne({ _id: subC }))?.status).toBe(
+    expect((await t.col.paymentSubmissions().findOne({ _id: subC }))?.status).toBe(
       "pending_verification",
     );
     r = await post(admin, `/api/admin/payments/submissions/${subC}/confirm`, {
       verified_amount: 100,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const c = (await db.col.invoices().findOne({ _id: inv[storeC]!.id }))!;
+    const c = (await t.col.invoices().findOne({ _id: inv[storeC]!.id }))!;
     expect(c).toMatchObject({ status: "paid", paid_amount: 100 });
     expect(c.verified_by).toBe(await userIdOf(admin));
     // confirming twice is refused
@@ -450,7 +443,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       reason: "Received ৳200, the fee is ৳250",
     });
     expect(r.status).toBe(200);
-    expect((await db.col.invoices().findOne({ _id: inv[storeB]!.id }))!.status).toBe("rejected");
+    expect((await t.col.invoices().findOne({ _id: inv[storeB]!.id }))!.status).toBe("rejected");
     const bView = await sB.get("/api/seller/payments");
     expect(bView.body.submissions[0]).toMatchObject({
       status: "rejected",
@@ -489,15 +482,15 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     expect(marked).toBe(3); // A (unpaid), B (not yet confirmed), D (unpaid); C paid
     expect(await billing.markOverdue(dhaka(2027, 3, 12))).toBe(0); // idempotent
     for (const id of [storeA, storeB, storeD]) {
-      const s = (await db.col.stores().findOne({ _id: id }))!;
+      const s = (await t.col.stores().findOne({ _id: id }))!;
       expect(s.status).toBe("suspended");
       expect(s.fee_suspension?.previous_status).toBe("approved");
     }
-    expect((await db.col.stores().findOne({ _id: storeC }))!.status).toBe("approved");
+    expect((await t.col.stores().findOne({ _id: storeC }))!.status).toBe("approved");
     // hidden from buyers, data kept
     expect((await request(app).get(`/api/stores/${storeA}?university=diu`)).status).toBe(404);
-    expect(await db.col.products().countDocuments({ store_id: storeA })).toBe(5);
-    expect(await db.col.notifications().countDocuments({ kind: "platform_fee_overdue" })).toBe(3);
+    expect(await t.col.products().countDocuments({ store_id: storeA })).toBe(5);
+    expect(await t.col.notifications().countDocuments({ kind: "platform_fee_overdue" })).toBe(3);
     // the suspended seller still opens payments and can pay
     const view = await sA.get("/api/seller/payments");
     expect(view.status).toBe(200);
@@ -528,7 +521,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
         })
       ).status,
     ).toBe(200);
-    const a = (await db.col.stores().findOne({ _id: storeA }))!;
+    const a = (await t.col.stores().findOne({ _id: storeA }))!;
     expect(a.status).toBe("approved");
     expect(a.fee_suspension).toBeUndefined();
     expect((await request(app).get(`/api/stores/${storeA}?university=diu`)).status).toBe(200);
@@ -540,7 +533,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
         })
       ).status,
     ).toBe(200);
-    expect((await db.col.stores().findOne({ _id: storeB }))!.status).toBe("approved");
+    expect((await t.col.stores().findOne({ _id: storeB }))!.status).toBe("approved");
   });
 
   it("a store an admin unpublished by hand is not re-published by a fee payment", async () => {
@@ -559,7 +552,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       note: "Policy review",
     });
     expect(r.status).toBe(200);
-    expect((await db.col.stores().findOne({ _id: storeD }))!.fee_suspension).toBeUndefined();
+    expect((await t.col.stores().findOne({ _id: storeD }))!.fee_suspension).toBeUndefined();
     r = await post(sD, "/api/seller/payments", {
       type: "platform_fee",
       invoice_id: inv[storeD]!.id,
@@ -577,8 +570,8 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
         })
       ).status,
     ).toBe(200);
-    expect((await db.col.invoices().findOne({ _id: inv[storeD]!.id }))!.status).toBe("paid");
-    expect((await db.col.stores().findOne({ _id: storeD }))!.status).toBe("suspended"); // admin's call stands
+    expect((await t.col.invoices().findOne({ _id: inv[storeD]!.id }))!.status).toBe("paid");
+    expect((await t.col.stores().findOne({ _id: storeD }))!.status).toBe("suspended"); // admin's call stands
     const log = await admin.get(`/api/admin/payments/audit?store_id=${storeD}`);
     const actions = log.body.map((a: { action: string }) => a.action);
     expect(actions).toEqual(
@@ -652,7 +645,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
 
   it("a promotion starts only when the admin confirms, for exactly 72 hours", async () => {
     starter = await buyPromotion(sA, "starter", productsA.slice(0, 3), "PROMO3DAYS", 39);
-    let p = (await db.col.promotions().findOne({ _id: starter.promoId }))!;
+    let p = (await t.col.promotions().findOne({ _id: starter.promoId }))!;
     expect(p).toMatchObject({
       status: "payment_submitted",
       price: 39,
@@ -673,7 +666,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       verified_amount: 39,
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    p = (await db.col.promotions().findOne({ _id: starter.promoId }))!;
+    p = (await t.col.promotions().findOne({ _id: starter.promoId }))!;
     expect(p.status).toBe("active");
     expect(p.starts_at!.getTime()).toBeGreaterThanOrEqual(before - 1000);
     expect(p.expires_at!.getTime() - p.starts_at!.getTime()).toBe(72 * 3600_000);
@@ -693,8 +686,8 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
         })
       ).status,
     ).toBe(200);
-    const first = (await db.col.promotions().findOne({ _id: starter.promoId }))!;
-    const second = (await db.col.promotions().findOne({ _id: growth.promoId }))!;
+    const first = (await t.col.promotions().findOne({ _id: starter.promoId }))!;
+    const second = (await t.col.promotions().findOne({ _id: growth.promoId }))!;
     expect(second.starts_at!.getTime()).toBe(first.expires_at!.getTime());
     expect(second.expires_at!.getTime() - second.starts_at!.getTime()).toBe(168 * 3600_000);
     expect(first.expires_at!.getTime() - first.starts_at!.getTime()).toBe(72 * 3600_000); // untouched
@@ -762,8 +755,8 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
         })
       ).status,
     ).toBe(200);
-    const p = (await db.col.promotions().findOne({ _id: premium.promoId }))!;
-    const b = (await db.col.promotions().findOne({ _id: business.promoId }))!;
+    const p = (await t.col.promotions().findOne({ _id: premium.promoId }))!;
+    const b = (await t.col.promotions().findOne({ _id: business.promoId }))!;
     expect(p.expires_at!.getTime() - p.starts_at!.getTime()).toBe(360 * 3600_000);
     expect(b.expires_at!.getTime() - b.starts_at!.getTime()).toBe(720 * 3600_000);
     expect(b.starts_at!.getTime()).toBe(p.expires_at!.getTime());
@@ -778,7 +771,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
         })
       ).status,
     ).toBe(200);
-    expect((await db.col.promotions().findOne({ _id: promoId }))!.status).toBe("payment_rejected");
+    expect((await t.col.promotions().findOne({ _id: promoId }))!.status).toBe("payment_rejected");
     const r = await post(sB, "/api/seller/payments", {
       type: "promotion",
       promotion_id: promoId,
@@ -789,13 +782,13 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       confirmed: true,
     });
     expect(r.status).toBe(201);
-    expect((await db.col.promotions().findOne({ _id: promoId }))!.status).toBe("payment_submitted");
+    expect((await t.col.promotions().findOne({ _id: promoId }))!.status).toBe("payment_submitted");
   });
 
   it("expired promotions stop featuring on their own and products return to normal", async () => {
     // Move A's promotions into the past: reads stop featuring them at expires_at…
     const past = new Date(Date.now() - 1000);
-    await db.col
+    await t.col
       .promotions()
       .updateMany(
         { store_id: storeA },
@@ -811,11 +804,11 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     expect(stores.body.map((s: { id: string }) => s.id)).not.toContain(storeA);
     // …and the daily job records them as expired, without touching products or stores.
     expect(await billing.expirePromotions(new Date())).toBe(2);
-    expect(await db.col.promotions().countDocuments({ store_id: storeA, status: "expired" })).toBe(
+    expect(await t.col.promotions().countDocuments({ store_id: storeA, status: "expired" })).toBe(
       2,
     );
-    expect(await db.col.products().countDocuments({ store_id: storeA })).toBe(5);
-    expect((await db.col.stores().findOne({ _id: storeA }))!.status).toBe("approved");
+    expect(await t.col.products().countDocuments({ store_id: storeA })).toBe(5);
+    expect((await t.col.stores().findOne({ _id: storeA }))!.status).toBe("approved");
   });
 
   it("the billing cron is protected and idempotent", async () => {
@@ -824,7 +817,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
       .get("/api/cron/billing")
       .set("authorization", "Bearer cron-secret-for-tests-123");
     expect(r.status).toBe(200);
-    expect(await db.col.invoices().countDocuments({})).toBe(4);
+    expect(await t.col.invoices().countDocuments({})).toBe(4);
   });
 
   it("admin overview lists every store with its payment state and filters' data", async () => {
@@ -841,8 +834,8 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     const r = await admin.get("/api/admin/payments/overview");
     expect(r.status).toBe(200);
     const rev = r.body.revenue;
-    const bills = await db.col.invoices().find({}).toArray();
-    const subs = await db.col.paymentSubmissions().find({}).toArray();
+    const bills = await t.col.invoices().find({}).toArray();
+    const subs = await t.col.paymentSubmissions().find({}).toArray();
     const sum = (xs: number[]) => Math.round(xs.reduce((n, x) => n + x, 0) * 100) / 100;
     const paid = bills.filter((b) => b.status === "paid");
     expect(rev.platform_fee.collected).toBe(sum(paid.map((b) => b.paid_amount ?? b.fee)));
@@ -877,12 +870,12 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
     const from = new Date(a.from);
     const sum = (xs: number[]) => Math.round(xs.reduce((n, x) => n + x, 0) * 100) / 100;
     const inWin = (d: Date | null) => !!d && d >= from;
-    const bills = await db.col.invoices().find({ status: "paid" }).toArray();
+    const bills = await t.col.invoices().find({ status: "paid" }).toArray();
     const fees = bills.filter((b) => inWin(b.paid_at));
     expect(rev.fees_collected.value).toBe(sum(fees.map((b) => b.paid_amount ?? b.fee)));
     expect(rev.fees_collected_count.value).toBe(fees.length);
     const promos = (
-      await db.col.paymentSubmissions().find({ type: "promotion", status: "confirmed" }).toArray()
+      await t.col.paymentSubmissions().find({ type: "promotion", status: "confirmed" }).toArray()
     ).filter((x) => inWin(x.verified_at));
     const promoTotal = sum(promos.map((x) => x.verified_amount ?? x.submitted_amount));
     expect(promoTotal).toBeGreaterThan(0);
@@ -911,7 +904,7 @@ describe.skipIf(!MONGO)("Seller payments: platform fee, promotions, verification
         rev.now.platform_fee.unpaid,
       );
     const now = new Date();
-    const live = await db.col
+    const live = await t.col
       .promotions()
       .find({ status: "active", starts_at: { $lte: now }, expires_at: { $gt: now } })
       .toArray();

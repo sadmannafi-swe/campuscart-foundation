@@ -1,6 +1,6 @@
 import type { Request } from "express";
 import type { AdminAuditEntry } from "../../shared/types";
-import { col } from "./db";
+import { db } from "./db";
 import { me, newId } from "./http";
 import { logError } from "./log";
 import { publicOwners } from "./modules";
@@ -28,14 +28,16 @@ export async function writeAdminAudit(
   note: string | null = null,
 ): Promise<void> {
   try {
-    await col.adminAudit().insertOne({
-      _id: newId(),
-      actor_id,
-      action,
-      target_type,
-      target_id,
-      note: note ? note.slice(0, 300) : null,
-      created_at: new Date(),
+    await db().adminAudit.create({
+      data: {
+        id: newId(),
+        actor_id,
+        action,
+        target_type,
+        target_id,
+        note: note ? note.slice(0, 300) : null,
+        created_at: new Date(),
+      },
     });
   } catch (err) {
     logError("admin-audit", err, "write failed:");
@@ -48,15 +50,14 @@ export async function auditFor(
   target_id: string,
   limit = 50,
 ): Promise<AdminAuditEntry[]> {
-  const rows = await col
-    .adminAudit()
-    .find({ target_type, target_id })
-    .sort({ created_at: -1 })
-    .limit(limit)
-    .toArray();
+  const rows = await db().adminAudit.findMany({
+    where: { target_type, target_id },
+    orderBy: { created_at: "desc" },
+    take: limit,
+  });
   const names = await publicOwners(rows.map((r) => r.actor_id).filter((id) => !isSystemActor(id)));
   return rows.map((r) => ({
-    id: r._id,
+    id: r.id,
     actor_id: r.actor_id,
     actor_name: isSystemActor(r.actor_id)
       ? "CampusCart (automatic)"

@@ -9,8 +9,6 @@
  * - The account type a session is using is kept on the server (`session_roles`); a
  *   switch is only ever to a type the account really has.
  */
-import { ObjectId } from "mongodb";
-import type { ClientSession } from "mongodb";
 import {
   ACCOUNT_ROLES,
   isStaffRole,
@@ -22,10 +20,18 @@ import {
 
 export const ROLE_NOTICE_KIND = "staff_role_assigned";
 export const roleNoticeId = (staffRecordId: string) => `staff-role-${staffRecordId}`;
-import { col, getClient, getDb, type StaffRoleDoc } from "./db";
+import {
+  db,
+  dbOr,
+  isUniqueViolation,
+  notifications,
+  staffRoles,
+  withTx,
+  type StaffRoleDoc,
+  type Tx,
+} from "./db";
 import { adminEmails, HttpError, newId, staffProfileRequired, staffRoleOf } from "./http";
-
-const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
+import { textMatch } from "./modules";
 
 /**
  * Whether the account has a Buyer profile. Accounts created by Seller registration
@@ -33,19 +39,17 @@ const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
  * including every account from before this field, has one.
  */
 export async function hasBuyerProfile(userId: string): Promise<boolean> {
-  const user = (await col
-    .users()
-    .findOne({ _id: userKey(userId) } as never, { projection: { buyerProfile: 1 } })) as Record<
-    string,
-    unknown
-  > | null;
-  return user?.["buyerProfile"] !== false;
+  const user = await db().user.findUnique({
+    where: { id: userId },
+    select: { buyerProfile: true },
+  });
+  return user?.buyerProfile !== false;
 }
 
 /** Every account type an account has, Buyer first. */
 export async function accountRolesOf(userId: string): Promise<AccountRole[]> {
   const [store, staff, buyer] = await Promise.all([
-    col.stores().findOne({ user_id: userId }, { projection: { _id: 1 } }),
+    db().store.findFirst({ where: { user_id: userId }, select: { id: true } }),
     staffRoleOf(userId),
     hasBuyerProfile(userId),
   ]);
@@ -71,16 +75,18 @@ export async function accountRoles(
   const sessionId = session.id;
   const [roles, saved] = await Promise.all([
     accountRolesOf(userId),
-    col.sessionRoles().findOne({ _id: sessionId, user_id: userId }),
+    db().sessionRole.findFirst({ where: { id: sessionId, user_id: userId } }),
   ]);
   if (saved && session.expiresAt && saved.expires_at.getTime() < session.expiresAt.getTime())
-    await col
-      .sessionRoles()
-      .updateOne({ _id: sessionId, user_id: userId }, { $set: { expires_at: session.expiresAt } });
+    await db().sessionRole.updateMany({
+      where: { id: sessionId, user_id: userId },
+      data: { expires_at: session.expiresAt },
+    });
   // Without a saved choice: Buyer, or the account's first type when it has no Buyer
   // profile (a seller-only account opens as Seller).
   const fallback: AccountRole = roles[0] ?? "buyer";
-  const active = saved && roles.includes(saved.role) ? saved.role : fallback;
+  const savedRole = saved?.role as AccountRole | undefined;
+  const active = savedRole && roles.includes(savedRole) ? savedRole : fallback;
   const staffRole = roles.find(isStaffRole) ?? null;
   return {
     roles,
@@ -104,25 +110,21 @@ export async function switchAccount(
   const roles = await accountRolesOf(userId);
   if (!roles.includes(role))
     throw new HttpError(403, "Your account doesn't have that account type.", "ROLE_NOT_ASSIGNED");
-  await col.sessionRoles().updateOne(
-    { _id: session.id },
-    {
-      $set: { user_id: userId, role, expires_at: session.expiresAt, updated_at: new Date() },
-    },
-    { upsert: true },
-  );
+  const fields = { user_id: userId, role, expires_at: session.expiresAt, updated_at: new Date() };
+  await db().sessionRole.upsert({
+    where: { id: session.id },
+    create: { id: session.id, ...fields },
+    update: fields,
+  });
   return accountRoles(userId, session);
 }
 
 /** Sessions using a role the account just lost go back to Buyer. */
-async function resetSessions(userId: string, role: StaffRole, session?: ClientSession) {
-  await col
-    .sessionRoles()
-    .updateMany(
-      { user_id: userId, role },
-      { $set: { role: "buyer", updated_at: new Date() } },
-      session ? { session } : {},
-    );
+async function resetSessions(userId: string, role: StaffRole, tx?: Tx) {
+  await dbOr(tx).sessionRole.updateMany({
+    where: { user_id: userId, role },
+    data: { role: "buyer", updated_at: new Date() },
+  });
 }
 
 /**
@@ -130,18 +132,14 @@ async function resetSessions(userId: string, role: StaffRole, session?: ClientSe
  * when the person asks for it. Idempotent; never touches any other field.
  */
 export async function createBuyerProfile(userId: string): Promise<void> {
-  await col.users().updateOne(
-    { _id: userKey(userId), buyerProfile: false } as never,
-    {
-      $set: { buyerProfile: true, updatedAt: new Date() },
-    } as never,
-  );
+  await db().user.updateMany({
+    where: { id: userId, buyerProfile: false },
+    data: { buyerProfile: true, updatedAt: new Date() },
+  });
 }
 
 /** Up to this many accounts per role-assignment search. */
 export const ROLE_CANDIDATES_MAX = 10;
-
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Existing CampusCart accounts whose name or e-mail contains the search, for the
@@ -150,44 +148,44 @@ const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export async function searchRoleCandidates(raw: string): Promise<RoleCandidate[]> {
   const q = raw.trim().slice(0, 80);
   if (q.length < 2) return [];
-  const rx = new RegExp(escapeRegex(q), "i");
-  const users = (await col
-    .users()
-    .find({ $or: [{ name: rx }, { email: rx }] } as never, {
-      projection: { name: 1, email: 1, role: 1, createdAt: 1, banned: 1, banExpires: 1 },
-    })
-    .sort({ createdAt: -1 })
-    .limit(ROLE_CANDIDATES_MAX)
-    .toArray()) as unknown as Record<string, unknown>[];
-  const ids = users.map((u) => String(u["_id"]));
+  const users = await db().user.findMany({
+    where: { OR: [{ name: textMatch(q) }, { email: textMatch(q) }] },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      createdAt: true,
+      banned: true,
+      banExpires: true,
+    },
+    orderBy: { createdAt: "desc" },
+    take: ROLE_CANDIDATES_MAX,
+  });
+  const ids = users.map((u) => u.id);
   const [accounts, stores] = await Promise.all([
-    getDb()
-      .collection("account")
-      .find({ userId: { $in: [...ids, ...ids.map(userKey)] } } as never, {
-        projection: { userId: 1, providerId: 1 },
-      })
-      .toArray(),
-    col
-      .stores()
-      .find({ user_id: { $in: ids } }, { projection: { user_id: 1, name: 1 } })
-      .toArray(),
+    db().account.findMany({
+      where: { userId: { in: ids } },
+      select: { userId: true, providerId: true },
+    }),
+    db().store.findMany({ where: { user_id: { in: ids } }, select: { user_id: true, name: true } }),
   ]);
   const methods = new Map<string, Set<string>>();
   for (const a of accounts) {
-    const id = String(a["userId"]);
+    const id = a.userId;
     if (!methods.has(id)) methods.set(id, new Set());
-    methods.get(id)!.add(String(a["providerId"]));
+    methods.get(id)!.add(a.providerId);
   }
   const storeName = new Map(stores.map((st) => [st.user_id, st.name]));
-  return users.map((u) => {
-    const id = String(u["_id"]);
+  return users.map((u): RoleCandidate => {
+    const id = u.id;
     const m = methods.get(id) ?? new Set<string>();
-    const role = u["role"] === "admin" || u["role"] === "moderator" ? u["role"] : null;
+    const role = u.role === "admin" || u.role === "moderator" ? u.role : null;
     return {
       id,
-      name: String(u["name"] ?? ""),
-      email: String(u["email"] ?? ""),
-      joined_at: u["createdAt"] instanceof Date ? u["createdAt"].toISOString() : null,
+      name: u.name ?? "",
+      email: u.email ?? "",
+      joined_at: u.createdAt instanceof Date ? u.createdAt.toISOString() : null,
       sign_in: [
         ...(m.has("credential") ? (["password"] as const) : []),
         ...(m.has("google") ? (["google"] as const) : []),
@@ -205,11 +203,11 @@ async function audit(
   action: string,
   targetId: string,
   note: string | null,
-  session?: ClientSession,
+  tx?: Tx,
 ) {
-  await col.adminAudit().insertOne(
-    {
-      _id: newId(),
+  await dbOr(tx).adminAudit.create({
+    data: {
+      id: newId(),
       actor_id: actorId,
       action,
       target_type: "user",
@@ -217,13 +215,12 @@ async function audit(
       note,
       created_at: new Date(),
     },
-    session ? { session } : {},
-  );
+  });
 }
 
-const isBannedNow = (doc: Record<string, unknown>) => {
-  if (doc["banned"] !== true) return false;
-  const exp = doc["banExpires"];
+const isBannedNow = (doc: { banned?: boolean | null; banExpires?: Date | null }) => {
+  if (doc.banned !== true) return false;
+  const exp = doc.banExpires;
   return !(exp instanceof Date) || exp.getTime() > Date.now();
 };
 
@@ -241,32 +238,29 @@ export async function assignStaffRole(
   target: { userId?: string | undefined; email?: string | undefined },
   role: StaffRole,
 ): Promise<{ user_id: string }> {
-  const filter = target.userId
-    ? { _id: userKey(target.userId) }
-    : { email: (target.email ?? "").trim().toLowerCase() };
-  const user = (await col.users().findOne(filter as never)) as Record<string, unknown> | null;
+  const user = await db().user.findFirst({
+    where: target.userId
+      ? { id: target.userId }
+      : { email: (target.email ?? "").trim().toLowerCase() },
+  });
   if (!user)
     throw new HttpError(
       404,
       "No CampusCart account matches. Ask the person to register on CampusCart first.",
       "NO_BUYER_ACCOUNT",
     );
-  const userId = String(user["_id"]);
-  const email = String(user["email"] ?? "").toLowerCase();
+  const userId = user.id;
+  const email = String(user.email ?? "").toLowerCase();
   if (userId === actorId)
     throw new HttpError(403, "You can't change your own administrative role.", "SELF_ASSIGN");
-  const signIn = await getDb()
-    .collection("account")
-    .findOne({ userId: { $in: [userKey(userId), userId] } } as never, {
-      projection: { _id: 1 },
-    });
+  const signIn = await db().account.findFirst({ where: { userId }, select: { id: true } });
   if (!signIn)
     throw new HttpError(
       400,
       "This account has no sign-in method, so it can't get administrative access.",
     );
   if (isBannedNow(user)) throw new HttpError(400, "This account is banned. Lift the ban first.");
-  const current = user["role"] === "admin" || user["role"] === "moderator" ? user["role"] : null;
+  const current = user.role === "admin" || user.role === "moderator" ? user.role : null;
   if (current === role)
     throw new HttpError(
       409,
@@ -276,24 +270,20 @@ export async function assignStaffRole(
     throw new HttpError(409, "This account is an Admin. Admins can't be changed to Moderators.");
 
   const now = new Date();
-  const session = getClient().startSession();
   try {
-    await session.withTransaction(async () => {
+    await withTx(async (tx) => {
       if (current === "moderator") {
-        await col.staffRoles().updateOne(
-          { active_key: userId },
-          {
-            $set: {
-              status: "replaced",
-              ended_at: now,
-              ended_by: actorId,
-              end_note: "Made an Admin",
-              updated_at: now,
-            },
-            $unset: { active_key: "" },
+        await tx.staffRole.updateMany({
+          where: { active_key: userId },
+          data: {
+            status: "replaced",
+            ended_at: now,
+            ended_by: actorId,
+            end_note: "Made an Admin",
+            updated_at: now,
+            active_key: null,
           },
-          { session },
-        );
+        });
       }
       const doc: StaffRoleDoc = {
         _id: newId(),
@@ -311,12 +301,12 @@ export async function assignStaffRole(
         profile_completed_at: null,
         updated_at: now,
       };
-      await col.staffRoles().insertOne(doc, { session });
+      await tx.staffRole.create({ data: staffRoles.data(doc) });
       // The in-app notice: one per assignment (its id is the record's), shown as a
       // popup until the person reads or dismisses it.
-      const buyer = user["buyerProfile"] !== false;
-      await col.notifications().insertOne(
-        {
+      const buyer = user.buyerProfile !== false;
+      await tx.notification.create({
+        data: notifications.data({
           _id: roleNoticeId(doc._id),
           user_id: userId,
           audience: buyer ? "buyer" : "seller",
@@ -326,30 +316,21 @@ export async function assignStaffRole(
           order_id: null,
           read_at: null,
           created_at: now,
-        },
-        { session },
-      );
-      await col
-        .users()
-        .updateOne(
-          { _id: userKey(userId) } as never,
-          { $set: { role, updatedAt: now } },
-          { session },
-        );
+        }),
+      });
+      await tx.user.update({ where: { id: userId }, data: { role, updatedAt: now } });
       await audit(
         actorId,
         role === "admin" ? "staff_add_admin" : "staff_add_moderator",
         userId,
         email,
-        session,
+        tx,
       );
     });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000)
+    if (isUniqueViolation(err))
       throw new HttpError(409, "This account already has an administrative role.");
     throw err;
-  } finally {
-    await session.endSession();
   }
   return { user_id: userId };
 }
@@ -361,26 +342,27 @@ async function endRole(
   status: "removed" | "resigned",
   actorId: string,
   note: string | null,
-  session: ClientSession,
+  tx: Tx,
 ) {
   const now = new Date();
-  const ended = await col.staffRoles().updateOne(
-    { active_key: userId },
-    {
-      $set: { status, ended_at: now, ended_by: actorId, end_note: note, updated_at: now },
-      $unset: { active_key: "" },
+  const ended = await tx.staffRole.updateMany({
+    where: { active_key: userId },
+    data: {
+      status,
+      ended_at: now,
+      ended_by: actorId,
+      end_note: note,
+      updated_at: now,
+      active_key: null,
     },
-    { session },
-  );
-  if (ended.matchedCount === 0) {
-    const user = (await col
-      .users()
-      .findOne({ _id: userKey(userId) } as never, { session })) as Record<string, unknown> | null;
-    await col.staffRoles().insertOne(
-      {
+  });
+  if (ended.count === 0) {
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { email: true } });
+    await tx.staffRole.create({
+      data: staffRoles.data({
         _id: newId(),
         user_id: userId,
-        email: String(user?.["email"] ?? ""),
+        email: String(user?.email ?? ""),
         role,
         status,
         assigned_by: "system:before-role-history",
@@ -391,19 +373,15 @@ async function endRole(
         profile: null,
         profile_completed_at: null,
         updated_at: now,
-      },
-      { session },
-    );
+      }),
+    });
   }
   // Only this role is taken away, and only if the account still has it.
-  await col
-    .users()
-    .updateOne(
-      { _id: userKey(userId), role } as never,
-      { $set: { role: "user", updatedAt: now } },
-      { session },
-    );
-  await resetSessions(userId, role, session);
+  await tx.user.updateMany({
+    where: { id: userId, role },
+    data: { role: "user", updatedAt: now },
+  });
+  await resetSessions(userId, role, tx);
 }
 
 /**
@@ -416,15 +394,10 @@ export async function removeModerator(actorId: string, targetId: string, note: s
   if (role === "admin")
     throw new HttpError(403, "Admins can't remove other Admins.", "ADMIN_NOT_REMOVABLE");
   if (role !== "moderator") throw new HttpError(404, "This account isn't a Moderator.");
-  const session = getClient().startSession();
-  try {
-    await session.withTransaction(async () => {
-      await endRole(targetId, "moderator", "removed", actorId, note, session);
-      await audit(actorId, "staff_remove_moderator", targetId, note, session);
-    });
-  } finally {
-    await session.endSession();
-  }
+  await withTx(async (tx) => {
+    await endRole(targetId, "moderator", "removed", actorId, note, tx);
+    await audit(actorId, "staff_remove_moderator", targetId, note, tx);
+  });
 }
 
 /**
@@ -436,50 +409,36 @@ export async function resignStaffRole(userId: string): Promise<StaffRole> {
   const role = await staffRoleOf(userId);
   if (!role) throw new HttpError(404, "You don't have an administrative role.");
   if (role === "admin") {
-    const user = (await col.users().findOne({ _id: userKey(userId) } as never, {
-      projection: { email: 1 },
-    })) as Record<string, unknown> | null;
-    const email = String(user?.["email"] ?? "").toLowerCase();
+    const user = await db().user.findUnique({ where: { id: userId }, select: { email: true } });
+    const email = String(user?.email ?? "").toLowerCase();
     if (email && adminEmails().includes(email))
       throw new HttpError(
         409,
         "Your address is listed in ADMIN_EMAILS, so you would become an Admin again on your next visit. Remove it from ADMIN_EMAILS (Vercel → Environment Variables) first.",
       );
   }
-  const session = getClient().startSession();
-  try {
-    await session.withTransaction(async () => {
-      if (role === "admin") {
-        // Every Admin resignation writes this one document, so two Admins resigning at
-        // once conflict and one retries (and then sees the other's resignation).
-        await col
-          .siteConfig()
-          .updateOne(
-            { _id: "admin_resign_lock" },
-            { $inc: { seq: 1 }, $set: { updated_at: new Date() } } as never,
-            { upsert: true, session },
-          );
-        const others = await col
-          .users()
-          .countDocuments({ role: "admin", _id: { $ne: userKey(userId) } } as never, { session });
-        if (others === 0)
-          throw new HttpError(
-            409,
-            "You're the only Admin. Add another Admin first, so CampusCart always has one.",
-            "LAST_ADMIN",
-          );
-      }
-      await endRole(userId, role, "resigned", userId, null, session);
-      await audit(
-        userId,
-        role === "admin" ? "staff_resign_admin" : "staff_resign_moderator",
-        userId,
-        null,
-        session,
-      );
-    });
-  } finally {
-    await session.endSession();
-  }
+  await withTx(async (tx) => {
+    if (role === "admin") {
+      // Locks every Admin row. Two Admins resigning at once: the second waits, and once
+      // the first commits its lock fails with a serialization error (the row it locks
+      // changed), so withTx runs it again and it then sees the other's resignation.
+      const admins = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "user" WHERE role = 'admin' FOR UPDATE`;
+      if (admins.filter((a) => a.id !== userId).length === 0)
+        throw new HttpError(
+          409,
+          "You're the only Admin. Add another Admin first, so CampusCart always has one.",
+          "LAST_ADMIN",
+        );
+    }
+    await endRole(userId, role, "resigned", userId, null, tx);
+    await audit(
+      userId,
+      role === "admin" ? "staff_resign_admin" : "staff_resign_moderator",
+      userId,
+      null,
+      tx,
+    );
+  });
   return role;
 }

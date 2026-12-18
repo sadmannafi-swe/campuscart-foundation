@@ -2,37 +2,31 @@
  * Marketplace Contact & Social Settings: Admins and Moderators edit them, everyone else
  * is refused (by the API, not only the console), values are validated, the public read
  * shows only active accounts, and every change is audited.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("contact & social settings API", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("contact & social settings API", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_test_contact_${Date.now()}`;
 
   beforeAll(async () => {
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("contactSettings");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
-  const users = () => client.db(dbName).collection("user");
+  const users = () => t.collection("user");
 
   async function signUp(email: string, role?: "admin" | "moderator") {
     const agent = request.agent(app);
@@ -103,8 +97,7 @@ describe.skipIf(!MONGO)("contact & social settings API", () => {
     ]);
     expect(pub.body.updated_by).toBeUndefined();
 
-    const audit = await client
-      .db(dbName)
+    const audit = await t
       .collection("admin_audit_log")
       .findOne({ action: "contact_settings_update" });
     expect(audit).toBeTruthy();

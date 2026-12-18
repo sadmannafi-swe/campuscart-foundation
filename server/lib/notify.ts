@@ -1,7 +1,6 @@
-import type { ClientSession } from "mongodb";
 import type { RefundBillingInfo, RefundEntryKind } from "../../shared/types";
 import { monthLabel } from "./billing";
-import { col, type OrderDoc } from "./db";
+import { db, dbOr, notifications, type OrderDoc, type Tx } from "./db";
 import { newId } from "./http";
 
 const ref = (id: string) => `#${id.slice(0, 8).toUpperCase()}`;
@@ -13,10 +12,10 @@ async function add(
   title: string,
   body: string,
   orderId: string,
-  session?: ClientSession,
+  tx?: Tx,
 ) {
-  await col.notifications().insertOne(
-    {
+  await dbOr(tx).notification.create({
+    data: notifications.data({
       _id: newId(),
       user_id: userId,
       audience,
@@ -26,12 +25,11 @@ async function add(
       order_id: orderId,
       read_at: null,
       created_at: new Date(),
-    },
-    { session },
-  );
+    }),
+  });
 }
 
-export async function notifyNewOrder(order: OrderDoc, session?: ClientSession) {
+export async function notifyNewOrder(order: OrderDoc, tx?: Tx) {
   await add(
     order.seller_user_id,
     "seller",
@@ -42,7 +40,7 @@ export async function notifyNewOrder(order: OrderDoc, session?: ClientSession) {
         ? ` · ${order.payment.method === "nagad" ? "Nagad" : "bKash"} payment to verify`
         : ""),
     order._id,
-    session,
+    tx,
   );
 }
 
@@ -164,16 +162,18 @@ export async function notifyUser(
   title: string,
   body: string,
 ) {
-  await col.notifications().insertOne({
-    _id: newId(),
-    user_id: userId,
-    audience,
-    kind,
-    title: title.slice(0, 120),
-    body: body.slice(0, 500),
-    order_id: null,
-    read_at: null,
-    created_at: new Date(),
+  await db().notification.create({
+    data: notifications.data({
+      _id: newId(),
+      user_id: userId,
+      audience,
+      kind,
+      title: title.slice(0, 120),
+      body: body.slice(0, 500),
+      order_id: null,
+      read_at: null,
+      created_at: new Date(),
+    }),
   });
 }
 

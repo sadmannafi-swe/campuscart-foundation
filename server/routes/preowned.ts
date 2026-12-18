@@ -10,7 +10,8 @@ import {
 import { customCategoryName } from "../lib/categories";
 import { toProductCategory } from "../../shared/catalog";
 import { checkHierarchy, hierarchyWords } from "../../shared/categoryTree";
-import { col, toApi, type PreOwnedDoc } from "../lib/db";
+import type { Prisma } from "../generated/prisma/client";
+import { db, preowned as preownedRows, toApi, type PreOwnedDoc } from "../lib/db";
 import { buildSearchIndex, DESCRIPTION_CHARS, rankListings } from "../lib/search";
 import { parseSearch } from "../../shared/search";
 import {
@@ -43,6 +44,11 @@ import {
  * Its own collection and routes; nothing here is reachable from /api/products.
  */
 export const preownedRouter = Router();
+
+const listingById = async (id: unknown) =>
+  typeof id === "string" && id
+    ? preownedRows.maybe(await db().preOwnedListing.findUnique({ where: { id } }))
+    : null;
 
 const listingSchema = z.object({
   university_slug: universityField,
@@ -122,41 +128,46 @@ export async function preownedToApi(
 }
 
 /** Public browse filter, shared with the global search. A search (`q`) is ranked apart. */
-export function preownedFilter(req: Request, university: string) {
-  const filter: Record<string, unknown> = { university_slug: university, moderation: "visible" };
+export function preownedFilter(req: Request, university: string): Prisma.PreOwnedListingWhereInput {
+  const filter: Prisma.PreOwnedListingWhereInput = {
+    university_slug: university,
+    moderation: "visible",
+  };
   const status = req.query["status"];
-  if (status === "sold") filter["status"] = "sold";
-  else if (status !== "all") filter["status"] = "available";
+  if (status === "sold") filter.status = "sold";
+  else if (status !== "all") filter.status = "available";
   const category = strParam(req.query["category"]);
   if (category && (PREOWNED_CATEGORIES as readonly string[]).includes(category))
-    filter["category"] = category;
+    filter.category = category;
   const sub = strParam(req.query["sub"]);
-  if (sub && category) filter["subcategory"] = sub;
+  if (sub && category) filter.subcategory = sub;
   const item = strParam(req.query["item"]);
-  if (item && sub && category) filter["item_type"] = item;
+  if (item && sub && category) filter.item_type = item;
   const priceType = strParam(req.query["price_type"]);
-  if (priceType === "negotiable") filter["price_type"] = "negotiable";
-  if (priceType === "fixed") filter["price_type"] = { $ne: "negotiable" };
+  if (priceType === "negotiable") filter.price_type = "negotiable";
+  // Listings from before the choice existed (no price type) are fixed-price.
+  if (priceType === "fixed")
+    filter.AND = [{ OR: [{ price_type: null }, { price_type: { not: "negotiable" } }] }];
   const condition = strParam(req.query["condition"]);
   if (condition && (PREOWNED_CONDITIONS as readonly string[]).includes(condition))
-    filter["condition"] = condition;
+    filter.condition = condition;
   const location = strParam(req.query["location"]);
-  if (location) filter["location"] = textMatch(location);
+  if (location) filter.location = textMatch(location);
   const min = numParam(req.query["min"]);
   const max = numParam(req.query["max"]);
   if (min !== undefined || max !== undefined)
-    filter["price"] = {
-      ...(min !== undefined && { $gte: min }),
-      ...(max !== undefined && { $lte: max }),
+    filter.price = {
+      ...(min !== undefined && { gte: min }),
+      ...(max !== undefined && { lte: max }),
     };
   return filter;
 }
 
 const sorts = {
-  newest: { created_at: -1 },
-  price_asc: { price: 1, created_at: -1 },
-  price_desc: { price: -1, created_at: -1 },
-} as const;
+  newest: [{ created_at: "desc" }],
+  price_asc: [{ price: "asc" }, { created_at: "desc" }],
+  price_desc: [{ price: "desc" }, { created_at: "desc" }],
+} satisfies Record<string, Prisma.PreOwnedListingOrderByWithRelationInput[]>;
 type PreownedSort = keyof typeof sorts;
 
 /** Listings read when ranking a Pre-Owned search (the newest that pass the filters). */
@@ -175,36 +186,41 @@ export async function findPreowned(
 ): Promise<PreOwnedDoc[]> {
   const filter = preownedFilter(req, university);
   const q = strParam(req.query["q"]);
-  if (!q) return col.preowned().find(filter).sort(sorts[sort]).limit(limit).toArray();
+  const p = db();
+  if (!q)
+    return preownedRows.docs(
+      await p.preOwnedListing.findMany({ where: filter, orderBy: sorts[sort], take: limit }),
+    );
   const query = parseSearch(q);
   if (!query) return [];
-  const candidates = await col
-    .preowned()
-    .find(filter, {
-      projection: {
-        title: 1,
-        category: 1,
-        category_other: 1,
-        subcategory: 1,
-        item_type: 1,
-        description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
-        created_at: 1,
-      },
-    })
-    .sort({ created_at: -1 })
-    .limit(PREOWNED_SEARCH_CANDIDATES)
-    .toArray();
+  const candidates = await p.preOwnedListing.findMany({
+    where: filter,
+    select: {
+      id: true,
+      title: true,
+      category: true,
+      category_other: true,
+      subcategory: true,
+      item_type: true,
+      description: true,
+      created_at: true,
+    },
+    orderBy: { created_at: "desc" },
+    take: PREOWNED_SEARCH_CANDIDATES,
+  });
   const hits = rankListings(
     buildSearchIndex(
       candidates.map((d) => ({
-        id: d._id,
+        id: d.id,
         name: d.title ?? "",
         category: `${d.category ?? ""} ${d.category_other ?? ""} ${hierarchyWords(
           mainSlug(d.category ?? ""),
           d.subcategory,
           d.item_type,
         )}`,
-        description: d.description ?? "",
+        description: Array.from(d.description ?? "")
+          .slice(0, DESCRIPTION_CHARS)
+          .join(""),
         storeName: "",
         createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,
       })),
@@ -214,10 +230,11 @@ export async function findPreowned(
   );
   if (!hits.length) return [];
   const rank = new Map(hits.map((h, i) => [h.id, i]));
-  const docs = await col
-    .preowned()
-    .find({ ...filter, _id: { $in: hits.map((h) => h.id) } })
-    .toArray();
+  const docs = preownedRows.docs(
+    await p.preOwnedListing.findMany({
+      where: { AND: [filter, { id: { in: hits.map((h) => h.id) } }] },
+    }),
+  );
   docs.sort((a, b) => rank.get(a._id)! - rank.get(b._id)!);
   if (sort === "price_asc") docs.sort((a, b) => a.price - b.price);
   if (sort === "price_desc") docs.sort((a, b) => b.price - a.price);
@@ -233,13 +250,18 @@ preownedRouter.get("/preowned", async (req, res) => {
 
 preownedRouter.get("/preowned/mine", requireUser, async (req, res) => {
   const u = me(req);
-  const docs = await col.preowned().find({ owner_id: u.id }).sort({ created_at: -1 }).toArray();
+  const docs = preownedRows.docs(
+    await db().preOwnedListing.findMany({
+      where: { owner_id: u.id },
+      orderBy: { created_at: "desc" },
+    }),
+  );
   res.json(await preownedToApi(docs, u));
 });
 
 preownedRouter.get("/preowned/:id", async (req, res) => {
   const viewer = await optionalUser(req);
-  const doc = await col.preowned().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   const canSeeHidden =
     !!viewer && !!doc && (doc.owner_id === viewer.id || (await isAdmin(viewer.id)));
   if (!doc || (doc.moderation !== "visible" && !canSeeHidden)) throw notFound("Listing not found");
@@ -272,13 +294,13 @@ preownedRouter.post("/preowned", requireUser, async (req, res) => {
     created_at: now,
     updated_at: now,
   };
-  await col.preowned().insertOne(doc);
+  await db().preOwnedListing.create({ data: preownedRows.data(doc) });
   res.status(201).json((await preownedToApi([doc], u))[0]);
 });
 
 preownedRouter.patch("/preowned/:id", requireUser, async (req, res) => {
   const u = me(req);
-  const doc = await col.preowned().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   assertOwner(doc, u.id, "Listing");
   const body = parse(listingSchema.partial(), req.body);
   checkPrices(
@@ -319,7 +341,10 @@ preownedRouter.patch("/preowned/:id", requireUser, async (req, res) => {
   }
   if (body.original_price !== undefined) set.original_price = body.original_price;
   if (body.images !== undefined) set.images = await ownImages("preowned", u.id, body.images);
-  await col.preowned().updateOne({ _id: doc!._id, owner_id: u.id }, { $set: set });
+  await db().preOwnedListing.updateMany({
+    where: { id: doc!._id, owner_id: u.id },
+    data: preownedRows.patch(set),
+  });
   res.json({ ok: true });
 });
 
@@ -334,7 +359,7 @@ preownedRouter.patch("/preowned/:id/status", requireUser, async (req, res) => {
     z.object({ status: z.enum(["available", "sold"]), sold_price: money.nullable().optional() }),
     req.body,
   );
-  const doc = await col.preowned().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   assertOwner(doc, u.id, "Listing");
   let soldPrice: number | null = null;
   if (body.status === "sold") {
@@ -349,24 +374,22 @@ preownedRouter.patch("/preowned/:id/status", requireUser, async (req, res) => {
         throw badRequest("The agreed price can't be higher than the listed price.");
     }
   }
-  await col.preowned().updateOne(
-    { _id: doc!._id, owner_id: u.id },
-    {
-      $set: {
-        status: body.status,
-        sold_at: body.status === "sold" ? new Date() : null,
-        sold_price: soldPrice,
-        updated_at: new Date(),
-      },
+  await db().preOwnedListing.updateMany({
+    where: { id: doc!._id, owner_id: u.id },
+    data: {
+      status: body.status,
+      sold_at: body.status === "sold" ? new Date() : null,
+      sold_price: soldPrice,
+      updated_at: new Date(),
     },
-  );
+  });
   res.json({ ok: true });
 });
 
 preownedRouter.delete("/preowned/:id", requireUser, async (req, res) => {
   const u = me(req);
-  const doc = await col.preowned().findOne({ _id: req.params["id"] });
+  const doc = await listingById(req.params["id"]);
   assertOwner(doc, u.id, "Listing");
-  await col.preowned().deleteOne({ _id: doc!._id, owner_id: u.id });
+  await db().preOwnedListing.deleteMany({ where: { id: doc!._id, owner_id: u.id } });
   res.json({ ok: true });
 });

@@ -1,9 +1,11 @@
 import { Router } from "express";
-import type { Document } from "mongodb";
 import { z } from "zod";
 import type { AdminProductList, AdminProductRow, StoreStatus } from "../../shared/types";
 import { auditFor, logAdmin } from "../lib/adminAudit";
-import { col, type ProductDoc } from "../lib/db";
+import type { Prisma } from "../generated/prisma/client";
+import { db, PRODUCT_INCLUDE, products as productRows, type ProductDoc } from "../lib/db";
+import { escapeLike } from "../lib/modules";
+import { NOT_HIDDEN } from "../lib/productVisibility";
 import { notFound, parse, requireStaff, uuid } from "../lib/http";
 import { notifyUser } from "../lib/notify";
 
@@ -16,16 +18,15 @@ export const adminProductsRouter = Router();
 adminProductsRouter.use(requireStaff);
 
 export const PRODUCTS_PAGE_SIZE = 25;
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 type StoreRef = { name: string; status: StoreStatus };
 
 async function storesFor(ids: string[]): Promise<Map<string, StoreRef>> {
-  const stores = await col
-    .stores()
-    .find({ _id: { $in: [...new Set(ids)] } }, { projection: { name: 1, status: 1 } })
-    .toArray();
-  return new Map(stores.map((s) => [s._id, { name: s.name, status: s.status }]));
+  const stores = await db().store.findMany({
+    where: { id: { in: [...new Set(ids)] } },
+    select: { id: true, name: true, status: true },
+  });
+  return new Map(stores.map((s) => [s.id, { name: s.name, status: s.status as StoreStatus }]));
 }
 
 function toRow(p: ProductDoc, stores: Map<string, StoreRef>): AdminProductRow {
@@ -61,32 +62,34 @@ adminProductsRouter.get("/", async (req, res) => {
     }),
     req.query,
   );
-  const and: Document[] = [];
+  const and: Prisma.ProductWhereInput[] = [];
   if (query.q) {
-    const rx = { $regex: escapeRegex(query.q), $options: "i" };
-    const stores = await col
-      .stores()
-      .find({ name: rx }, { projection: { _id: 1 } })
-      .limit(200)
-      .toArray();
+    const like = { contains: escapeLike(query.q), mode: "insensitive" as const };
+    const stores = await db().store.findMany({
+      where: { name: like },
+      select: { id: true },
+      take: 200,
+    });
     and.push({
-      $or: [{ name: rx }, { _id: query.q }, { store_id: { $in: stores.map((s) => s._id) } }],
+      OR: [{ name: like }, { id: query.q }, { store_id: { in: stores.map((s) => s.id) } }],
     });
   }
   if (query.status === "hidden") and.push({ moderation: "hidden" });
-  if (query.status === "visible") and.push({ moderation: { $ne: "hidden" } });
+  if (query.status === "visible") and.push(NOT_HIDDEN);
   if (query.store) and.push({ store_id: query.store });
-  const filter = and.length ? { $and: and } : {};
+  const filter: Prisma.ProductWhereInput = and.length ? { AND: and } : {};
 
   const [docs, total] = await Promise.all([
-    col
-      .products()
-      .find(filter)
-      .sort({ created_at: -1, _id: -1 })
-      .skip((query.page - 1) * PRODUCTS_PAGE_SIZE)
-      .limit(PRODUCTS_PAGE_SIZE)
-      .toArray(),
-    col.products().countDocuments(filter),
+    db()
+      .product.findMany({
+        where: filter,
+        include: PRODUCT_INCLUDE,
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        skip: (query.page - 1) * PRODUCTS_PAGE_SIZE,
+        take: PRODUCTS_PAGE_SIZE,
+      })
+      .then(productRows.docs),
+    db().product.count({ where: filter }),
   ]);
   const stores = await storesFor(docs.map((p) => p.store_id));
   const out: AdminProductList = {
@@ -101,7 +104,7 @@ adminProductsRouter.get("/", async (req, res) => {
 /** The admin history of one product. */
 adminProductsRouter.get("/:id/audit", async (req, res) => {
   const id = parse(uuid, req.params["id"]);
-  if (!(await col.products().findOne({ _id: id }, { projection: { _id: 1 } })))
+  if (!(await db().product.findUnique({ where: { id }, select: { id: true } })))
     throw notFound("Product not found");
   res.set("cache-control", "no-store").json(await auditFor("product", id));
 });
@@ -120,32 +123,30 @@ adminProductsRouter.post("/:id/moderation", async (req, res) => {
     req.body,
   );
   const now = new Date();
-  const updated =
+  // Only from the other state: repeating the current one changes nothing.
+  const changed =
     body.action === "hide"
-      ? await col.products().findOneAndUpdate(
-          { _id: id, moderation: { $ne: "hidden" } },
-          {
-            $set: {
-              moderation: "hidden",
-              moderation_reason: body.reason,
-              moderated_at: now,
-              // A hidden product can't stay featured by an admin.
-              featured_university_slug: null,
-            },
+      ? await db().product.updateMany({
+          where: { AND: [{ id }, NOT_HIDDEN] },
+          data: {
+            moderation: "hidden",
+            moderation_reason: body.reason,
+            moderated_at: now,
+            // A hidden product can't stay featured by an admin.
+            featured_university_slug: null,
           },
-          { returnDocument: "after" },
-        )
-      : await col
-          .products()
-          .findOneAndUpdate(
-            { _id: id, moderation: "hidden" },
-            { $set: { moderation: "visible", moderation_reason: null, moderated_at: now } },
-            { returnDocument: "after" },
-          );
+        })
+      : await db().product.updateMany({
+          where: { id, moderation: "hidden" },
+          data: { moderation: "visible", moderation_reason: null, moderated_at: now },
+        });
+  const load = async () =>
+    productRows.maybe(await db().product.findUnique({ where: { id }, include: PRODUCT_INCLUDE }));
+  const updated = changed.count === 1 ? await load() : null;
 
   if (!updated) {
     // Already in the requested state (or no such product).
-    const current = await col.products().findOne({ _id: id });
+    const current = await load();
     if (!current) throw notFound("Product not found");
     return res.json(toRow(current, await storesFor([current.store_id])));
   }

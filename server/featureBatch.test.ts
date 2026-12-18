@@ -4,40 +4,33 @@
  * delivery zones / pickup / cash-out charges recalculated by the server at checkout,
  * seller onboarding while pending, the 3-day "new" window, followed stores with
  * purchase counts, popular searches, the mixed "All" search, and the extended reports.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("Feature batch", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Feature batch", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
   let presence: typeof import("./lib/presence");
-  const dbName = `cc_fb_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("featureBatch");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     presence = await import("./lib/presence");
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -94,8 +87,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
 
   it("sets up an admin, a buyer, two approved stores and a pending one", async () => {
     admin = await signUp("admin@diu.edu.bd", "Admin");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     buyer = await signUp("buyer@diu.edu.bd", "Buyer One");
@@ -136,7 +128,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
     it("a pending seller sets up the store and adds products; nothing is public", async () => {
       const acc = (await newbie.get("/api/seller/account")).body;
       expect(acc.store.status).toBe("pending");
-      expect(acc.store.setup_prompt_seen_at ?? null).toBeNull();
+      expect(acc.store.setup_prompt_seen_at).toBeNull();
       // the one-time prompt is remembered
       expect((await post(newbie, "/api/seller/store/setup-prompt")).status).toBe(200);
       const after = (await newbie.get("/api/seller/account")).body.store;
@@ -168,7 +160,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
 
     it("once approved the category is admin-managed (changes are ignored)", async () => {
       await patch(seller, "/api/seller/store", { category: "Stationery" });
-      expect((await db.col.stores().findOne({ _id: store }))!.category).toBe("Electronics");
+      expect((await t.col.stores().findOne({ _id: store }))!.category).toBe("Electronics");
     });
   });
 
@@ -267,7 +259,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
         total: 1, // ignored
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o).toMatchObject({
         subtotal: 1000,
         shipping_fee: 30,
@@ -280,7 +272,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
     it("halls need no address; a free hall charges nothing", async () => {
       const r = await place({ fulfillment: "delivery", zone: "hall", hall: "rasg_1" });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o).toMatchObject({ shipping_fee: 0, delivery_address: "Hall — RASG - 1" });
       expect(o.fulfillment).toMatchObject({ zone_key: "hall", hall: "RASG - 1" });
     });
@@ -300,7 +292,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
     it("pickup is free, needs no address and is recorded", async () => {
       const r = await place({ fulfillment: "pickup" });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o).toMatchObject({
         shipping_fee: 0,
         delivery_address: "Pickup: Knowledge Tower, AB4 Building",
@@ -318,7 +310,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
         trx_ids: { [store]: "TRX9999ZZZZ" },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       // (1000 + 30) × 1.0185 = 1049.055 → 1050
       expect(o.payment).toMatchObject({ amount: 1050, base_amount: 1030, cashout_charge: 20 });
       expect(o.total).toBe(1030); // the seller's order total is unchanged
@@ -343,7 +335,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
       expect(r.status, JSON.stringify(r.body)).toBe(400);
       r = await post(buyer, "/api/orders", { ...base, fulfillment: "pickup" });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o).toMatchObject({ shipping_fee: 0, total: 500, fulfillment: { method: "pickup" } });
     });
   });
@@ -355,7 +347,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
       expect((await post(buyer, `/api/follows/stores/${store}`)).status).toBe(200);
       expect((await post(buyer, `/api/follows/stores/${store2}`)).status).toBe(200);
       // cancel one pending order from store2: it must not count
-      const o = await db.col.orders().findOne({ store_id: store2, buyer_id: buyerId });
+      const o = await t.col.orders().findOne({ store_id: store2, buyer_id: buyerId });
       expect((await post(buyer, `/api/orders/${o!._id}/cancel`)).status).toBe(200);
       const list = (await buyer.get("/api/follows")).body as Array<{
         id: string;
@@ -367,7 +359,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
       const b = list.find((s) => s.id === store2)!;
       expect(a).toMatchObject({ status: "approved", active_product_count: 1 });
       // one pen per order placed above (delivery, hall, pickup, bKash), all still pending
-      const placed = await db.col.orders().countDocuments({ store_id: store, buyer_id: buyerId });
+      const placed = await t.col.orders().countDocuments({ store_id: store, buyer_id: buyerId });
       expect(placed).toBe(4);
       expect(a.purchased_count).toBe(4);
       expect(b.purchased_count).toBe(0);
@@ -429,7 +421,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
       expect(away.online).toBe(false);
       expect(away.last_seen_at).toBeTruthy();
       // stale heartbeat → offline, never falsely online
-      await db.col
+      await t.col
         .presence()
         .updateOne({ _id: sellerId }, { $set: { online_until: new Date(Date.now() - 1000) } });
       expect((await otherOf()).online).toBe(false);
@@ -442,7 +434,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
 
   describe("new listings", () => {
     it("the New filter returns only listings created in the last 3 days", async () => {
-      await db.col
+      await t.col
         .products()
         .updateOne(
           { _id: lamp },
@@ -491,7 +483,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
   describe("reports", () => {
     let orderId: string;
     it("a seller reports the buyer of their own order, once; nobody else can", async () => {
-      orderId = (await db.col.orders().findOne({ store_id: store, buyer_id: buyerId }))!._id;
+      orderId = (await t.col.orders().findOne({ store_id: store, buyer_id: buyerId }))!._id;
       const body = {
         target_type: "buyer",
         target_id: orderId,
@@ -503,7 +495,7 @@ describe.skipIf(!MONGO)("Feature batch", () => {
       const r = await post(seller, "/api/complaints", body);
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       expect((await post(seller, "/api/complaints", body)).status).toBe(409); // dedupe
-      const doc = (await db.col.complaints().findOne({ _id: r.body.id }))!;
+      const doc = (await t.col.complaints().findOne({ _id: r.body.id }))!;
       expect(doc).toMatchObject({ reporter_role: "seller", subject_user_id: buyerId });
       // the reporter's own view never shows the buyer's id
       expect(JSON.stringify(r.body)).not.toContain(buyerId);

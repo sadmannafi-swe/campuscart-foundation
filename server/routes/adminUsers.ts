@@ -1,5 +1,4 @@
 import { Router } from "express";
-import { ObjectId, type Document } from "mongodb";
 import { z } from "zod";
 import {
   BAN_DURATIONS_DAYS,
@@ -11,7 +10,9 @@ import {
 } from "../../shared/types";
 import { getAuth } from "../lib/auth";
 import { auditFor, logAdmin } from "../lib/adminAudit";
-import { col } from "../lib/db";
+import type { Prisma } from "../generated/prisma/client";
+import { db } from "../lib/db";
+import { escapeLike } from "../lib/modules";
 import { adminEmails, badRequest, HttpError, me, notFound, parse, requireAdmin } from "../lib/http";
 import { assignStaffRole, removeModerator } from "../lib/staff";
 
@@ -25,28 +26,30 @@ export const adminUsersRouter = Router();
 adminUsersRouter.use(requireAdmin);
 
 export const USERS_PAGE_SIZE = 25;
-const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Better Auth account ids are 24 hex characters (ObjectId-shaped, kept from MongoDB). */
+const AUTH_ID_RE = /^[0-9a-f]{24}$/i;
 const authContext = () => getAuth().$context;
 
 /** Only what the admin list needs: never the student ID, avatar id or password. */
-const LIST_PROJECTION = {
-  name: 1,
-  email: 1,
-  emailVerified: 1,
-  role: 1,
-  banned: 1,
-  banReason: 1,
-  banExpires: 1,
-  createdAt: 1,
-} as const;
+const LIST_SELECT = {
+  id: true,
+  name: true,
+  email: true,
+  emailVerified: true,
+  role: true,
+  banned: true,
+  banReason: true,
+  banExpires: true,
+  createdAt: true,
+} as const satisfies Prisma.UserSelect;
+type ListedUser = Prisma.UserGetPayload<{ select: typeof LIST_SELECT }>;
 
-const staffRoleIn = (d: Document): "admin" | "moderator" | null =>
-  d["role"] === "admin" || d["role"] === "moderator" ? d["role"] : null;
+const staffRoleIn = (d: Pick<ListedUser, "role">): "admin" | "moderator" | null =>
+  d.role === "admin" || d.role === "moderator" ? d.role : null;
 
-const isBannedNow = (d: Document) => {
-  if (d["banned"] !== true) return false;
-  const until = d["banExpires"];
+const isBannedNow = (d: Pick<ListedUser, "banned" | "banExpires">) => {
+  if (d.banned !== true) return false;
+  const until = d.banExpires;
   return !(until instanceof Date && until.getTime() <= Date.now());
 };
 
@@ -54,48 +57,48 @@ type StoreRef = { id: string; name: string; status: StoreStatus };
 
 /** The store (if any) of each user, by user id. */
 async function storesByUser(userIds: string[]): Promise<Map<string, StoreRef>> {
-  const sellers = await col
-    .sellers()
-    .find({ user_id: { $in: userIds } }, { projection: { user_id: 1 } })
-    .toArray();
-  const stores = await col
-    .stores()
-    .find(
-      { seller_id: { $in: sellers.map((s) => s._id) } },
-      { projection: { seller_id: 1, name: 1, status: 1 } },
-    )
-    .toArray();
-  const userBySeller = new Map(sellers.map((s) => [s._id, s.user_id]));
+  const sellers = await db().seller.findMany({
+    where: { user_id: { in: userIds } },
+    select: { id: true, user_id: true },
+  });
+  const stores = await db().store.findMany({
+    where: { seller_id: { in: sellers.map((s) => s.id) } },
+    select: { id: true, seller_id: true, name: true, status: true },
+  });
+  const userBySeller = new Map(sellers.map((s) => [s.id, s.user_id]));
   const out = new Map<string, StoreRef>();
   for (const s of stores) {
     const uid = userBySeller.get(s.seller_id);
-    if (uid) out.set(uid, { id: s._id, name: s.name, status: s.status });
+    if (uid) out.set(uid, { id: s.id, name: s.name, status: s.status as StoreStatus });
   }
   return out;
 }
 
-function toRow(d: Document, stores: Map<string, StoreRef>): AdminUserRow {
-  const id = String(d["_id"]);
-  const email = String(d["email"] ?? "");
+function toRow(d: ListedUser, stores: Map<string, StoreRef>): AdminUserRow {
+  const id = d.id;
+  const email = d.email ?? "";
   const banned = isBannedNow(d);
-  const until = d["banExpires"];
+  const until = d.banExpires;
   return {
     id,
-    name: String(d["name"] ?? ""),
+    name: d.name ?? "",
     email,
-    email_verified: d["emailVerified"] === true,
+    email_verified: d.emailVerified === true,
     role: staffRoleIn(d) ?? "user",
     banned,
-    ban_reason: banned ? String(d["banReason"] ?? "") || null : null,
+    ban_reason: banned ? d.banReason || null : null,
     ban_expires: banned && until instanceof Date ? until.toISOString() : null,
-    created_at: d["createdAt"] instanceof Date ? d["createdAt"].toISOString() : null,
+    created_at: d.createdAt instanceof Date ? d.createdAt.toISOString() : null,
     store: stores.get(id) ?? null,
     admin_by_config: email !== "" && adminEmails().includes(email.toLowerCase()),
   };
 }
 
-async function findUser(id: string): Promise<Document> {
-  const doc = await col.users().findOne({ _id: userKey(id) } as never);
+async function findUser(id: string) {
+  const doc = await db().user.findUnique({
+    where: { id },
+    select: { ...LIST_SELECT, phone: true, department: true, batch: true },
+  });
   if (!doc) throw notFound("User not found");
   return doc;
 }
@@ -117,36 +120,36 @@ adminUsersRouter.get("/", async (req, res) => {
     req.query,
   );
   const now = new Date();
-  const and: Document[] = [];
+  const and: Prisma.UserWhereInput[] = [];
   if (query.q) {
-    const rx = { $regex: escapeRegex(query.q), $options: "i" };
-    const or: Document[] = [{ name: rx }, { email: rx }];
-    if (ObjectId.isValid(query.q)) or.push({ _id: new ObjectId(query.q) });
-    and.push({ $or: or });
+    const like = { contains: escapeLike(query.q), mode: "insensitive" as const };
+    const or: Prisma.UserWhereInput[] = [{ name: like }, { email: like }];
+    if (AUTH_ID_RE.test(query.q)) or.push({ id: query.q.toLowerCase() });
+    and.push({ OR: or });
   }
   if (query.role === "admin") and.push({ role: "admin" });
   if (query.role === "moderator") and.push({ role: "moderator" });
-  if (query.role === "user") and.push({ role: { $nin: ["admin", "moderator"] } });
+  if (query.role === "user")
+    and.push({ OR: [{ role: null }, { role: { notIn: ["admin", "moderator"] } }] });
   if (query.status === "banned")
-    and.push({
-      banned: true,
-      $or: [{ banExpires: null }, { banExpires: { $exists: false } }, { banExpires: { $gt: now } }],
-    });
+    and.push({ banned: true, OR: [{ banExpires: null }, { banExpires: { gt: now } }] });
   if (query.status === "active")
-    and.push({ $or: [{ banned: { $ne: true } }, { banExpires: { $lte: now } }] });
-  const filter = and.length ? { $and: and } : {};
+    and.push({
+      OR: [{ banned: null }, { banned: { not: true } }, { banExpires: { lte: now } }],
+    });
+  const filter: Prisma.UserWhereInput = and.length ? { AND: and } : {};
 
   const [docs, total] = await Promise.all([
-    col
-      .users()
-      .find(filter, { projection: LIST_PROJECTION })
-      .sort({ createdAt: -1, _id: -1 })
-      .skip((query.page - 1) * USERS_PAGE_SIZE)
-      .limit(USERS_PAGE_SIZE)
-      .toArray(),
-    col.users().countDocuments(filter),
+    db().user.findMany({
+      where: filter,
+      select: LIST_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: (query.page - 1) * USERS_PAGE_SIZE,
+      take: USERS_PAGE_SIZE,
+    }),
+    db().user.count({ where: filter }),
   ]);
-  const stores = await storesByUser(docs.map((d) => String(d["_id"])));
+  const stores = await storesByUser(docs.map((d) => d.id));
   const out: AdminUserList = {
     users: docs.map((d) => toRow(d, stores)),
     total,
@@ -163,23 +166,17 @@ adminUsersRouter.get("/:id", async (req, res) => {
   const ctx = await authContext();
   const [stores, orderCounts, sessions, audit] = await Promise.all([
     storesByUser([id]),
-    col
-      .orders()
-      .aggregate<{ _id: string; n: number }>([
-        { $match: { buyer_id: id } },
-        { $group: { _id: "$status", n: { $sum: 1 } } },
-      ])
-      .toArray(),
+    db().order.groupBy({ by: ["status"], where: { buyer_id: id }, _count: { _all: true } }),
     ctx.internalAdapter.listSessions(id),
     auditFor("user", id),
   ]);
   const orders = { confirmed: 0, delivered: 0, cancelled: 0 };
-  for (const c of orderCounts) orders[normalizeOrderStatus(c._id)] += c.n;
+  for (const c of orderCounts) orders[normalizeOrderStatus(c.status)] += c._count._all;
   const out: AdminUserDetail = {
     ...toRow(doc, stores),
-    phone: String(doc["phone"] ?? ""),
-    department: String(doc["department"] ?? ""),
-    batch: String(doc["batch"] ?? ""),
+    phone: doc.phone ?? "",
+    department: doc.department ?? "",
+    batch: doc.batch ?? "",
     orders,
     active_sessions: sessions.filter((s) => new Date(s.expiresAt).getTime() > Date.now()).length,
     audit,
@@ -232,7 +229,7 @@ adminUsersRouter.post("/:id/ban", async (req, res) => {
 adminUsersRouter.post("/:id/unban", async (req, res) => {
   const id = String(req.params["id"]);
   const doc = await findUser(id);
-  if (doc["banned"] !== true) return res.json(toRow(doc, await storesByUser([id])));
+  if (doc.banned !== true) return res.json(toRow(doc, await storesByUser([id])));
   const ctx = await authContext();
   await ctx.internalAdapter.updateUser(id, { banned: false, banReason: null, banExpires: null });
   await logAdmin(req, "user_unban", "user", id);

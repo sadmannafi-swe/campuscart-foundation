@@ -2,21 +2,19 @@
  * Marketplace complaints: who may file what, abuse limits, privacy (reporter + admins
  * only, no internal notes for the reporter), the admin workflow with notifications and
  * audit, and anonymising on account deletion.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("marketplace complaints", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("marketplace complaints", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
   let lib: typeof import("./lib/complaints");
-  const dbName = `cc_test_complaints_${Date.now()}`;
 
   type Agent = ReturnType<typeof request.agent>;
   const post = (a: Agent, url: string, body?: object) =>
@@ -46,19 +44,14 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "complaints-admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("complaints");
     db = await import("./lib/db");
     lib = await import("./lib/complaints");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
 
     admin = await signUp("complaints-admin@diu.edu.bd", "Queue Admin");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "complaints-admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     seller = await signUp("shop-owner@diu.edu.bd", "Shop Owner");
@@ -116,8 +109,7 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
 
   afterAll(async () => {
     delete process.env["ADMIN_EMAILS"];
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const file = (a: Agent, target_type: string, target_id: string, category: string, extra = {}) =>
@@ -154,7 +146,7 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
     expect((await file(seller, "store", store, "scam")).status).toBe(400);
     // Order complaints: the buyer of that order only; others get the same 404 as a missing one.
     expect((await file(other, "order", order, "not_delivered")).status).toBe(404);
-    expect(await db.col.complaints().countDocuments({})).toBe(0);
+    expect(await t.col.complaints().countDocuments({})).toBe(0);
   });
 
   it("files product, store and order complaints, one open complaint per target", async () => {
@@ -203,7 +195,7 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
     const reporter = await signUp("busy-reporter@diu.edu.bd", "Busy Reporter");
     const rid = await idOf(reporter);
     const now = new Date();
-    await db.col.complaints().insertMany(
+    await t.col.complaints().insertMany(
       Array.from({ length: lib.COMPLAINTS_PER_DAY }, (_, i) => ({
         _id: crypto.randomUUID(),
         university_slug: "diu",
@@ -329,7 +321,7 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
     expect(JSON.stringify(mine)).not.toContain("Queue Admin");
 
     // Once closed, the reporter may complain about the same product again.
-    const doc = await db.col.complaints().findOne({ _id: mineId });
+    const doc = await t.col.complaints().findOne({ _id: mineId });
     expect(doc?.open_key).toBeUndefined();
 
     // Reopening restores the lock and tells the reporter.
@@ -337,11 +329,11 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
     expect(d.status).toBe(200);
     expect(d.body).toMatchObject({ status: "in_review", resolution_note: null });
     expect(await notes(buyer, "complaint_reopened")).toHaveLength(1);
-    expect((await db.col.complaints().findOne({ _id: mineId }))?.open_key).toBe(
+    expect((await t.col.complaints().findOne({ _id: mineId }))?.open_key).toBe(
       `${buyerId}:product:${product}`,
     );
 
-    const audit = await db.col
+    const audit = await t.col
       .adminAudit()
       .find({ target_type: "complaint", target_id: mineId })
       .sort({ created_at: 1 })
@@ -384,8 +376,8 @@ describe.skipIf(!MONGO)("marketplace complaints", () => {
     const rid = await idOf(reporter);
     expect((await file(reporter, "store", store, "harassment")).status).toBe(201);
     await scrubUserData(rid, "leaving-user@diu.edu.bd");
-    expect(await db.col.complaints().countDocuments({ reporter_id: rid })).toBe(0);
-    const kept = await db.col.complaints().findOne({ category: "harassment" });
+    expect(await t.col.complaints().countDocuments({ reporter_id: rid })).toBe(0);
+    const kept = await t.col.complaints().findOne({ category: "harassment" });
     expect(kept?.reporter_id).toMatch(/^deleted-/);
     expect(kept?.open_key).toBeUndefined();
     const d = await admin.get(`/api/admin/complaints/${kept!._id}`);

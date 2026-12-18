@@ -4,39 +4,32 @@
  * with a shared hall charge, Bangla/Banglish search, internal Admin/Moderator
  * eligibility, the account search, the role notice, seller-only accounts, Department
  * "Other", and Moderators locked out of Users and Popular Searches.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { rankTexts } from "../shared/search";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Spec 3: feature updates", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_spec3_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("spec3");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -48,7 +41,7 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
       .send(body ?? {});
   const patch = (a: Agent, url: string, body: object) =>
     a.patch(url).set("origin", ORIGIN).send(body);
-  const users = () => client.db(dbName).collection("user");
+  const users = () => t.collection("user");
 
   async function signUp(email: string, name: string, extra: object = {}) {
     const a = agent();
@@ -226,7 +219,7 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
     it("accepts up to 500 words (more than the old 200 characters)", async () => {
       const r = await patch(seller, "/api/seller/store", { description: words(500) });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      const doc = (await db.col.stores().findOne({ _id: store }))!;
+      const doc = (await t.col.stores().findOne({ _id: store }))!;
       expect(doc.description.split(" ")).toHaveLength(500);
     });
     it("refuses 501 words, on create and on edit", async () => {
@@ -234,14 +227,14 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
       expect(r.status).toBe(400);
       expect(JSON.stringify(r.body)).toMatch(/500 words/);
       // nothing was truncated or overwritten
-      expect((await db.col.stores().findOne({ _id: store }))!.description.split(" ")).toHaveLength(
+      expect((await t.col.stores().findOne({ _id: store }))!.description.split(" ")).toHaveLength(
         500,
       );
     });
     it("leaves an existing long description untouched when other fields change", async () => {
-      await db.col.stores().updateOne({ _id: store }, { $set: { description: words(600) } });
+      await t.col.stores().updateOne({ _id: store }, { $set: { description: words(600) } });
       expect((await patch(seller, "/api/seller/store", { name: "কোলবালিশ ঘর" })).status).toBe(200);
-      expect((await db.col.stores().findOne({ _id: store }))!.description.split(" ")).toHaveLength(
+      expect((await t.col.stores().findOne({ _id: store }))!.description.split(" ")).toHaveLength(
         600,
       );
       await patch(seller, "/api/seller/store", { description: "Pillows and bolsters" });
@@ -275,7 +268,7 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
         hall_shared: { charge: 25, free: false },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      const doc = (await db.col.stores().findOne({ _id: store }))!;
+      const doc = (await t.col.stores().findOne({ _id: store }))!;
       expect(doc.delivery?.hall_shared).toEqual({ charge: 25, free: false });
       expect(doc.delivery?.halls?.["rasg_2"]).toMatchObject({ charge: 25, free: false });
       expect((await save({ hall_shared: { charge: 0, free: false } })).status).toBe(400);
@@ -291,7 +284,7 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
         hall_shared: null,
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      expect((await db.col.stores().findOne({ _id: store }))!.delivery?.hall_shared).toBeNull();
+      expect((await t.col.stores().findOne({ _id: store }))!.delivery?.hall_shared).toBeNull();
     });
 
     it("charges the selected hall's own charge and saves zone + charge on the order", async () => {
@@ -314,11 +307,11 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
         });
       let r = await order("yksg_2");
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      let doc = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      let doc = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(doc.shipping_fee).toBe(40);
       expect(doc.fulfillment).toMatchObject({ zone_key: "hall", hall: "YKSG - 2" });
       r = await order("yksg_1");
-      doc = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      doc = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(doc.shipping_fee).toBe(0);
       // an inactive hall can't be chosen
       expect((await order("rasg_1")).status).toBe(400);
@@ -485,7 +478,7 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
       // refresh: still there, still one
       expect((await target.get("/api/account/role-notices")).body).toHaveLength(1);
       expect(
-        await db.col
+        await t.col
           .notifications()
           .countDocuments({ user_id: targetId, kind: "staff_role_assigned" }),
       ).toBe(1);
@@ -504,7 +497,7 @@ describe.skipIf(!MONGO)("Spec 3: feature updates", () => {
     });
 
     it("Moderators can't reach Users or Popular Searches; Admins can", async () => {
-      await db.col
+      await t.col
         .staffRoles()
         .updateOne({ active_key: targetId }, { $set: { profile_completed_at: new Date() } });
       for (const url of [

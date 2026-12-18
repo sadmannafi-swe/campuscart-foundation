@@ -3,37 +3,30 @@
  * (session_roles). It survives across requests (refresh, closing and reopening the
  * browser), is separate for each sign-in, is refused for types the account doesn't
  * have, and lives exactly as long as the session it belongs to.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const PASSWORD = "password123";
 
-describe.skipIf(!MONGO)("account switching", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("account switching", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_test_switch_${Date.now()}`;
-  const db = () => client.db(dbName);
+  const db = () => ({ collection: (name: string) => t.collection(name) });
 
   beforeAll(async () => {
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
-    const lib = await import("./lib/db");
-    lib.setDbForTests(client, dbName);
+    t = await openTestDatabase("accountSwitch");
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await db().dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   async function signUp(email: string) {
@@ -72,6 +65,10 @@ describe.skipIf(!MONGO)("account switching", () => {
         user_id: u.id,
         seller_id: randomUUID(),
         name: "Switch Test Store",
+        description: "",
+        category: "others",
+        contact_number: "01700000000",
+        updated_at: new Date(),
         status: "approved",
         university_slug: "diu",
         created_at: new Date(),
@@ -113,11 +110,9 @@ describe.skipIf(!MONGO)("account switching", () => {
     expect((await switchTo(agent, "seller")).status).toBe(200);
     // Better Auth has since extended the session (it does so while it is used).
     const later = new Date(Date.now() + 40 * 86_400_000);
-    const { ObjectId } = await import("mongodb");
-    const userKey = ObjectId.isValid(id) ? new ObjectId(id) : id;
     await db()
       .collection("session")
-      .updateMany({ userId: userKey }, { $set: { expiresAt: later } });
+      .updateMany({ userId: id }, { $set: { expiresAt: later } });
     expect((await roles(agent)).active).toBe("seller");
     const saved = await db().collection("session_roles").findOne({ user_id: id });
     expect(saved?.["expires_at"].getTime()).toBe(later.getTime());

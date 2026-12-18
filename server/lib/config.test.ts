@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkConfig, reportConfigIssues } from "./config";
 
 const GOOD = {
-  MONGODB_URI: "mongodb+srv://app:pw-should-never-print@cluster0.example.net/",
+  DATABASE_URL:
+    "postgresql://app:pw-should-never-print@ep-example.ap-southeast-1.aws.example.net/campuscart?sslmode=require",
   BETTER_AUTH_SECRET: "s".repeat(44),
   SITE_URL: "https://campuscart.example",
   CRON_SECRET: "c".repeat(32),
@@ -19,30 +20,53 @@ describe("environment configuration check", () => {
   });
 
   it("flags a missing or malformed database connection as an error", () => {
-    expect(checkConfig({ ...GOOD, MONGODB_URI: "" })).toContainEqual(
-      expect.objectContaining({ level: "error", variable: "MONGODB_URI" }),
+    expect(checkConfig({ ...GOOD, DATABASE_URL: "" })).toContainEqual(
+      expect.objectContaining({ level: "error", variable: "DATABASE_URL" }),
     );
-    expect(checkConfig({ ...GOOD, MONGODB_URI: "postgres://x" })[0]).toMatchObject({
+    expect(checkConfig({ ...GOOD, DATABASE_URL: "mongodb://x" })[0]).toMatchObject({
       level: "error",
-      variable: "MONGODB_URI",
+      variable: "DATABASE_URL",
     });
-    expect(vars(checkConfig({ ...GOOD, MONGODB_DB: "bad name!" }))).toContain("MONGODB_DB");
+    expect(vars(checkConfig({ ...GOOD, DIRECT_URL: "mysql://x" }))).toContain("DIRECT_URL");
+    expect(vars(checkConfig({ ...GOOD, DIRECT_URL: "postgresql://h/campuscart" }))).not.toContain(
+      "DIRECT_URL",
+    );
   });
 
-  it("warns when a preview would use the production database name", () => {
-    expect(vars(checkConfig({ ...GOOD, VERCEL_ENV: "preview" }))).toContain("MONGODB_DB");
-    expect(
-      vars(checkConfig({ ...GOOD, VERCEL_ENV: "preview", MONGODB_DB: "campuscart" })),
-    ).toContain("MONGODB_DB");
-    expect(
-      vars(checkConfig({ ...GOOD, VERCEL_ENV: "preview", MONGODB_DB: "campuscart_preview" })),
-    ).not.toContain("MONGODB_DB");
+  it("flags a preview that would use the production database", () => {
+    const preview = (name: string) =>
+      vars(
+        checkConfig({
+          ...GOOD,
+          VERCEL_ENV: "preview",
+          DATABASE_URL: `postgresql://app:pw@ep-example.example.net/${name}?sslmode=require`,
+        }),
+      );
+    expect(preview("campuscart")).toContain("DATABASE_URL");
+    expect(preview("campuscart_preview")).not.toContain("DATABASE_URL");
+  });
+
+  it("warns when production connects without TLS", () => {
+    const { DATABASE_URL: _d, ...rest } = GOOD;
+    const issues = checkConfig({
+      ...rest,
+      DATABASE_URL: "postgresql://app:pw@ep-example.example.net/campuscart",
+      VERCEL_ENV: "production",
+    });
+    expect(issues).toContainEqual(
+      expect.objectContaining({ level: "warning", variable: "DATABASE_URL" }),
+    );
   });
 
   it("warns about a derived or short session secret", () => {
     const { BETTER_AUTH_SECRET: _drop, ...noSecret } = GOOD;
+    // Derived from the old MongoDB URI (kept during the migration): works, with a warning.
+    expect(
+      checkConfig({ ...noSecret, MONGODB_URI: "mongodb+srv://app:pw@cluster0.example.net/" }),
+    ).toContainEqual(expect.objectContaining({ level: "warning", variable: "BETTER_AUTH_SECRET" }));
+    // Neither: sign-in cannot work.
     expect(checkConfig(noSecret)).toContainEqual(
-      expect.objectContaining({ level: "warning", variable: "BETTER_AUTH_SECRET" }),
+      expect.objectContaining({ level: "error", variable: "BETTER_AUTH_SECRET" }),
     );
     expect(vars(checkConfig({ ...GOOD, BETTER_AUTH_SECRET: "short" }))).toContain(
       "BETTER_AUTH_SECRET",
@@ -78,7 +102,7 @@ describe("environment configuration check", () => {
   it("names production-only gaps only in production", () => {
     const prod = vars(
       checkConfig({
-        MONGODB_URI: GOOD.MONGODB_URI,
+        DATABASE_URL: GOOD.DATABASE_URL,
         BETTER_AUTH_SECRET: GOOD.BETTER_AUTH_SECRET,
         VERCEL_ENV: "production",
       }),
@@ -87,14 +111,14 @@ describe("environment configuration check", () => {
       expect.arrayContaining(["SITE_URL", "CRON_SECRET", "CLOUDINARY_URL", "GMAIL_*"]),
     );
     const dev = vars(
-      checkConfig({ MONGODB_URI: GOOD.MONGODB_URI, BETTER_AUTH_SECRET: GOOD.BETTER_AUTH_SECRET }),
+      checkConfig({ DATABASE_URL: GOOD.DATABASE_URL, BETTER_AUTH_SECRET: GOOD.BETTER_AUTH_SECRET }),
     );
     expect(dev).toEqual([]);
   });
 
   it("never includes a value in any message, and only logs (never throws)", () => {
     const env = {
-      MONGODB_URI: "mysql://user:pw-should-never-print@h",
+      DATABASE_URL: "mysql://user:pw-should-never-print@h",
       BETTER_AUTH_SECRET: "tiny-secret",
       CRON_SECRET: "cron-tiny",
       CLOUDINARY_URL: "cloudinary-broken-secret",

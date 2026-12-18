@@ -1,5 +1,40 @@
 # Backup and recovery runbook
 
+> **Two databases during the PostgreSQL migration.** Production still runs on MongoDB
+> Atlas until the cutover is approved; the PostgreSQL (Neon) tools below are for the
+> new database. Both sets of tools stay until MongoDB is retired.
+
+## PostgreSQL (Neon) — this branch's database
+
+| Command                    | What it does                                                   | Touches a database?              |
+| -------------------------- | -------------------------------------------------------------- | -------------------------------- |
+| `npm run db:backup`        | Saves every table to a local folder (gzipped JSONL), encrypted | Reads only (READ ONLY snapshot)  |
+| `npm run db:verify-backup` | Checks a backup folder (either format): checksums, decryption  | No                               |
+| `npm run db:restore`       | Loads a backup into a **new, empty, migrated** database        | Writes only to that new database |
+
+```sh
+# Back up (source: BACKUP_DATABASE_URL, else DIRECT_URL, else DATABASE_URL)
+export BACKUP_DATABASE_URL='postgresql://<read-only-role>:<password>@<neon-host>/<db>?sslmode=require'
+export BACKUP_PASSPHRASE='<16+ characters, kept in your password manager>'
+npm run db:backup -- --yes
+npm run db:verify-backup -- backups/<db>-<timestamp>
+
+# Restore drill: an empty database with the schema, then the restore (one transaction)
+export RESTORE_DATABASE_URL='postgresql://postgres:<pw>@127.0.0.1:5432/campuscart_restore_test'
+DATABASE_URL="$RESTORE_DATABASE_URL" npx prisma migrate deploy
+npm run db:restore -- backups/<db>-<timestamp>
+```
+
+- The backup is one consistent snapshot (REPEATABLE READ, READ ONLY). Sessions,
+  verification tokens and rate-limit counters are left out unless `--include-all`.
+- Restore refuses a target that has data, that has different migrations, or that is named
+  `campuscart`; it inserts in foreign-key order and checks every table's row count before
+  committing.
+- Neon's free plan also keeps a short point-in-time history (restore window) per branch;
+  these file backups are the copy that does not depend on Neon.
+
+## MongoDB Atlas — production until cutover, then the rollback copy
+
 CampusCart's production database runs on a MongoDB Atlas **Free** cluster, and Free
 clusters have **no automatic backups**. Until the cluster moves to a paid tier with
 cloud backups, these manual backups are the only copy of the data.
@@ -8,9 +43,9 @@ The tools are in this repository and run on **your own computer**:
 
 | Command                    | What it does                                          | Touches a database?              |
 | -------------------------- | ----------------------------------------------------- | -------------------------------- |
-| `npm run db:backup`        | Saves every collection to a local folder, encrypted   | Reads only                       |
+| `npm run db:mongo-backup`  | Saves every collection to a local folder, encrypted   | Reads only                       |
 | `npm run db:verify-backup` | Checks a backup folder: checksums, decryption, counts | No                               |
-| `npm run db:restore`       | Loads a backup into a **new, empty** database         | Writes only to that new database |
+| `npm run db:mongo-restore` | Loads a backup into a **new, empty** database         | Writes only to that new database |
 
 Safety rules built into the tools:
 
@@ -72,7 +107,7 @@ IDs) and password hashes. Treat the folder **and** the passphrase like passwords
 ```bash
 export BACKUP_MONGODB_URI='mongodb+srv://<backup-user>:<password>@<cluster-host>/'
 export BACKUP_PASSPHRASE='<from your password manager>'
-npm run db:backup -- --yes
+npm run db:mongo-backup -- --yes
 ```
 
 Type these in your own terminal; don't save them in files inside the repository.
@@ -120,7 +155,7 @@ database on your own computer:
 # A local MongoDB replica set (one-time): see https://www.mongodb.com/docs/manual/installation/
 export RESTORE_MONGODB_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0'
 export BACKUP_PASSPHRASE='<from your password manager>'
-npm run db:restore -- backups/campuscart-<timestamp> --target-db campuscart_drill
+npm run db:mongo-restore -- backups/campuscart-<timestamp> --target-db campuscart_drill
 ```
 
 The restore verifies the backup first, recreates validators and indexes, and
@@ -143,7 +178,7 @@ If production data is lost or damaged:
 
    ```bash
    export RESTORE_MONGODB_URI='mongodb+srv://<admin-user>:<password>@<cluster-host>/'
-   npm run db:restore -- backups/campuscart-<timestamp> --target-db campuscart_restored_20270101 --yes
+   npm run db:mongo-restore -- backups/campuscart-<timestamp> --target-db campuscart_restored_20270101 --yes
    ```
 
 5. Check it (counts in the output, a few records in Atlas Data Explorer).

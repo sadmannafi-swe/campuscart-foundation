@@ -3,38 +3,31 @@
  * follow/unfollow persistence, duplicates and concurrency, own-store rules, the seller's
  * follower count; variant validation, server-side variant pricing, atomic stock
  * reservation (no overselling), restock on cancel, and order item snapshots.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("Store follows and product variants", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Store follows and product variants", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_fv_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("followsVariants");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -100,8 +93,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
 
   it("sets up an admin, two buyers and approved stores", async () => {
     admin = await signUp("admin@diu.edu.bd", "Admin");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     buyer = await signUp("buyer@diu.edu.bd", "Buyer One");
@@ -139,7 +131,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         Array.from({ length: 6 }, () => post(buyer2, `/api/follows/stores/${store}`)),
       );
       expect(burst.every((x) => x.status === 200)).toBe(true);
-      expect(await db.col.storeFollows().countDocuments({ store_id: store })).toBe(2);
+      expect(await t.col.storeFollows().countDocuments({ store_id: store })).toBe(2);
       r = await buyer2.get(`/api/follows/stores/${store}`);
       expect(r.body).toMatchObject({ following: true, follower_count: 2 });
     });
@@ -225,7 +217,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
     stock: number;
     sku?: string;
   };
-  const productDoc = (id: string) => db.col.products().findOne({ _id: id });
+  const productDoc = (id: string) => t.col.products().findOne({ _id: id });
   const variantBy = async (id: string, size: string) =>
     (await productDoc(id))!.variants!.find((v) => Object.values(v.options).includes(size))!;
 
@@ -352,7 +344,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         { product_id: attar, variant_id: v6.id, quantity: 2, price: 1, unit_price: 1 },
       ]);
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o.items[0]).toMatchObject({
         product_id: attar,
         variant_id: v6.id,
@@ -369,7 +361,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       const m = await variantBy(tee, "M");
       const r = await order(buyer, [{ product_id: tee, variant_id: m.id, quantity: 2 }]);
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o.items[0]!.unit_price).toBe(450);
       expect(o.items[0]!.variant_label).toBe("M / Black");
       expect((await variantBy(tee, "M")).stock).toBe(1);
@@ -382,7 +374,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         { product_id: tee, variant_id: l.id, quantity: 1 },
       ]);
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const o = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const o = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(o.items.map((i) => i.variant_label).sort()).toEqual(["L / Black", "M / Black"]);
     });
 
@@ -418,7 +410,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(results.filter((r) => r.status === 201)).toHaveLength(1);
       const after = (await productDoc(attar))!.variants!.find((v) => v.id === v12.id)!;
       expect(after.stock).toBe(0);
-      const sold = await db.col
+      const sold = await t.col
         .orders()
         .countDocuments({ "items.variant_id": v12.id, status: { $ne: "cancelled" } });
       expect(sold).toBe(1);
@@ -490,7 +482,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       // the old size chart is still there and can be removed
       expect((await productDoc(tee))!.size_chart).not.toBeNull();
       await patch(seller, `/api/seller/products/${tee}`, { size_chart: null });
-      expect((await productDoc(tee))!.size_chart).toBeNull();
+      expect((await productDoc(tee))!.size_chart ?? null).toBeNull();
     });
   });
 
@@ -548,14 +540,14 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect((await patch(seller, "/api/seller/store", { whatsapp: "1883 240000" })).status).toBe(
         200,
       );
-      expect((await db.col.stores().findOne({ _id: store }))!.whatsapp).toBe("1883240000");
+      expect((await t.col.stores().findOne({ _id: store }))!.whatsapp).toBe("1883240000");
       const list = (await request(app).get("/api/products?university=diu")).body as {
         id: string;
         store_whatsapp: string | null;
       }[];
       expect(list.find((p) => p.id === shirt)!.store_whatsapp).toBe("1883240000");
       expect((await patch(seller, "/api/seller/store", { whatsapp: "" })).status).toBe(200);
-      expect((await db.col.stores().findOne({ _id: store }))!.whatsapp).toBeNull();
+      expect((await t.col.stores().findOne({ _id: store }))!.whatsapp ?? null).toBeNull();
       await patch(seller, "/api/seller/store", { whatsapp: "1883240000" });
     });
 
@@ -579,7 +571,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       await patch(other, "/api/seller/store", {
         payment_methods: { bkash: { account_type: "agent", number: "01999999999" } },
       });
-      expect((await db.col.stores().findOne({ _id: store }))!.payment_methods!.bkash!.number).toBe(
+      expect((await t.col.stores().findOne({ _id: store }))!.payment_methods!.bkash!.number).toBe(
         "01883240000",
       );
       const mine = (await other.get("/api/seller/account")).body.store;
@@ -667,7 +659,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         address: "Hall 2",
       });
       expect(r.status).toBe(201);
-      const cod = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const cod = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(cod.payment).toEqual({ method: "cod", status: "cod" });
     });
 
@@ -689,7 +681,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         trx_ids: { [store]: "trx 1111 aaaa", [otherStore]: "TRX2222BBBB" },
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const orders = await db.col
+      const orders = await t.col
         .orders()
         .find({ _id: { $in: r.body.ids } })
         .toArray();
@@ -782,7 +774,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       r = await post(buyer, `/api/orders/${paidOrder}/cancel`);
       expect(r.status).toBe(409);
       expect(r.body.error).toMatch(/Message the seller/);
-      expect((await db.col.orders().findOne({ _id: paidOrder }))?.status).toBe("confirmed");
+      expect((await t.col.orders().findOne({ _id: paidOrder }))?.status).toBe("confirmed");
       r = await post(seller, `/api/seller/orders/${paidOrder}/status`, { status: "delivered" });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
     });
@@ -826,11 +818,11 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       const def = (await seller.get("/api/seller/auto-reply")).body.default_message as string;
       const r = await put(seller, "/api/seller/auto-reply", { enabled: true, message: def });
       expect(r.status).toBe(200);
-      expect((await db.col.stores().findOne({ _id: store }))!.auto_reply).toEqual({
+      expect((await t.col.stores().findOne({ _id: store }))!.auto_reply).toEqual({
         enabled: true,
         message: def,
       });
-      expect((await db.col.stores().findOne({ _id: otherStore }))!.auto_reply ?? null).toBeNull();
+      expect((await t.col.stores().findOne({ _id: otherStore }))!.auto_reply ?? null).toBeNull();
     });
 
     let conv1: string;
@@ -871,7 +863,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(list.filter((m) => m.auto_reply)).toHaveLength(1);
       expect(list.find((m) => m.auto_reply)!.body).toContain("Hello Buyer Two,");
       expect(
-        await db.col.messages().countDocuments({ conversation_id: conv, auto_reply: true }),
+        await t.col.messages().countDocuments({ conversation_id: conv, auto_reply: true }),
       ).toBe(1);
     });
 
@@ -909,7 +901,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect((await buyer.get("/api/seller/analytics")).status).toBe(404); // not a seller
       expect((await seller.get("/api/seller/analytics?range=5y")).status).toBe(400);
       // deliver one confirmed order: only delivered orders count as sold
-      const toDeliver = (await db.col.orders().findOne({ store_id: store, status: "confirmed" }))!;
+      const toDeliver = (await t.col.orders().findOne({ store_id: store, status: "confirmed" }))!;
       expect(
         (await post(seller, `/api/seller/orders/${toDeliver._id}/status`, { status: "delivered" }))
           .status,
@@ -921,7 +913,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         expect(a.sales_series).toHaveLength(
           range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : 12,
         );
-        const orders = await db.col.orders().find({ store_id: store }).toArray();
+        const orders = await t.col.orders().find({ store_id: store }).toArray();
         // only delivered orders count as sold; confirmed ones are pending money
         const delivered = orders.filter((o) => o.status === "delivered");
         const sales = Math.round(delivered.reduce((n, o) => n + o.subtotal, 0) * 100) / 100;
@@ -954,7 +946,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(a.top_products.length).toBeGreaterThan(0);
       // top products = delivered items only
       const deliveredIds = new Set(
-        (await db.col.orders().find({ store_id: store, status: "delivered" }).toArray()).flatMap(
+        (await t.col.orders().find({ store_id: store, status: "delivered" }).toArray()).flatMap(
           (o) => o.items.map((i) => i.product_id),
         ),
       );
@@ -966,24 +958,24 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
         "cancelled",
       ]);
       expect(a.kpis.followers_total).toBe(
-        await db.col.storeFollows().countDocuments({ store_id: store }),
+        await t.col.storeFollows().countDocuments({ store_id: store }),
       );
       expect(a.kpis.conversations.value).toBeGreaterThan(0);
       expect(a.kpis.avg_response_minutes).not.toBeNull(); // the seller replied in a chat
       expect(a.kpis.active_products).toBe(
-        await db.col.products().countDocuments({ store_id: store, is_active: true }),
+        await t.col.products().countDocuments({ store_id: store, is_active: true }),
       );
       // only this store's orders
       const other2 = (await other.get("/api/seller/analytics?range=30d")).body;
       expect(other2.kpis.orders.value).toBe(
-        await db.col.orders().countDocuments({ store_id: otherStore }),
+        await t.col.orders().countDocuments({ store_id: otherStore }),
       );
     });
 
     it("old Pending/Processing/Shipped orders become Confirmed", async () => {
-      const { payment_trx_key: _k, ...tpl } = (await db.col.orders().findOne({ store_id: store }))!;
+      const { payment_trx_key: _k, ...tpl } = (await t.col.orders().findOne({ store_id: store }))!;
       const ids = ["pending", "processing", "shipped"].map(() => crypto.randomUUID());
-      await db.col.orders().insertMany(
+      await t.col.orders().insertMany(
         ["pending", "processing", "shipped"].map((st, i) => ({
           ...tpl,
           _id: ids[i]!,
@@ -1000,13 +992,13 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       // …and the one-time migration rewrites them (idempotent)
       expect(await db.migrateOrderStatuses()).toBe(3);
       expect(await db.migrateOrderStatuses()).toBe(0);
-      expect(await db.col.orders().countDocuments({ _id: { $in: ids }, status: "confirmed" })).toBe(
+      expect(await t.col.orders().countDocuments({ _id: { $in: ids }, status: "confirmed" })).toBe(
         3,
       );
       // a seller can deliver a formerly "shipped" order
       const r = await post(seller, `/api/seller/orders/${ids[2]}/status`, { status: "delivered" });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
-      await db.col.orders().deleteMany({ _id: { $in: ids } });
+      await t.col.orders().deleteMany({ _id: { $in: ids } });
     });
 
     it("admin analytics: admins only, platform-wide totals", async () => {
@@ -1014,7 +1006,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       const r = await admin.get("/api/admin/analytics?range=30d");
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       const a = r.body;
-      const orders = await db.col.orders().find({}).toArray();
+      const orders = await t.col.orders().find({}).toArray();
       const gmv =
         Math.round(
           orders.filter((o) => o.status === "delivered").reduce((n, o) => n + o.subtotal, 0) * 100,
@@ -1022,7 +1014,7 @@ describe.skipIf(!MONGO)("Store follows and product variants", () => {
       expect(a.kpis.orders.value).toBe(orders.length);
       expect(a.kpis.gmv.value).toBe(gmv);
       expect(a.kpis.active_stores.value).toBe(new Set(orders.map((o) => o.store_id)).size);
-      expect(a.kpis.new_users.value).toBe(await db.col.users().countDocuments({}));
+      expect(a.kpis.new_users.value).toBe(await t.col.users().countDocuments({}));
       expect(a.users_series.reduce((n: number, p: { value: number }) => n + p.value, 0)).toBe(
         a.kpis.new_users.value,
       );

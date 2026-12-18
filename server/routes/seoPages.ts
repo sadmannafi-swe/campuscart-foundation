@@ -17,7 +17,7 @@ import { BASHA_TYPE_LABELS, preownedCategoryLabel } from "../../shared/types";
 import { storeCategoryLabel } from "../../shared/universities";
 import { variantPrice } from "../../shared/variants";
 import { productBySlug } from "../lib/catalog";
-import { col } from "../lib/db";
+import { basha as bashaRows, db, preowned as preownedRows, stores as storeRows } from "../lib/db";
 import { spaShell } from "../lib/spaShell";
 import { storeSummaries } from "./public";
 
@@ -111,9 +111,11 @@ seoPagesRouter.get(
   page(async (req, res) => {
     const id = String(req.params["id"]);
     const store = ID_RE.test(id)
-      ? await col
-          .stores()
-          .findOne({ _id: id, status: "approved", university_slug: DEFAULT_MARKETPLACE })
+      ? storeRows.maybe(
+          await db().store.findFirst({
+            where: { id, status: "approved", university_slug: DEFAULT_MARKETPLACE },
+          }),
+        )
       : null;
     if (!store) return send(res, 404, UNAVAILABLE_STORE_SEO);
     const [s] = await storeSummaries([store], DEFAULT_MARKETPLACE);
@@ -137,7 +139,9 @@ seoPagesRouter.get(
   "/preowned/:id",
   page(async (req, res) => {
     const id = String(req.params["id"]);
-    const doc = ID_RE.test(id) ? await col.preowned().findOne({ _id: id }) : null;
+    const doc = ID_RE.test(id)
+      ? preownedRows.maybe(await db().preOwnedListing.findUnique({ where: { id } }))
+      : null;
     if (!doc || doc.moderation !== "visible") return send(res, 404, UNAVAILABLE_LISTING_SEO);
     send(
       res,
@@ -162,7 +166,9 @@ seoPagesRouter.get(
   "/basha/:id",
   page(async (req, res) => {
     const id = String(req.params["id"]);
-    const doc = ID_RE.test(id) ? await col.basha().findOne({ _id: id }) : null;
+    const doc = ID_RE.test(id)
+      ? bashaRows.maybe(await db().bashaListing.findUnique({ where: { id } }))
+      : null;
     if (!doc || doc.moderation !== "visible") return send(res, 404, UNAVAILABLE_LISTING_SEO);
     send(
       res,

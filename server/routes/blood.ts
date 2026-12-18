@@ -1,7 +1,15 @@
 import { Router } from "express";
 import { z } from "zod";
 import { BLOOD_GROUPS, type BloodRequest, type DonorProfile } from "../../shared/types";
-import { col, toApi, type BloodRequestDoc, type DonorProfileDoc } from "../lib/db";
+import type { Prisma } from "../generated/prisma/client";
+import {
+  bloodRequests as requestRows,
+  db,
+  donors as donorRows,
+  toApi,
+  type BloodRequestDoc,
+  type DonorProfileDoc,
+} from "../lib/db";
 import {
   badRequest,
   marketplaceParam,
@@ -75,52 +83,62 @@ async function requestsToApi(docs: BloodRequestDoc[], viewer: SessionUser | null
   );
 }
 
+const requestById = async (id: unknown) =>
+  typeof id === "string" && id
+    ? requestRows.maybe(await db().bloodRequest.findUnique({ where: { id } }))
+    : null;
+
 bloodRouter.get("/blood/requests", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const filter: Record<string, unknown> = { university_slug: university, moderation: "visible" };
+  const filter: Prisma.BloodRequestWhereInput = {
+    university_slug: university,
+    moderation: "visible",
+  };
+  const and: Prisma.BloodRequestWhereInput[] = [];
   const status = req.query["status"];
-  if (status === "fulfilled" || status === "cancelled") filter["status"] = status;
-  else if (status !== "all") filter["status"] = "active";
+  if (status === "fulfilled" || status === "cancelled") filter.status = status;
+  else if (status !== "all") filter.status = "active";
   const group = strParam(req.query["blood_group"]);
-  if (group && (BLOOD_GROUPS as readonly string[]).includes(group)) filter["blood_group"] = group;
+  if (group && (BLOOD_GROUPS as readonly string[]).includes(group)) filter.blood_group = group;
   const location = strParam(req.query["location"]);
   if (location)
-    filter["$or"] = [
-      { hospital_location: textMatch(location) },
-      { hospital_name: textMatch(location) },
-    ];
+    and.push({
+      OR: [{ hospital_location: textMatch(location) }, { hospital_name: textMatch(location) }],
+    });
   const q = strParam(req.query["q"]);
   if (q)
-    filter["$and"] = [
-      {
-        $or: [
-          { hospital_name: textMatch(q) },
-          { hospital_location: textMatch(q) },
-          { description: textMatch(q) },
-        ],
-      },
-    ];
-  const sort: Record<string, 1 | -1> =
+    and.push({
+      OR: [
+        { hospital_name: textMatch(q) },
+        { hospital_location: textMatch(q) },
+        { description: textMatch(q) },
+      ],
+    });
+  if (and.length) filter.AND = and;
+  const orderBy: Prisma.BloodRequestOrderByWithRelationInput[] =
     sortParam(req.query["sort"], ["newest", "needed_soon"], "newest") === "needed_soon"
-      ? { needed_on: 1, created_at: -1 }
-      : { created_at: -1 };
-  const docs = await col.bloodRequests().find(filter).sort(sort).limit(300).toArray();
+      ? [{ needed_on: "asc" }, { created_at: "desc" }]
+      : [{ created_at: "desc" }];
+  const docs = requestRows.docs(
+    await db().bloodRequest.findMany({ where: filter, orderBy, take: 300 }),
+  );
   res.json(await requestsToApi(docs, await optionalUser(req)));
 });
 
 bloodRouter.get("/blood/requests/mine", requireUser, async (req, res) => {
   const u = me(req);
-  const docs = await col
-    .bloodRequests()
-    .find({ owner_id: u.id })
-    .sort({ created_at: -1 })
-    .toArray();
+  const docs = requestRows.docs(
+    await db().bloodRequest.findMany({
+      where: { owner_id: u.id },
+      orderBy: { created_at: "desc" },
+    }),
+  );
   res.json(await requestsToApi(docs, u));
 });
 
 bloodRouter.get("/blood/requests/:id", async (req, res) => {
   const viewer = await optionalUser(req);
-  const doc = await col.bloodRequests().findOne({ _id: req.params["id"] });
+  const doc = await requestById(req.params["id"]);
   const canSeeHidden =
     !!viewer && !!doc && (doc.owner_id === viewer.id || (await isAdmin(viewer.id)));
   if (!doc || (doc.moderation !== "visible" && !canSeeHidden)) throw notFound("Request not found");
@@ -149,13 +167,13 @@ bloodRouter.post("/blood/requests", requireUser, async (req, res) => {
     created_at: now,
     updated_at: now,
   };
-  await col.bloodRequests().insertOne(doc);
+  await db().bloodRequest.create({ data: requestRows.data(doc) });
   res.status(201).json((await requestsToApi([doc], u))[0]);
 });
 
 bloodRouter.patch("/blood/requests/:id", requireUser, async (req, res) => {
   const u = me(req);
-  const doc = await col.bloodRequests().findOne({ _id: req.params["id"] });
+  const doc = await requestById(req.params["id"]);
   assertOwner(doc, u.id, "Request");
   const body = parse(requestSchema.partial(), req.body);
   const set: Record<string, unknown> = { updated_at: new Date() };
@@ -176,7 +194,10 @@ bloodRouter.patch("/blood/requests/:id", requireUser, async (req, res) => {
     set["contact_preference"] = pref;
     set["contact_phone"] = contactValue(pref, body.contact_phone ?? doc!.contact_phone);
   }
-  await col.bloodRequests().updateOne({ _id: doc!._id, owner_id: u.id }, { $set: set });
+  await db().bloodRequest.updateMany({
+    where: { id: doc!._id, owner_id: u.id },
+    data: requestRows.patch(set as Partial<BloodRequestDoc>),
+  });
   res.json({ ok: true });
 });
 
@@ -186,19 +207,20 @@ bloodRouter.patch("/blood/requests/:id/status", requireUser, async (req, res) =>
     z.object({ status: z.enum(["active", "fulfilled", "cancelled"]) }),
     req.body,
   );
-  const doc = await col.bloodRequests().findOne({ _id: req.params["id"] });
+  const doc = await requestById(req.params["id"]);
   assertOwner(doc, u.id, "Request");
-  await col
-    .bloodRequests()
-    .updateOne({ _id: doc!._id, owner_id: u.id }, { $set: { status, updated_at: new Date() } });
+  await db().bloodRequest.updateMany({
+    where: { id: doc!._id, owner_id: u.id },
+    data: { status, updated_at: new Date() },
+  });
   res.json({ ok: true });
 });
 
 bloodRouter.delete("/blood/requests/:id", requireUser, async (req, res) => {
   const u = me(req);
-  const doc = await col.bloodRequests().findOne({ _id: req.params["id"] });
+  const doc = await requestById(req.params["id"]);
   assertOwner(doc, u.id, "Request");
-  await col.bloodRequests().deleteOne({ _id: doc!._id, owner_id: u.id });
+  await db().bloodRequest.deleteMany({ where: { id: doc!._id, owner_id: u.id } });
   res.json({ ok: true });
 });
 
@@ -215,6 +237,9 @@ const donorSchema = z.object({
   ...contact,
 });
 
+const myDonorProfile = async (ownerId: string) =>
+  donorRows.maybe(await db().donorProfile.findUnique({ where: { owner_id: ownerId } }));
+
 function donorToApi(d: DonorProfileDoc, viewer: SessionUser | null): DonorProfile {
   const mine = viewer?.id === d.owner_id;
   return {
@@ -229,33 +254,35 @@ function donorToApi(d: DonorProfileDoc, viewer: SessionUser | null): DonorProfil
 
 bloodRouter.get("/blood/donors", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const filter: Record<string, unknown> = { university_slug: university, moderation: "visible" };
-  if (req.query["availability"] !== "all") filter["availability"] = "available";
+  const filter: Prisma.DonorProfileWhereInput = {
+    university_slug: university,
+    moderation: "visible",
+  };
+  if (req.query["availability"] !== "all") filter.availability = "available";
   const group = strParam(req.query["blood_group"]);
-  if (group && (BLOOD_GROUPS as readonly string[]).includes(group)) filter["blood_group"] = group;
+  if (group && (BLOOD_GROUPS as readonly string[]).includes(group)) filter.blood_group = group;
   const location = strParam(req.query["location"]);
-  if (location) filter["location"] = textMatch(location);
+  if (location) filter.location = textMatch(location);
   const q = strParam(req.query["q"]);
   if (q)
-    filter["$or"] = [
-      { name: textMatch(q) },
-      { location: textMatch(q) },
-      { department: textMatch(q) },
-    ];
+    filter.OR = [{ name: textMatch(q) }, { location: textMatch(q) }, { department: textMatch(q) }];
   const viewer = await optionalUser(req);
-  const docs = await col.donors().find(filter).sort({ updated_at: -1 }).limit(300).toArray();
+  const docs = donorRows.docs(
+    await db().donorProfile.findMany({ where: filter, orderBy: { updated_at: "desc" }, take: 300 }),
+  );
   res.json(docs.map((d) => donorToApi(d, viewer)));
 });
 
 bloodRouter.get("/blood/donors/me", requireUser, async (req, res) => {
   const u = me(req);
-  const doc = await col.donors().findOne({ owner_id: u.id });
+  const doc = await myDonorProfile(u.id);
   res.json(doc ? donorToApi(doc, u) : null);
 });
 
 bloodRouter.get("/blood/donors/:id", async (req, res) => {
   const viewer = await optionalUser(req);
-  const doc = await col.donors().findOne({ _id: req.params["id"] });
+  const id = String(req.params["id"] ?? "");
+  const doc = donorRows.maybe(await db().donorProfile.findUnique({ where: { id } }));
   const canSeeHidden =
     !!viewer && !!doc && (doc.owner_id === viewer.id || (await isAdmin(viewer.id)));
   if (!doc || (doc.moderation !== "visible" && !canSeeHidden)) throw notFound("Donor not found");
@@ -279,16 +306,15 @@ bloodRouter.put("/blood/donors/me", requireUser, async (req, res) => {
     contact_phone: contactValue(body.contact_preference, body.contact_phone),
     updated_at: now,
   };
-  await col.donors().updateOne(
-    { owner_id: u.id },
-    {
-      $set: fields,
-      $setOnInsert: { _id: newId(), owner_id: u.id, moderation: "visible", created_at: now },
-    },
-    { upsert: true },
+  // One profile per user (unique owner_id): an atomic insert-or-update.
+  const doc = donorRows.doc(
+    await db().donorProfile.upsert({
+      where: { owner_id: u.id },
+      create: { ...fields, id: newId(), owner_id: u.id, moderation: "visible", created_at: now },
+      update: fields,
+    }),
   );
-  const doc = await col.donors().findOne({ owner_id: u.id });
-  res.json(donorToApi(doc!, u));
+  res.json(donorToApi(doc, u));
 });
 
 bloodRouter.patch("/blood/donors/me/availability", requireUser, async (req, res) => {
@@ -297,14 +323,15 @@ bloodRouter.patch("/blood/donors/me/availability", requireUser, async (req, res)
     z.object({ availability: z.enum(["available", "unavailable"]) }),
     req.body,
   );
-  const r = await col
-    .donors()
-    .updateOne({ owner_id: u.id }, { $set: { availability, updated_at: new Date() } });
-  if (r.matchedCount === 0) throw notFound("You don't have a donor profile yet");
+  const r = await db().donorProfile.updateMany({
+    where: { owner_id: u.id },
+    data: { availability, updated_at: new Date() },
+  });
+  if (r.count === 0) throw notFound("You don't have a donor profile yet");
   res.json({ ok: true });
 });
 
 bloodRouter.delete("/blood/donors/me", requireUser, async (req, res) => {
-  await col.donors().deleteOne({ owner_id: me(req).id });
+  await db().donorProfile.deleteMany({ where: { owner_id: me(req).id } });
   res.json({ ok: true });
 });

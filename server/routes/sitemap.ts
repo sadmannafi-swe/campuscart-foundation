@@ -3,7 +3,7 @@ import { productSlug } from "../../shared/catalog";
 import { categorySeo, LIVE_UNIVERSITIES, STATIC_SEO } from "../../shared/seo";
 import { DEFAULT_MARKETPLACE, SITE_ORIGIN } from "../../shared/site";
 import { categoryCounts, listingBase } from "../lib/catalog";
-import { col } from "../lib/db";
+import { db } from "../lib/db";
 
 /**
  * The fixed pages search engines should index (shared/seo.ts), besides categories,
@@ -54,72 +54,60 @@ export async function sitemapEntries(
           .slice(0, max - fixed.length)
       : [];
   const pages = [...fixed, ...categories];
-  // A limit of 0 means no limit to MongoDB, so a full sitemap skips the query.
+  // No room left means no query (a full sitemap skips it).
   const storeRoom = max - pages.length;
   const stores =
     storeRoom > 0
-      ? await col
-          .stores()
-          .find(
-            { status: "approved", university_slug: university },
-            { projection: { _id: 1, updated_at: 1 } },
-          )
-          .sort({ approved_at: -1 })
-          .limit(storeRoom)
-          .toArray()
+      ? await db().store.findMany({
+          where: { status: "approved", university_slug: university },
+          select: { id: true, updated_at: true },
+          orderBy: { approved_at: { sort: "desc", nulls: "last" } },
+          take: storeRoom,
+        })
       : [];
   const productRoom = storeRoom - stores.length;
   const products =
     productRoom > 0
-      ? await col
-          .products()
-          .find(
-            listingBase(
-              university,
-              stores.map((s) => s._id),
-            ),
-            { projection: { _id: 1, name: 1, updated_at: 1 } },
-          )
-          .sort({ created_at: -1 })
-          .limit(productRoom)
-          .toArray()
+      ? await db().product.findMany({
+          where: listingBase(
+            university,
+            stores.map((s) => s.id),
+          ),
+          select: { id: true, name: true, updated_at: true },
+          orderBy: { created_at: "desc" },
+          take: productRoom,
+        })
       : [];
   // Used items and rooms that are still available, and that no admin hid.
   const preownedRoom = productRoom - products.length;
   const preowned =
     preownedRoom > 0
-      ? await col
-          .preowned()
-          .find(
-            { university_slug: university, moderation: "visible", status: "available" },
-            { projection: { _id: 1, updated_at: 1 } },
-          )
-          .sort({ created_at: -1 })
-          .limit(preownedRoom)
-          .toArray()
+      ? await db().preOwnedListing.findMany({
+          where: { university_slug: university, moderation: "visible", status: "available" },
+          select: { id: true, updated_at: true },
+          orderBy: { created_at: "desc" },
+          take: preownedRoom,
+        })
       : [];
   const bashaRoom = preownedRoom - preowned.length;
   const basha =
     bashaRoom > 0
-      ? await col
-          .basha()
-          .find(
-            { university_slug: university, moderation: "visible", status: "available" },
-            { projection: { _id: 1, updated_at: 1 } },
-          )
-          .sort({ created_at: -1 })
-          .limit(bashaRoom)
-          .toArray()
+      ? await db().bashaListing.findMany({
+          where: { university_slug: university, moderation: "visible", status: "available" },
+          select: { id: true, updated_at: true },
+          orderBy: { created_at: "desc" },
+          take: bashaRoom,
+        })
       : [];
   return [
     ...pages,
-    ...stores.map((s) => ({ path: `/stores/${s._id}`, lastmod: s.updated_at })),
+    ...stores.map((s) => ({ path: `/stores/${s.id}`, lastmod: s.updated_at })),
     ...products.map((p) => ({
-      path: `/products/${productSlug(p.name, p._id)}`,
+      path: `/products/${productSlug(p.name, p.id)}`,
       lastmod: p.updated_at,
     })),
-    ...preowned.map((l) => ({ path: `/preowned/${l._id}`, lastmod: l.updated_at })),
-    ...basha.map((l) => ({ path: `/basha/${l._id}`, lastmod: l.updated_at })),
+    ...preowned.map((l) => ({ path: `/preowned/${l.id}`, lastmod: l.updated_at })),
+    ...basha.map((l) => ({ path: `/basha/${l.id}`, lastmod: l.updated_at })),
   ];
 }
 

@@ -6,16 +6,14 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("order refunds", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("order refunds", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let billing: typeof import("./lib/billing");
-  const dbName = `cc_test_refunds_${Date.now()}`;
 
   type Agent = ReturnType<typeof request.agent>;
   const post = (a: Agent, url: string, body?: object) =>
@@ -36,10 +34,9 @@ describe.skipIf(!MONGO)("order refunds", () => {
     return a;
   }
   const idOf = async (a: Agent) => (await a.get("/api/me")).body.id as string;
-  const orders = () => client.db(dbName).collection<Record<string, unknown>>("orders");
+  const orders = () => t.collection("orders");
   const notes = (userId: string, orderId: string) =>
-    client
-      .db(dbName)
+    t
       .collection("notifications")
       .find({ user_id: userId, order_id: orderId, kind: "order_refund" })
       .sort({ created_at: 1 })
@@ -78,19 +75,14 @@ describe.skipIf(!MONGO)("order refunds", () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "refund-admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("refunds");
     const db = await import("./lib/db");
     billing = await import("./lib/billing");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
 
     admin = await signUp("refund-admin@diu.edu.bd", "Refund Admin");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "refund-admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     seller = await signUp("refund-seller@diu.edu.bd", "Refund Seller");
@@ -138,8 +130,7 @@ describe.skipIf(!MONGO)("order refunds", () => {
 
   afterAll(async () => {
     delete process.env["ADMIN_EMAILS"];
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   it("only admins can see or record refunds", async () => {
@@ -210,8 +201,7 @@ describe.skipIf(!MONGO)("order refunds", () => {
     expect(after?.["updated_at"]).toEqual(before?.["updated_at"]);
     expect(after?.["delivered_at"]).toEqual(before?.["delivered_at"]);
 
-    const audit = await client
-      .db(dbName)
+    const audit = await t
       .collection("admin_audit_log")
       .findOne({ action: "order_refund", target_id: main });
     expect(audit?.["target_type"]).toBe("order");
@@ -255,8 +245,7 @@ describe.skipIf(!MONGO)("order refunds", () => {
       "correction",
     ]);
     expect(
-      await client
-        .db(dbName)
+      await t
         .collection("admin_audit_log")
         .countDocuments({ action: "order_refund_correction", target_id: main }),
     ).toBe(1);
@@ -313,10 +302,7 @@ describe.skipIf(!MONGO)("order refunds", () => {
       { _id: jan as never },
       { $set: { delivered_at: new Date("2027-02-15T06:00:00Z") } },
     );
-    const storeDoc = await client
-      .db(dbName)
-      .collection("stores")
-      .findOne({ _id: store as never });
+    const storeDoc = await t.collection("stores").findOne({ _id: store as never });
     const issued = await billing.invoiceStoreMonth(storeDoc as never, "2027-02");
     expect(issued).toMatchObject({ eligible_sales: 4500, fee: 225 });
     let r = await refund(jan, 1000);
@@ -326,8 +312,7 @@ describe.skipIf(!MONGO)("order refunds", () => {
       fee_free: false,
       invoice: { fee: 225, eligible_sales: 4500, status: "pending" },
     });
-    const invoice = await client
-      .db(dbName)
+    const invoice = await t
       .collection("platform_invoices")
       .findOne({ store_id: store, billing_month: "2027-02" });
     expect(invoice).toMatchObject({ fee: 225, eligible_sales: 4500 });

@@ -1,10 +1,9 @@
 import type { NextFunction, Request, Response } from "express";
 import { fromNodeHeaders } from "better-auth/node";
-import { ObjectId } from "mongodb";
 import { z, ZodError, type ZodTypeAny } from "zod";
 import { getAuth } from "./auth";
 import { isOpenUniversity, isUniversitySlug } from "../../shared/universities";
-import { col } from "./db";
+import { db } from "./db";
 import { logError } from "./log";
 import type { StaffRole } from "../../shared/roles";
 
@@ -118,26 +117,27 @@ export const ADMIN_SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
  * Admin on their first visit, but only once their e-mail address is verified.
  */
 export async function staffRoleOf(userId: string): Promise<StaffRole | null> {
-  const _id = ObjectId.isValid(userId) ? new ObjectId(userId) : userId;
-  const record = await col
-    .users()
-    .findOne({ _id } as never, { projection: { role: 1, email: 1, emailVerified: 1 } });
-  const role = record?.["role"];
+  const record = await db().user.findUnique({
+    where: { id: userId },
+    select: { role: true, email: true, emailVerified: true },
+  });
+  const role = record?.role;
   if (role === "admin" || role === "moderator") return role;
-  const email = String(record?.["email"] ?? "").toLowerCase();
-  if (record?.["emailVerified"] === true && email && adminEmails().includes(email)) {
-    await col.users().updateOne({ _id } as never, { $set: { role: "admin" } });
+  const email = String(record?.email ?? "").toLowerCase();
+  if (record?.emailVerified === true && email && adminEmails().includes(email)) {
+    await db().user.update({ where: { id: userId }, data: { role: "admin" } });
     // Role changes are always audited, including this automatic one.
-    await col
-      .adminAudit()
-      .insertOne({
-        _id: newId(),
-        actor_id: "system:ADMIN_EMAILS",
-        action: "user_role_admin",
-        target_type: "user",
-        target_id: userId,
-        note: "Promoted automatically: the address is listed in ADMIN_EMAILS",
-        created_at: new Date(),
+    await db()
+      .adminAudit.create({
+        data: {
+          id: newId(),
+          actor_id: "system:ADMIN_EMAILS",
+          action: "user_role_admin",
+          target_type: "user",
+          target_id: userId,
+          note: "Promoted automatically: the address is listed in ADMIN_EMAILS",
+          created_at: new Date(),
+        },
       })
       .catch((err: unknown) => logError("admin-audit", err, "write failed:"));
     return "admin";
@@ -150,9 +150,10 @@ export async function staffRoleOf(userId: string): Promise<StaffRole | null> {
  * administrative profile before the panel opens (roles from before that page had none).
  */
 export async function staffProfileRequired(userId: string): Promise<boolean> {
-  const record = await col
-    .staffRoles()
-    .findOne({ active_key: userId }, { projection: { profile_completed_at: 1 } });
+  const record = await db().staffRole.findUnique({
+    where: { active_key: userId },
+    select: { profile_completed_at: true },
+  });
   return !!record && !record.profile_completed_at;
 }
 

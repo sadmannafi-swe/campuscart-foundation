@@ -1,5 +1,4 @@
-import { ObjectId } from "mongodb";
-import { col } from "./db";
+import { db } from "./db";
 
 /** Personal fields a user may edit about themselves. Everything else is fixed or admin-managed. */
 export interface PersonalPatch {
@@ -10,8 +9,6 @@ export interface PersonalPatch {
   /** Private Cloudinary public_id (already checked to be in the user's own avatar folder), or null. */
   avatar_id?: string | null;
 }
-
-const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
 
 /**
  * One person, one set of personal details: writes the change to the user record and,
@@ -45,7 +42,7 @@ export async function savePersonalDetails(userId: string, patch: PersonalPatch):
   }
 
   await Promise.all([
-    col.users().updateOne({ _id: userKey(userId) } as never, { $set: user }),
-    col.sellers().updateOne({ user_id: userId }, { $set: seller }),
+    db().user.updateMany({ where: { id: userId }, data: user }),
+    db().seller.updateMany({ where: { user_id: userId }, data: seller }),
   ]);
 }

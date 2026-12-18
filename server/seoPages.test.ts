@@ -1,12 +1,12 @@
 /**
  * Listing and store pages arrive with their own head tags and the right status
  * (server/routes/seoPages.ts), and carry nothing private.
- * Database tests run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0.
+ * Database tests run with TEST_DATABASE_URL (a local PostgreSQL server).
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { productSlug } from "../shared/catalog";
 import { PAGE_DATA_ID, type PageData } from "../shared/pageData";
 import { SITE_ORIGIN } from "../shared/site";
@@ -21,8 +21,6 @@ import {
 import type { BashaDoc, PreOwnedDoc, ProductDoc, StoreDoc } from "./lib/db";
 import { setSpaShell } from "./lib/spaShell";
 import { SEO_MISSING_CACHE, SEO_PAGE_CACHE } from "./routes/seoPages";
-
-const MONGO = process.env["TEST_MONGODB_URI"];
 
 /** index.html as it ships, cut down: default head tags, the app's script, #root. */
 const SHELL =
@@ -72,15 +70,14 @@ describe("page head in HTML", () => {
   });
 });
 
-describe.skipIf(!MONGO)("listing and store pages", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("listing and store pages", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_test_seo_pages_${Date.now()}`;
   const now = new Date("2026-11-20T08:00:00.000Z");
 
   const store = (over: Partial<StoreDoc> = {}): StoreDoc => ({
     _id: randomUUID(),
-    seller_id: "seller-secret",
+    seller_id: `seller-secret-${randomUUID()}`,
     user_id: "user-secret",
     university_slug: "diu",
     name: "Gadget Corner",
@@ -167,25 +164,21 @@ describe.skipIf(!MONGO)("listing and store pages", () => {
   const rented: BashaDoc = { ...room, _id: randomUUID(), status: "rented" };
 
   beforeAll(async () => {
-    process.env["MONGODB_URI"] ??= MONGO;
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     setSpaShell(SHELL);
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("seoPages");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
-    await db.col.stores().insertMany([open, pending]);
-    await db.col.products().insertMany([laptop, hidden]);
-    await db.col.preowned().insertMany([used, soldUsed, hiddenUsed]);
-    await db.col.basha().insertMany([room, rented]);
+    await t.col.stores().insertMany([open, pending]);
+    await t.col.products().insertMany([laptop, hidden]);
+    await t.col.preowned().insertMany([used, soldUsed, hiddenUsed]);
+    await t.col.basha().insertMany([room, rented]);
   });
 
   afterAll(async () => {
     setSpaShell(null);
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const PRIVATE = /secret|01711111111|Hidden Lane/;

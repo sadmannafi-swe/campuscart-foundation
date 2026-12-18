@@ -1,6 +1,7 @@
-# Typecheck, every test (API tests included, against a throwaway MongoDB replica set
-# inside the runner), a production build and the browser tests, on every push and
-# pull request.
+# Typecheck, lint, every test (API tests included, against a throwaway PostgreSQL 17
+# server inside the runner), a production build and the browser tests, on every push and
+# pull request. A throwaway MongoDB also runs, only for the MongoDB backup/rollback tools
+# kept while MongoDB remains the rollback option of the PostgreSQL migration.
 # It never deploys and uses no secrets: Vercel deploys separately.
 name: CI
 
@@ -21,7 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      # Local to the runner only; never a real database.
+      # Local to the runner only; never a real database (throwaway password).
+      TEST_DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/postgres
       TEST_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
       # The test setup fails the run if the API tests would be skipped.
       REQUIRE_TEST_DB: "1"
@@ -40,7 +42,17 @@ jobs:
       - name: Install dependencies (lockfile only)
         run: npm ci
 
-      - name: Start MongoDB replica set (checkout and payments need transactions)
+      - name: Start PostgreSQL 17 (the application database)
+        run: |
+          docker run -d --name pg -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=ci-only postgres:17
+          for _ in $(seq 1 30); do
+            docker exec pg pg_isready -U postgres >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          echo "PostgreSQL did not start" >&2
+          exit 1
+
+      - name: Start MongoDB replica set (MongoDB backup/rollback tools only)
         run: |
           docker run -d --name mongo -p 127.0.0.1:27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
           for _ in $(seq 1 30); do
@@ -58,6 +70,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint
+        run: npm run lint
+
       - name: Test (unit + API)
         run: npm test
 
@@ -65,14 +80,14 @@ jobs:
         run: npm run build
 
       # Browser tests of the main flows (public pages, buyer, seller, admin) against the
-      # build and the real API, on a throwaway database in the runner's MongoDB above.
+      # build and the real API, on a throwaway database in the runner's PostgreSQL above.
       - name: Install the Playwright browser
         run: npx playwright install --with-deps chromium
 
       - name: End-to-end tests
         run: npm run e2e
         env:
-          E2E_MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+          E2E_DATABASE_URL: postgresql://postgres:ci-only@127.0.0.1:5432/postgres
 
       - name: Keep the end-to-end report when a test fails
         if: failure()

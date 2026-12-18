@@ -1,9 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
-import { API_PORT, BASE, apiEnv, assertLocalMongo, MONGO_URI } from "./env";
+import { API_PORT, BASE, DATABASE_URL, apiEnv, assertLocalDatabase } from "./env";
 
 // Browser tests of the main flows: the built site (vite preview) and the real Express API
 // on a throwaway local database. Run `npm run build` first, then `npm run e2e`.
-assertLocalMongo(MONGO_URI);
+assertLocalDatabase(DATABASE_URL);
 
 export default defineConfig({
   testDir: ".",

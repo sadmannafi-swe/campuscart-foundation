@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { mongodbAdapter } from "better-auth/adapters/mongodb";
+import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { admin } from "better-auth/plugins";
 import { renderPasswordResetEmail, renderVerifyEmail } from "../../shared/email/authEmails";
-import { getClient, getDb } from "./db";
+import { getPrisma } from "./prisma";
 import { accountDeletionBlocker, scrubUserData } from "./accountDeletion";
 import { loginGuardAfter, loginGuardBefore } from "./loginGuard";
 import { isMailConfigured, sendMail, siteUrl } from "./mailer";
@@ -22,14 +22,21 @@ export function trustedOrigins(): string[] {
 }
 
 /**
- * BETTER_AUTH_SECRET if set; otherwise derived from the (private) MongoDB URI so a
- * deployment works with just MONGODB_URI. Changing either signs everyone out.
+ * BETTER_AUTH_SECRET if set; otherwise derived from the (private) MongoDB URI, as every
+ * earlier release did, so a deployment that never set BETTER_AUTH_SECRET keeps its
+ * sessions. Changing the secret signs everyone out (passwords keep working): set
+ * BETTER_AUTH_SECRET before MONGODB_URI is ever removed.
  */
 function authSecret(): string {
   const explicit = process.env["BETTER_AUTH_SECRET"]?.trim();
   if (explicit) return explicit;
   const uri = process.env["MONGODB_URI"];
   if (uri) return createHash("sha256").update(`campuscart-auth:${uri}`).digest("base64url");
+  // A deployed site never signs sessions with a public, well-known value.
+  if (process.env["VERCEL_ENV"] === "production" || process.env["VERCEL_ENV"] === "preview")
+    throw new Error(
+      "BETTER_AUTH_SECRET is not set (and there is no MONGODB_URI to derive it from)",
+    );
   return "dev-only-secret-change-me-dev-only-secret";
 }
 
@@ -38,6 +45,16 @@ export function googleConfig(): { clientId: string; clientSecret: string } | nul
   const clientId = process.env["GOOGLE_CLIENT_ID"]?.trim();
   const clientSecret = process.env["GOOGLE_CLIENT_SECRET"]?.trim();
   return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
+/**
+ * New Better Auth ids look like the existing ones (24 hex characters, like the MongoDB
+ * ObjectIds every current account has): 4 bytes of time, then 8 random bytes.
+ */
+export function newAuthId(): string {
+  const time = Buffer.alloc(4);
+  time.writeUInt32BE(Math.floor(Date.now() / 1000));
+  return time.toString("hex") + randomBytes(8).toString("hex");
 }
 
 function createAuth() {
@@ -51,7 +68,7 @@ function createAuth() {
     basePath: "/api/auth",
     secret,
     trustedOrigins: trustedOrigins(),
-    database: mongodbAdapter(getDb(), { client: getClient() }),
+    database: prismaAdapter(getPrisma(), { provider: "postgresql" }),
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
@@ -181,7 +198,7 @@ function createAuth() {
       // No cookie cache: sign-outs, password resets and bans apply on the next request.
       cookieCache: { enabled: false },
     },
-    // Per-IP limits, stored in MongoDB so they hold across serverless instances.
+    // Per-IP limits, stored in the database so they hold across serverless instances.
     // Students on campus Wi-Fi share one public IP, so sign-in/sign-up limits are
     // sized for a whole campus; each account is additionally protected by the
     // failed-login lock in loginGuard.ts.
@@ -209,6 +226,7 @@ function createAuth() {
       // Vercel's edge sets these single-address headers (overwriting client values),
       // so rate limits are per real client instead of one shared bucket.
       ipAddress: { ipAddressHeaders: ["x-vercel-forwarded-for", "x-real-ip"] },
+      database: { generateId: () => newAuthId() },
     },
     plugins: [
       admin({

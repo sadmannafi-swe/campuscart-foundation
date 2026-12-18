@@ -1,40 +1,34 @@
 /**
  * End-to-end API tests against a real MongoDB (replica set, for transactions).
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { openCampusForTests } from "./testCampuses";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CLOUD = "https://res.cloudinary.com/testcloud/image/upload/v1";
 
-describe.skipIf(!MONGO)("CampusCart API", () => {
+describe.skipIf(!TEST_DB)("CampusCart API", () => {
   // Separation tests use a second campus (NSU), which is closed at launch.
   openCampusForTests("nsu");
-  let client: MongoClient;
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_test_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     process.env["CRON_SECRET"] = "cron-secret-for-tests-123";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("api");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -157,8 +151,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
   it("admin console requires a verified ADMIN_EMAILS account", async () => {
     expect((await buyer.get("/api/admin/applications")).status).toBe(403);
     expect((await adminAgent.get("/api/admin/access")).status).toBe(403); // not verified yet
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     expect((await adminAgent.get("/api/admin/access")).body).toEqual({
@@ -301,7 +294,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
   });
 
   it("queues a seller e-mail per order and sends it via Gmail", async () => {
-    const jobs = await client.db(dbName).collection("email_outbox").find().toArray();
+    const jobs = await t.collection("email_outbox").find().toArray();
     expect(jobs.map((j) => j["to_email"]).sort()).toEqual(["a@diu.edu.bd", "b@diu.edu.bd"]);
     expect(jobs.every((j) => j["status"] === "pending")).toBe(true); // Gmail not configured yet
 
@@ -688,7 +681,7 @@ describe.skipIf(!MONGO)("CampusCart API", () => {
     ).toBe(200);
     expect((await adminAgent.get("/api/admin/events")).body).toHaveLength(1);
     // products are referenced, never copied
-    expect(await client.db(dbName).collection("products").countDocuments({ name: "Book" })).toBe(1);
+    expect(await t.collection("products").countDocuments({ name: "Book" })).toBe(1);
   });
 
   it("separates university marketplaces on the server (DIU vs NSU)", async () => {

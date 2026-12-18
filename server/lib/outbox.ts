@@ -1,6 +1,6 @@
 import { renderSellerOrderEmail } from "../../shared/email/orderEmail";
 import { universityBySlug } from "../../shared/universities";
-import { col } from "./db";
+import { db, emailOutbox, ORDER_INCLUDE, orders, type EmailJobDoc } from "./db";
 import { getGmailConfig, sendGmail } from "./gmail";
 import { errorMessage } from "./log";
 import { siteUrl } from "./mailer";
@@ -14,6 +14,37 @@ export interface OutboxResult {
   failed: number;
 }
 
+/**
+ * Claims the oldest pending job (status → "sending", attempts + 1). The conditional
+ * update is the claim: when another invocation took the same job first, it matches
+ * nothing and the next one is tried, so a job is never sent twice at once.
+ */
+async function claimNextJob(orderIds?: string[]): Promise<EmailJobDoc | null> {
+  for (;;) {
+    const next = await db().emailJob.findFirst({
+      where: {
+        status: "pending",
+        created_at: { gt: new Date(Date.now() - MAX_AGE_MS) },
+        ...(orderIds ? { order_id: { in: orderIds } } : {}),
+      },
+      orderBy: { created_at: "asc" },
+    });
+    if (!next) return null;
+    const lockedAt = new Date();
+    const claimed = await db().emailJob.updateMany({
+      where: { id: next.id, status: "pending" },
+      data: { status: "sending", locked_at: lockedAt, attempts: { increment: 1 } },
+    });
+    if (claimed.count === 1)
+      return emailOutbox.doc({
+        ...next,
+        status: "sending",
+        locked_at: lockedAt,
+        attempts: next.attempts + 1,
+      });
+  }
+}
+
 /** Send queued seller order e-mails (optionally only for some orders). */
 export async function processEmailOutbox(
   opts: { orderIds?: string[]; limit?: number } = {},
@@ -21,32 +52,27 @@ export async function processEmailOutbox(
   const config = getGmailConfig();
   if (!config) return { configured: false, sent: 0, failed: 0 };
 
-  const outbox = col.emailOutbox();
+  const outbox = db().emailJob;
   // Release jobs left "sending" by a crashed invocation.
-  await outbox.updateMany(
-    { status: "sending", locked_at: { $lt: new Date(Date.now() - 10 * 60 * 1000) } },
-    { $set: { status: "pending", locked_at: null } },
-  );
+  await outbox.updateMany({
+    where: { status: "sending", locked_at: { lt: new Date(Date.now() - 10 * 60 * 1000) } },
+    data: { status: "pending", locked_at: null },
+  });
 
   let sent = 0;
   let failed = 0;
   for (let i = 0; i < (opts.limit ?? 20); i++) {
-    const job = await outbox.findOneAndUpdate(
-      {
-        status: "pending",
-        created_at: { $gt: new Date(Date.now() - MAX_AGE_MS) },
-        ...(opts.orderIds ? { order_id: { $in: opts.orderIds } } : {}),
-      },
-      { $set: { status: "sending", locked_at: new Date() }, $inc: { attempts: 1 } },
-      { sort: { created_at: 1 }, returnDocument: "after" },
-    );
+    const job = await claimNextJob(opts.orderIds);
     if (!job) break;
     try {
-      const order = await col.orders().findOne({ _id: job.order_id });
+      const order = orders.maybe(
+        await db().order.findUnique({ where: { id: job.order_id }, include: ORDER_INCLUDE }),
+      );
       if (!order) throw new Error("Order not found");
-      const store = await col
-        .stores()
-        .findOne({ _id: order.store_id }, { projection: { name: 1 } });
+      const store = await db().store.findUnique({
+        where: { id: order.store_id },
+        select: { name: true },
+      });
       const email = renderSellerOrderEmail({
         orderId: order._id,
         createdAt: order.created_at.toISOString(),
@@ -61,25 +87,23 @@ export async function processEmailOutbox(
         dashboardUrl: `${siteUrl()}/sell/dashboard/orders?order=${order._id}`,
       });
       await sendGmail(config, job.to_email, email);
-      await outbox.updateOne(
-        { _id: job._id },
-        { $set: { status: "sent", sent_at: new Date(), last_error: null, locked_at: null } },
-      );
+      await outbox.update({
+        where: { id: job._id },
+        data: { status: "sent", sent_at: new Date(), last_error: null, locked_at: null },
+      });
       sent += 1;
     } catch (err) {
       // Stored on the job and logged: redacted, never a token or address book entry.
       const message = errorMessage(err, 500);
       console.error(`[email_outbox] ${job._id}: ${message}`);
-      await outbox.updateOne(
-        { _id: job._id },
-        {
-          $set: {
-            status: job.attempts >= MAX_ATTEMPTS ? "failed" : "pending",
-            last_error: message,
-            locked_at: null,
-          },
+      await outbox.update({
+        where: { id: job._id },
+        data: {
+          status: job.attempts >= MAX_ATTEMPTS ? "failed" : "pending",
+          last_error: message,
+          locked_at: null,
         },
-      );
+      });
       failed += 1;
     }
   }

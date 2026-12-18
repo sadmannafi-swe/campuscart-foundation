@@ -282,6 +282,7 @@ async function main() {
     for (const t of [...TABLES.map((x) => x.table), ...CHILD_TABLES])
       columns.set(t, await columnsOf(pool, t));
     const rows = new Map<string, Row[]>();
+    let legacyStoresMarkedSeen = 0;
     const unmapped: Record<string, string[]> = {};
     const note = (table: string, field: string) => {
       const list = (unmapped[table] ??= []);
@@ -323,6 +324,14 @@ async function main() {
           });
         }
         if (t.table === "site_config" && doc["terms"] === undefined) doc["terms"] = [];
+        // MongoDB told two cases apart that one NULL column cannot: a store created with
+        // `setup_prompt_seen_at: null` gets the one-time setup prompt; an older store without
+        // the field never does. Older stores are marked as having seen it (at creation), so
+        // the API keeps returning `null` only for stores that should still see the prompt.
+        if (t.table === "stores" && !("setup_prompt_seen_at" in doc)) {
+          doc["setup_prompt_seen_at"] = doc["created_at"] ?? new Date(0);
+          legacyStoresMarkedSeen++;
+        }
         const { row, unmapped: extra } = docToRow(doc, cols);
         extra.forEach((f) => note(t.table, f));
         list.push(row);
@@ -373,15 +382,17 @@ async function main() {
     check("platform_invoices", "store_id", stores);
     check("payment_submissions", "store_id", stores);
     check("featured_promotions", "store_id", stores);
-    // An order line for a product deleted since keeps its snapshot; the link becomes NULL.
+    // An order line for a product deleted since keeps its snapshot and its product id
+    // (no foreign key on order_items.product_id), exactly as in MongoDB. Counted only.
     const detached: string[] = [];
     for (const it of rows.get("order_items") ?? []) {
       if (it["product_id"] && !products.has(String(it["product_id"]))) {
         detached.push(`${String(it["order_id"])}/${String(it["id"])}`);
-        it["product_id"] = null;
       }
     }
 
+    if (legacyStoresMarkedSeen)
+      log(`stores without setup_prompt_seen_at marked as seen: ${legacyStoresMarkedSeen}`);
     const counts = Object.fromEntries([...rows].map(([t, r]) => [t, r.length]));
     log("rows to write:", JSON.stringify(counts));
     if (unknownCollections.length)
@@ -399,7 +410,7 @@ async function main() {
     if (Object.keys(unmapped).length) log("fields without a column:", JSON.stringify(unmapped));
     if (orphans.length) log(`missing references (${orphans.length}):`, orphans.slice(0, 50));
     if (detached.length)
-      log(`order lines whose product was deleted (kept, link cleared): ${detached.length}`);
+      log(`order lines whose product was deleted (kept as they are): ${detached.length}`);
     const blockers = [
       ...unknownCollections.map((c) => `collection "${c}" has no table`),
       ...Object.entries(unmapped).map(([t, f]) => `${t}: fields without a column: ${f.join(", ")}`),

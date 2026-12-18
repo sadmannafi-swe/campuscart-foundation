@@ -23,7 +23,23 @@ import {
   signUpload,
   withinUploadLimit,
 } from "../lib/cloudinary";
-import { col, toApi, type EventDoc } from "../lib/db";
+import { Prisma } from "../generated/prisma/client";
+import {
+  adminAudit,
+  db,
+  events as eventRows,
+  orders as orderRows,
+  ORDER_INCLUDE,
+  products as productRows,
+  PRODUCT_INCLUDE,
+  reports as reportRows,
+  sellerIdentities,
+  sellers as sellerRows,
+  stores as storeRows,
+  toApi,
+  withTx,
+  type EventDoc,
+} from "../lib/db";
 import {
   badRequest,
   me,
@@ -40,7 +56,7 @@ import { ANALYTICS_RANGES } from "../../shared/analytics";
 import { marketplaceProducts } from "../lib/catalog";
 import { orderToApi } from "./orders";
 import { publicOwners } from "../lib/modules";
-import { getTarget, moduleCollection } from "../lib/targets";
+import { getTarget, moduleTable } from "../lib/targets";
 import { audit, money, netSales } from "../lib/billing";
 import { configStatus, dbStatus } from "../lib/health";
 import { logAdmin } from "../lib/adminAudit";
@@ -68,7 +84,9 @@ adminRouter.use(requireStaff);
 /** The latest admin actions, newest first. */
 adminRouter.get("/audit", requireAdmin, async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query["limit"]) || 100, 1), 500);
-  const rows = await col.adminAudit().find().sort({ created_at: -1 }).limit(limit).toArray();
+  const rows = adminAudit.docs(
+    await db().adminAudit.findMany({ orderBy: { created_at: "desc" }, take: limit }),
+  );
   res.json(rows.map((r) => toApi(r)));
 });
 
@@ -87,17 +105,14 @@ adminRouter.get("/health", requireAdmin, async (_req, res) => {
 adminRouter.get("/applications", async (req, res) => {
   // Student IDs are private to the owner and Admins: Moderators review stores without them.
   const showIds = req.staffRole === "admin";
-  const stores = await col.stores().find().sort({ created_at: -1 }).limit(1000).toArray();
+  const p = db();
+  const stores = storeRows.docs(
+    await p.store.findMany({ orderBy: { created_at: "desc" }, take: 1000 }),
+  );
   const sellerIds = [...new Set(stores.map((s) => s.seller_id))];
   const [sellers, identities] = await Promise.all([
-    col
-      .sellers()
-      .find({ _id: { $in: sellerIds } })
-      .toArray(),
-    col
-      .sellerIdentities()
-      .find({ _id: { $in: sellerIds } })
-      .toArray(),
+    p.seller.findMany({ where: { id: { in: sellerIds } } }).then(sellerRows.docs),
+    p.sellerIdentity.findMany({ where: { id: { in: sellerIds } } }).then(sellerIdentities.docs),
   ]);
   const out: AdminApplication[] = stores.map((store) => {
     const seller = sellers.find((s) => s._id === store.seller_id);
@@ -119,9 +134,13 @@ adminRouter.get("/applications", async (req, res) => {
  * logged), instead of a signed link for every applicant in the list.
  */
 adminRouter.get("/applications/:storeId/student-id-photo", requireAdmin, async (req, res) => {
-  const store = await col.stores().findOne({ _id: String(req.params["storeId"] ?? "") });
+  const store = storeRows.maybe(
+    await db().store.findUnique({ where: { id: String(req.params["storeId"] ?? "") } }),
+  );
   if (!store) throw notFound("Store not found");
-  const identity = await col.sellerIdentities().findOne({ _id: store.seller_id });
+  const identity = sellerIdentities.maybe(
+    await db().sellerIdentity.findUnique({ where: { id: store.seller_id } }),
+  );
   const url = signedPrivateUrl(identity?.student_id_image ?? null);
   if (!url) throw notFound("No student ID photo was submitted");
   await logAdmin(req, "view_student_id_photo", "store", store._id);
@@ -136,22 +155,26 @@ adminRouter.post("/stores/:id/status", async (req, res) => {
     }),
     req.body,
   );
-  const store = await col.stores().findOneAndUpdate(
-    { _id: req.params["id"] },
-    {
-      $set: {
+  const id = String(req.params["id"] ?? "");
+  // The row as it was before this change (for the audit trail), then the change.
+  const store = await withTx(async (tx) => {
+    const before = storeRows.maybe(await tx.store.findUnique({ where: { id } }));
+    if (!before) return null;
+    await tx.store.update({
+      where: { id },
+      data: {
         status: body.status,
         rejection_reason: body.status === "rejected" ? (body.reason ?? null) : null,
         approved_at: body.status === "approved" ? new Date() : null,
         updated_at: new Date(),
         // Unpublished/rejected stores can't stay featured.
         ...(body.status === "approved" ? {} : { featured_university_slug: null }),
+        // An admin's decision replaces any automatic unpaid-fee suspension.
+        fee_suspension: Prisma.DbNull,
       },
-      // An admin's decision replaces any automatic unpaid-fee suspension.
-      $unset: { fee_suspension: "" },
-    },
-    { returnDocument: "before" },
-  );
+    });
+    return before;
+  });
   if (!store) throw notFound("Store not found");
   if (store.status !== body.status)
     await audit({
@@ -164,14 +187,21 @@ adminRouter.post("/stores/:id/status", async (req, res) => {
       new_status: body.status,
       note: body.reason ?? null,
     });
-  await col
-    .sellers()
-    .updateOne({ _id: store.seller_id }, { $set: { status: body.status, updated_at: new Date() } });
+  await db().seller.updateMany({
+    where: { id: store.seller_id },
+    data: { status: body.status, updated_at: new Date() },
+  });
   res.json({ ok: true });
 });
 
 adminRouter.get("/orders", async (req, res) => {
-  const orders = await col.orders().find().sort({ created_at: -1 }).limit(2000).toArray();
+  const orders = orderRows.docs(
+    await db().order.findMany({
+      include: ORDER_INCLUDE,
+      orderBy: { created_at: "desc" },
+      take: 2000,
+    }),
+  );
   // Moderators see orders for store oversight, but not payment records: wallet
   // numbers, TrxIDs and sender numbers are for Admins (Order Payments) only.
   const moderator = req.staffRole !== "admin";
@@ -199,16 +229,14 @@ adminRouter.get("/orders", async (req, res) => {
 });
 
 adminRouter.get("/featurable-products", async (_req, res) => {
-  const stores = await col
-    .stores()
-    .find({ status: "approved" }, { projection: { _id: 1 } })
-    .toArray();
-  const products = await col
-    .products()
-    .find({ is_active: true, ...NOT_HIDDEN, store_id: { $in: stores.map((s) => s._id) } })
-    .sort({ created_at: -1 })
-    .limit(2000)
-    .toArray();
+  const products = productRows.docs(
+    await db().product.findMany({
+      where: { is_active: true, AND: [NOT_HIDDEN], store: { status: "approved" } },
+      include: PRODUCT_INCLUDE,
+      orderBy: { created_at: "desc" },
+      take: 2000,
+    }),
+  );
   res.json(
     products.map((p) => ({
       id: p._id,
@@ -235,22 +263,28 @@ adminRouter.post("/feature", async (req, res) => {
   if (body.kind === "store") {
     if (
       body.universitySlug &&
-      !(await col.stores().findOne({ _id: body.id, status: "approved" }))
+      !(await db().store.findFirst({
+        where: { id: body.id, status: "approved" },
+        select: { id: true },
+      }))
     ) {
       throw badRequest("Only approved stores and products can be featured.");
     }
-    await col
-      .stores()
-      .updateOne({ _id: body.id }, { $set: { featured_university_slug: body.universitySlug } });
+    await db().store.updateMany({
+      where: { id: body.id },
+      data: { featured_university_slug: body.universitySlug },
+    });
   } else {
-    const product = await col.products().findOne({ _id: body.id, is_active: true, ...NOT_HIDDEN });
-    const ok =
-      product && (await col.stores().findOne({ _id: product.store_id, status: "approved" }));
+    const ok = await db().product.findFirst({
+      where: { id: body.id, is_active: true, AND: [NOT_HIDDEN], store: { status: "approved" } },
+      select: { id: true },
+    });
     if (body.universitySlug && !ok)
       throw badRequest("Only approved stores and products can be featured.");
-    await col
-      .products()
-      .updateOne({ _id: body.id }, { $set: { featured_university_slug: body.universitySlug } });
+    await db().product.updateMany({
+      where: { id: body.id },
+      data: { featured_university_slug: body.universitySlug },
+    });
   }
   await logAdmin(
     req,
@@ -300,22 +334,16 @@ function rowFor(kind: ReportTarget, d: Record<string, unknown>) {
 
 adminRouter.get("/modules/:kind", async (req, res) => {
   const kind = parse(moduleKind, req.params["kind"]);
-  const docs = (await moduleCollection(kind)
-    .find({})
-    .sort({ created_at: -1 })
-    .limit(1000)
-    .toArray()) as unknown as Array<Record<string, unknown> & { _id: string; owner_id: string }>;
+  const docs = await moduleTable(kind).list(1000);
   const [owners, reportCounts] = await Promise.all([
     publicOwners(docs.map((d) => d.owner_id)),
-    col
-      .reports()
-      .aggregate<{ _id: string; n: number }>([
-        { $match: { target_type: kind, status: "open" } },
-        { $group: { _id: "$target_id", n: { $sum: 1 } } },
-      ])
-      .toArray(),
+    db().report.groupBy({
+      by: ["target_id"],
+      where: { target_type: kind, status: "open" },
+      _count: { _all: true },
+    }),
   ]);
-  const counts = new Map(reportCounts.map((r) => [r._id, r.n]));
+  const counts = new Map(reportCounts.map((r) => [r.target_id, r._count._all]));
   const rows: AdminModuleRow[] = docs.map((d) => ({
     id: d._id,
     ...rowFor(kind, d),
@@ -332,11 +360,8 @@ adminRouter.get("/modules/:kind", async (req, res) => {
 adminRouter.post("/modules/:kind/:id/moderation", async (req, res) => {
   const kind = parse(moduleKind, req.params["kind"]);
   const { moderation } = parse(z.object({ moderation: z.enum(["visible", "hidden"]) }), req.body);
-  const r = await moduleCollection(kind).updateOne(
-    { _id: req.params["id"] } as never,
-    { $set: { moderation, updated_at: new Date() } } as never,
-  );
-  if (r.matchedCount === 0) throw notFound("Record not found");
+  if (!(await moduleTable(kind).setModeration(String(req.params["id"] ?? ""), moderation)))
+    throw notFound("Record not found");
   await logAdmin(
     req,
     `module_${moderation === "hidden" ? "hide" : "show"}`,
@@ -349,24 +374,24 @@ adminRouter.post("/modules/:kind/:id/moderation", async (req, res) => {
 adminRouter.delete("/modules/:kind/:id", async (req, res) => {
   const kind = parse(moduleKind, req.params["kind"]);
   const id = req.params["id"]!;
-  const r = await moduleCollection(kind).deleteOne({ _id: id } as never);
-  if (r.deletedCount === 0) throw notFound("Record not found");
-  await col
-    .reports()
-    .updateMany(
-      { target_type: kind, target_id: id, status: "open" },
-      { $set: { status: "reviewed", reviewed_at: new Date() } },
-    );
+  if (!(await moduleTable(kind).remove(id))) throw notFound("Record not found");
+  await db().report.updateMany({
+    where: { target_type: kind, target_id: id, status: "open" },
+    data: { status: "reviewed", reviewed_at: new Date() },
+  });
   await logAdmin(req, "module_delete", kind, id);
   res.json({ ok: true });
 });
 
 adminRouter.get("/reports", async (req, res) => {
   const status = req.query["status"];
-  const filter: Record<string, unknown> = {};
-  if (status === "open" || status === "reviewed" || status === "dismissed")
-    filter["status"] = status;
-  const reports = await col.reports().find(filter).sort({ created_at: -1 }).limit(1000).toArray();
+  const reports = reportRows.docs(
+    await db().report.findMany({
+      where: status === "open" || status === "reviewed" || status === "dismissed" ? { status } : {},
+      orderBy: { created_at: "desc" },
+      take: 1000,
+    }),
+  );
   const reporters = await publicOwners(reports.map((r) => r.reporter_id));
   const out: AdminReport[] = await Promise.all(
     reports.map(async (r) => {
@@ -394,13 +419,11 @@ adminRouter.patch("/reports/:id", async (req, res) => {
     z.object({ status: z.enum(["open", "reviewed", "dismissed"]) }),
     req.body,
   );
-  const r = await col
-    .reports()
-    .updateOne(
-      { _id: req.params["id"] },
-      { $set: { status, reviewed_at: status === "open" ? null : new Date() } },
-    );
-  if (r.matchedCount === 0) throw notFound("Report not found");
+  const r = await db().report.updateMany({
+    where: { id: String(req.params["id"] ?? "") },
+    data: { status, reviewed_at: status === "open" ? null : new Date() },
+  });
+  if (r.count === 0) throw notFound("Report not found");
   await logAdmin(req, `report_${status}`, "report", req.params["id"]!);
   res.json({ ok: true });
 });
@@ -421,7 +444,11 @@ adminRouter.post("/uploads/sign-event", (req, res) => {
 });
 
 adminRouter.get("/events", async (_req, res) => {
-  const list = await col.events().find({}).sort({ is_active: -1, updated_at: -1 }).toArray();
+  const list = eventRows.docs(
+    await db().marketplaceEvent.findMany({
+      orderBy: [{ is_active: "desc" }, { updated_at: "desc" }],
+    }),
+  );
   res.json(list.map(eventToApi));
 });
 
@@ -438,7 +465,7 @@ const eventBody = z.object({
 async function checkEventProducts(university: string, ids: string[]): Promise<string[]> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return [];
-  const found = await marketplaceProducts(university, { _id: { $in: unique } });
+  const found = await marketplaceProducts(university, { id: { in: unique } });
   const ok = new Set(found.map((p) => p.id));
   if (unique.some((id) => !ok.has(id)))
     throw badRequest("Some selected products aren't available in this marketplace any more.");
@@ -446,12 +473,10 @@ async function checkEventProducts(university: string, ids: string[]): Promise<st
 }
 
 async function deactivateOthers(university: string, keepId: string) {
-  await col
-    .events()
-    .updateMany(
-      { university_slug: university, is_active: true, _id: { $ne: keepId } },
-      { $set: { is_active: false, updated_at: new Date() } },
-    );
+  await db().marketplaceEvent.updateMany({
+    where: { university_slug: university, is_active: true, id: { not: keepId } },
+    data: { is_active: false, updated_at: new Date() },
+  });
 }
 
 adminRouter.post("/events", async (req, res) => {
@@ -470,14 +495,16 @@ adminRouter.post("/events", async (req, res) => {
     created_at: now,
     updated_at: now,
   };
-  await col.events().insertOne(doc);
+  await db().marketplaceEvent.create({ data: eventRows.data(doc) });
   if (doc.is_active) await deactivateOthers(doc.university_slug, doc._id);
   await logAdmin(req, "event_create", "event", doc._id, doc.title);
   res.status(201).json(eventToApi(doc));
 });
 
 adminRouter.patch("/events/:id", async (req, res) => {
-  const existing = await col.events().findOne({ _id: req.params["id"] });
+  const existing = eventRows.maybe(
+    await db().marketplaceEvent.findUnique({ where: { id: String(req.params["id"] ?? "") } }),
+  );
   if (!existing) throw notFound("Event not found");
   const body = parse(eventBody.partial(), req.body);
   const university = body.university_slug ?? existing.university_slug;
@@ -493,16 +520,19 @@ adminRouter.patch("/events/:id", async (req, res) => {
   if (body.product_ids !== undefined)
     set.product_ids = await checkEventProducts(university, body.product_ids);
   if (body.is_active !== undefined) set.is_active = body.is_active;
-  await col.events().updateOne({ _id: existing._id }, { $set: set });
-  const updated = (await col.events().findOne({ _id: existing._id }))!;
+  const updated = eventRows.doc(
+    await db().marketplaceEvent.update({ where: { id: existing._id }, data: eventRows.patch(set) }),
+  );
   if (updated.is_active) await deactivateOthers(updated.university_slug, updated._id);
   await logAdmin(req, "event_update", "event", updated._id, Object.keys(body).join(","));
   res.json(eventToApi(updated));
 });
 
 adminRouter.delete("/events/:id", async (req, res) => {
-  const r = await col.events().deleteOne({ _id: req.params["id"] });
-  if (r.deletedCount === 0) throw notFound("Event not found");
+  const r = await db().marketplaceEvent.deleteMany({
+    where: { id: String(req.params["id"] ?? "") },
+  });
+  if (r.count === 0) throw notFound("Event not found");
   await logAdmin(req, "event_delete", "event", req.params["id"]!);
   res.json({ ok: true });
 });
@@ -557,7 +587,7 @@ adminRouter.put("/contact-settings", async (req, res) => {
 
 // Admins only (Moderators get 403).
 adminRouter.get("/popular-searches", requireAdmin, async (_req, res) => {
-  const doc = await col.siteConfig().findOne({ _id: "popular_searches" });
+  const doc = await db().siteConfig.findUnique({ where: { id: "popular_searches" } });
   res.json({ terms: doc?.terms ?? DEFAULT_POPULAR_SEARCHES });
 });
 
@@ -568,13 +598,12 @@ adminRouter.put("/popular-searches", requireAdmin, async (req, res) => {
   );
   const v = validatePopularSearches(body.terms);
   if (!v.ok) throw badRequest(v.error);
-  await col
-    .siteConfig()
-    .updateOne(
-      { _id: "popular_searches" },
-      { $set: { terms: v.terms, updated_at: new Date(), updated_by: me(req).id } },
-      { upsert: true },
-    );
+  const saved = { terms: v.terms, updated_at: new Date(), updated_by: me(req).id };
+  await db().siteConfig.upsert({
+    where: { id: "popular_searches" },
+    create: { id: "popular_searches", ...saved },
+    update: saved,
+  });
   await logAdmin(
     req,
     "popular_searches_update",

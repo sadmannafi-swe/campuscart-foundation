@@ -299,7 +299,6 @@ model Product {
   store                    Store            @relation(fields: [store_id], references: [id])
   university               University       @relation(fields: [university_slug], references: [slug])
   variants                 ProductVariant[]
-  order_items              OrderItem[]
 
   @@index([store_id, created_at(sort: Desc)])
   @@index([is_active, created_at(sort: Desc)])
@@ -368,7 +367,7 @@ model Order {
 }
 
 /// One line of an order, priced by the server at checkout (a snapshot: the product may
-/// change or be deleted later; then product_id becomes NULL).
+/// change or be deleted later; product_id keeps pointing at it, as on MongoDB).
 model OrderItem {
   id              String
   order_id        String
@@ -383,7 +382,6 @@ model OrderItem {
   variant_label   String?
   variant_options Json?
   order           Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
-  product         Product? @relation(fields: [product_id], references: [id], onDelete: SetNull)
 
   @@id([order_id, id])
   @@index([product_id])

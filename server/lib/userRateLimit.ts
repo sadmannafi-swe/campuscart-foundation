@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { col } from "./db";
+import { db } from "./db";
 import { loadSession } from "./http";
 import { logError } from "./log";
 
@@ -41,17 +41,17 @@ export function writeLimitFor(method: string, path: string): WriteLimit {
 const enabled = () =>
   process.env["NODE_ENV"] !== "test" || process.env["RATE_LIMIT_IN_TESTS"] === "true";
 
-/** Fixed-window counter in MongoDB. Returns seconds to wait, or 0 when allowed. */
+/** Fixed-window counter in the database. Returns seconds to wait, or 0 when allowed. */
 export async function consume(userId: string, limit: WriteLimit, now = Date.now()) {
   const windowMs = limit.windowSec * 1000;
   const start = Math.floor(now / windowMs) * windowMs;
-  const doc = await col
-    .apiRateLimits()
-    .findOneAndUpdate(
-      { _id: `${limit.bucket}:${userId}:${start}` },
-      { $inc: { count: 1 }, $setOnInsert: { expires_at: new Date(start + windowMs) } },
-      { upsert: true, returnDocument: "after" },
-    );
+  // One atomic INSERT … ON CONFLICT DO UPDATE (Prisma's native upsert).
+  const id = `${limit.bucket}:${userId}:${start}`;
+  const doc = await db().apiRateLimit.upsert({
+    where: { id },
+    create: { id, count: 1, expires_at: new Date(start + windowMs) },
+    update: { count: { increment: 1 } },
+  });
   return (doc?.count ?? 0) > limit.max ? Math.ceil((start + windowMs - now) / 1000) : 0;
 }
 

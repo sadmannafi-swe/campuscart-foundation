@@ -1,38 +1,31 @@
 /**
  * Seller Payment Verification and zone-wise delivery settings, end to end against a
  * real MongoDB replica set (isolated, throwaway database).
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("seller payment verification and delivery settings", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("seller payment verification and delivery settings", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_sellertools_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("sellerTools");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -44,7 +37,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
       .send(body ?? {});
   const patch = (a: Agent, url: string, body: object) =>
     a.patch(url).set("origin", ORIGIN).send(body);
-  const users = () => client.db(dbName).collection("user");
+  const users = () => t.collection("user");
 
   async function signUp(email: string, name: string, extra: object = {}) {
     const a = agent();
@@ -157,7 +150,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       const { storeZones } = await import("../shared/delivery");
-      const doc = (await db.col.stores().findOne({ _id: A.store }))!;
+      const doc = (await t.col.stores().findOne({ _id: A.store }))!;
       const hall = storeZones(doc.delivery).find((z) => z.key === "hall")!;
       expect(hall.halls).toEqual([
         { key: "yksg_1", name: "YKSG - 1", charge: 20, free: false },
@@ -190,7 +183,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
       });
       expect(r.status, JSON.stringify(r.body)).toBe(200);
       const { storeZones } = await import("../shared/delivery");
-      const doc = (await db.col.stores().findOne({ _id: B.store }))!;
+      const doc = (await t.col.stores().findOne({ _id: B.store }))!;
       const zones = storeZones(doc.delivery);
       expect(zones.find((z) => z.key === "others")).toMatchObject({
         charge: 60,
@@ -229,7 +222,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         total: 1,
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const doc = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const doc = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(doc.shipping_fee).toBe(20);
       expect(doc.total).toBe(520);
       expect(doc.fulfillment).toMatchObject({
@@ -245,7 +238,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         zone: "hall",
         hall: "yksg_3",
       });
-      const ownDoc = (await db.col.orders().findOne({ _id: own.body.ids[0] }))!;
+      const ownDoc = (await t.col.orders().findOne({ _id: own.body.ids[0] }))!;
       expect(ownDoc.fulfillment).toMatchObject({ charge: 50, rule: "hall" });
     });
 
@@ -272,7 +265,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         fulfillment: "pickup",
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const doc = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const doc = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(doc.shipping_fee).toBe(0);
       expect(doc.fulfillment).toMatchObject({ method: "pickup", charge: 0, free: true });
     });
@@ -285,7 +278,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         address: "Road 3, House 5",
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      let doc = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      let doc = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(doc.fulfillment).toMatchObject({ charge: 0, free: true, rule: "area" });
       r = await order({
         items: [{ product_id: B.product, quantity: 1 }],
@@ -293,7 +286,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         zone: "others",
         address: "Near Ashulia bazar",
       });
-      doc = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      doc = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(doc.shipping_fee).toBe(60);
       expect(doc.fulfillment).toMatchObject({ rule: "others" });
     });
@@ -318,7 +311,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         address: "Dattapara, House 12",
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
-      const docs = await db.col
+      const docs = await t.col
         .orders()
         .find({ _id: { $in: r.body.ids } })
         .toArray();
@@ -328,7 +321,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
     });
 
     it("old orders keep their charge after the seller changes the settings", async () => {
-      const before = await db.col
+      const before = await t.col
         .orders()
         .find({ store_id: A.store, "fulfillment.zone_key": "dattapara" })
         .toArray();
@@ -336,7 +329,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
       expect(
         (await save(sellerA, { zones: { ...zonesOff, dattapara: on(99) }, pickup: true })).status,
       ).toBe(200);
-      const after = await db.col
+      const after = await t.col
         .orders()
         .find({ _id: { $in: before.map((o) => o._id) } })
         .toArray();
@@ -351,7 +344,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         zone: "dattapara",
         address: "Dattapara, House 12",
       });
-      expect((await db.col.orders().findOne({ _id: r.body.ids[0] }))!.shipping_fee).toBe(99);
+      expect((await t.col.orders().findOne({ _id: r.body.ids[0] }))!.shipping_fee).toBe(99);
     });
   });
 
@@ -371,7 +364,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       bkashOrder = r.body.ids[0];
-      const doc = (await db.col.orders().findOne({ _id: bkashOrder }))!;
+      const doc = (await t.col.orders().findOne({ _id: bkashOrder }))!;
       expect(doc.payment).toMatchObject({
         method: "bkash",
         status: "pending_verification",
@@ -467,7 +460,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         action: "verify",
       });
       expect(r.status).toBe(404);
-      expect((await db.col.orders().findOne({ _id: bkashOrder }))!.payment?.status).toBe(
+      expect((await t.col.orders().findOne({ _id: bkashOrder }))!.payment?.status).toBe(
         "pending_verification",
       );
       // nor can the buyer
@@ -478,13 +471,13 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
     });
 
     it("verifies once; a second attempt is refused and nothing else changes", async () => {
-      const before = (await db.col.orders().findOne({ _id: bkashOrder }))!;
+      const before = (await t.col.orders().findOne({ _id: bkashOrder }))!;
       const [r1, r2] = await Promise.all([
         post(sellerA, `/api/seller/orders/${bkashOrder}/payment`, { action: "verify" }),
         post(sellerA, `/api/seller/orders/${bkashOrder}/payment`, { action: "verify" }),
       ]);
       expect([r1.status, r2.status].sort()).toEqual([200, 409]);
-      const after = (await db.col.orders().findOne({ _id: bkashOrder }))!;
+      const after = (await t.col.orders().findOne({ _id: bkashOrder }))!;
       expect(after.payment).toMatchObject({ status: "verified", verified_by: A.uid });
       expect(after.payment?.verified_at).toBeInstanceOf(Date);
       expect(after.payment?.history?.map((h) => h.action)).toEqual(["submitted", "verified"]);
@@ -515,13 +508,13 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         status: "rejected",
         rejection_reason: "No payment with this TrxID reached my account",
       });
-      const doc = (await db.col.orders().findOne({ _id: nagadOrder }))!;
+      const doc = (await t.col.orders().findOne({ _id: nagadOrder }))!;
       expect(doc.payment).toMatchObject({ rejected_by: A.uid, verified_at: null });
       expect(doc.payment?.rejected_at).toBeInstanceOf(Date);
     });
 
     it("the buyer is notified of both decisions", async () => {
-      const n = await db.col.notifications().find({ user_id: buyerId }).toArray();
+      const n = await t.col.notifications().find({ user_id: buyerId }).toArray();
       const verified = n.find((x) => x.kind === "payment_verified" && x.order_id === bkashOrder);
       const rejected = n.find((x) => x.kind === "payment_rejected" && x.order_id === nagadOrder);
       expect(verified?.body).toMatch(/confirmed receiving your bKash payment of ৳500/);
@@ -587,7 +580,7 @@ describe.skipIf(!MONGO)("seller payment verification and delivery settings", () 
         fulfillment: "pickup",
       });
       expect(r.status).toBe(201);
-      const doc = (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      const doc = (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
       expect(doc.payment).toEqual({ method: "cod", status: "cod" });
       expect((await sellerA.get(`/api/seller/payment-verifications/${r.body.ids[0]}`)).status).toBe(
         404,

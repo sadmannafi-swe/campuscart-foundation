@@ -4,9 +4,8 @@
  * confirming creates exactly one, and it works on a phone.
  * Uses real time (no fake clock), so each test takes a little over 10 seconds.
  */
-import { MongoClient } from "mongodb";
 import type { Page } from "@playwright/test";
-import { BASE, DB_NAME, MONGO_URI, PASSWORD } from "./env";
+import { BASE, PASSWORD, e2eDb } from "./env";
 import { expect, test } from "./fixtures";
 
 const TEXT = [
@@ -57,12 +56,14 @@ async function newSellerOnStoreStep(page: Page, tag: string): Promise<string> {
 }
 
 async function storesOf(uid: string) {
-  const client = new MongoClient(MONGO_URI);
-  await client.connect();
+  const client = await e2eDb();
   try {
-    return await client.db(DB_NAME).collection("stores").find({ user_id: uid }).toArray();
+    return (await client.query(`SELECT * FROM stores WHERE user_id = $1`, [uid])).rows as Record<
+      string,
+      unknown
+    >[];
   } finally {
-    await client.close();
+    await client.end();
   }
 }
 

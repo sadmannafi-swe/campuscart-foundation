@@ -13,7 +13,14 @@ import { PRODUCT_LOOKUP_MAX } from "../../shared/catalog";
 import { DEFAULT_POPULAR_SEARCHES } from "../../shared/popularSearches";
 import { publicContact } from "../../shared/siteContact";
 import { loadMarketplaceContact } from "../lib/siteContact";
-import { col, type EventDoc, type StoreDoc } from "../lib/db";
+import {
+  db,
+  events as eventRows,
+  reviews as reviewRows,
+  stores as storeRows,
+  type EventDoc,
+  type StoreDoc,
+} from "../lib/db";
 import { marketplaceParam, notFound, PUBLIC_CDN_CACHE } from "../lib/http";
 import { activePromotions } from "../lib/billing";
 import { strParam } from "../lib/modules";
@@ -122,33 +129,34 @@ export async function storeSummaries(
 ): Promise<PublicStoreSummary[]> {
   if (stores.length === 0) return [];
   const ids = stores.map((s) => s._id);
-  const counts = await col
-    .products()
-    .aggregate<{ _id: string; n: number; ids: string[] }>([
-      { $match: { store_id: { $in: ids }, is_active: true, ...NOT_HIDDEN } },
-      { $group: { _id: "$store_id", n: { $sum: 1 }, ids: { $push: "$_id" } } },
-    ])
-    .toArray();
+  const live = await db().product.findMany({
+    where: { store_id: { in: ids }, is_active: true, AND: [NOT_HIDDEN] },
+    select: { id: true, store_id: true },
+  });
   const productStore = new Map<string, string>();
-  for (const c of counts) for (const pid of c.ids) productStore.set(pid, c._id);
-  const ratings = await col
-    .reviews()
-    .aggregate<{ _id: string; sum: number; count: number }>([
-      { $match: { product_id: { $in: [...productStore.keys()] } } },
-      { $group: { _id: "$product_id", sum: { $sum: "$rating" }, count: { $sum: 1 } } },
-    ])
-    .toArray();
+  const listings = new Map<string, number>();
+  for (const p of live) {
+    productStore.set(p.id, p.store_id);
+    listings.set(p.store_id, (listings.get(p.store_id) ?? 0) + 1);
+  }
+  const ratings = productStore.size
+    ? await db().review.groupBy({
+        by: ["product_id"],
+        where: { product_id: { in: [...productStore.keys()] } },
+        _sum: { rating: true },
+        _count: { _all: true },
+      })
+    : [];
   const byStore = new Map<string, { sum: number; count: number }>();
   for (const r of ratings) {
-    const sid = productStore.get(r._id);
+    const sid = productStore.get(r.product_id);
     if (!sid) continue;
     const agg = byStore.get(sid) ?? { sum: 0, count: 0 };
-    agg.sum += r.sum;
-    agg.count += r.count;
+    agg.sum += r._sum.rating ?? 0;
+    agg.count += r._count._all;
     byStore.set(sid, agg);
   }
   const promo = await activePromotions(university);
-  const listings = new Map(counts.map((c) => [c._id, c.n]));
   return stores.map((s) => {
     const r = byStore.get(s._id);
     return {
@@ -168,8 +176,13 @@ export async function storeSummaries(
 /** Approved stores of one marketplace, with active-listing counts and ratings. */
 publicRouter.get("/stores", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const filter: Record<string, unknown> = { status: "approved", university_slug: university };
-  const stores = await col.stores().find(filter).sort({ approved_at: -1 }).limit(500).toArray();
+  const stores = storeRows.docs(
+    await db().store.findMany({
+      where: { status: "approved", university_slug: university },
+      orderBy: { approved_at: { sort: "desc", nulls: "last" } },
+      take: 500,
+    }),
+  );
   const out: PublicStoreSummary[] = await storeSummaries(stores, university);
   return res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
 });
@@ -177,16 +190,17 @@ publicRouter.get("/stores", async (req, res) => {
 publicRouter.get("/stores/featured", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
   const promo = await activePromotions(university);
-  const stores = await col
-    .stores()
-    .find({
-      status: "approved",
-      university_slug: university,
-      $or: [{ featured_university_slug: university }, { _id: { $in: [...promo.storeIds] } }],
-    })
-    .sort({ updated_at: -1 })
-    .limit(24)
-    .toArray();
+  const stores = storeRows.docs(
+    await db().store.findMany({
+      where: {
+        status: "approved",
+        university_slug: university,
+        OR: [{ featured_university_slug: university }, { id: { in: [...promo.storeIds] } }],
+      },
+      orderBy: { updated_at: "desc" },
+      take: 24,
+    }),
+  );
   // Paid promotions first (they paid for the spot), then the admin's picks.
   stores.sort((a, b) => Number(promo.storeIds.has(b._id)) - Number(promo.storeIds.has(a._id)));
   res.set("cache-control", PUBLIC_CDN_CACHE).json(
@@ -203,9 +217,15 @@ publicRouter.get("/stores/featured", async (req, res) => {
 
 publicRouter.get("/stores/:id", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const store = await col
-    .stores()
-    .findOne({ _id: req.params["id"], status: "approved", university_slug: university });
+  const store = storeRows.maybe(
+    await db().store.findFirst({
+      where: {
+        id: String(req.params["id"] ?? ""),
+        status: "approved",
+        university_slug: university,
+      },
+    }),
+  );
   if (!store) throw notFound("Store unavailable");
   const [out]: PublicStoreSummary[] = await storeSummaries([store], university);
   res.set("cache-control", PUBLIC_CDN_CACHE).json(out);
@@ -214,23 +234,25 @@ publicRouter.get("/stores/:id", async (req, res) => {
 /** Public reviews: author name, rating, comment, date only — never buyer ids. */
 publicRouter.get("/products/:id/reviews", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const product = await col.products().findOne({
-    _id: req.params["id"],
-    is_active: true,
-    university_slug: university,
-    ...NOT_HIDDEN,
+  const product = await db().product.findFirst({
+    where: {
+      id: String(req.params["id"] ?? ""),
+      is_active: true,
+      university_slug: university,
+      AND: [NOT_HIDDEN],
+      store: { status: "approved" },
+    },
+    select: { id: true },
   });
-  const store = product
-    ? await col.stores().findOne({ _id: product.store_id, status: "approved" })
-    : null;
   res.set("cache-control", PUBLIC_CDN_CACHE);
-  if (!product || !store) return res.json([]);
-  const reviews = await col
-    .reviews()
-    .find({ product_id: product._id })
-    .sort({ created_at: -1 })
-    .limit(200)
-    .toArray();
+  if (!product) return res.json([]);
+  const reviews = reviewRows.docs(
+    await db().review.findMany({
+      where: { product_id: product.id },
+      orderBy: { created_at: "desc" },
+      take: 200,
+    }),
+  );
   const out: PublicReview[] = reviews.map((r) => ({
     id: r._id,
     author: r.author_name || "CampusCart buyer",
@@ -246,7 +268,7 @@ publicRouter.get("/products/:id/reviews", async (req, res) => {
 /** The event with only its products that are still live, in the admin's order. */
 async function publicEvent(e: EventDoc): Promise<PublicEvent> {
   const found = e.product_ids.length
-    ? await marketplaceProducts(e.university_slug, { _id: { $in: e.product_ids } })
+    ? await marketplaceProducts(e.university_slug, { id: { in: e.product_ids } })
     : [];
   const byId = new Map(found.map((p) => [p.id, p]));
   return {
@@ -262,18 +284,23 @@ async function publicEvent(e: EventDoc): Promise<PublicEvent> {
 /** The marketplace's active event (or null): the homepage banner and its product row. */
 publicRouter.get("/events/active", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const e = await col
-    .events()
-    .findOne({ university_slug: university, is_active: true }, { sort: { updated_at: -1 } });
+  const e = eventRows.maybe(
+    await db().marketplaceEvent.findFirst({
+      where: { university_slug: university, is_active: true },
+      orderBy: { updated_at: "desc" },
+    }),
+  );
   res.set("cache-control", PUBLIC_CDN_CACHE).json(e ? await publicEvent(e) : null);
 });
 
 /** An event page. Only an active event is public. */
 publicRouter.get("/events/:id", async (req, res) => {
   const university = marketplaceParam(req.query["university"]);
-  const e = await col
-    .events()
-    .findOne({ _id: req.params["id"], university_slug: university, is_active: true });
+  const e = eventRows.maybe(
+    await db().marketplaceEvent.findFirst({
+      where: { id: String(req.params["id"] ?? ""), university_slug: university, is_active: true },
+    }),
+  );
   if (!e) throw notFound("This event has ended");
   res.set("cache-control", PUBLIC_CDN_CACHE).json(await publicEvent(e));
 });
@@ -291,7 +318,7 @@ publicRouter.get("/contact", async (_req, res) => {
 
 /** "Popular right now" terms (admin-edited; defaults until an admin saves a list). */
 publicRouter.get("/popular-searches", async (_req, res) => {
-  const doc = await col.siteConfig().findOne({ _id: "popular_searches" });
+  const doc = await db().siteConfig.findUnique({ where: { id: "popular_searches" } });
   res
     .set("cache-control", PUBLIC_CDN_CACHE)
     .json({ terms: doc?.terms ?? DEFAULT_POPULAR_SEARCHES });

@@ -5,34 +5,27 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient, ObjectId } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("account deletion", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("account deletion", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_test_delete_${Date.now()}`;
-  const c = (name: string) => client.db(dbName).collection(name);
+  const c = (name: string) => t.collection(name);
   // Minimal fixtures: skip the module schema validators.
-  const put = (name: string, doc: Record<string, unknown>) =>
-    c(name).insertOne(doc as never, { bypassDocumentValidation: true });
+  const put = (name: string, doc: Record<string, unknown>) => c(name).insertOne(doc as never);
 
   beforeAll(async () => {
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("accountDeletion");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   async function signUp(email: string, name = "Student") {
@@ -101,7 +94,7 @@ describe.skipIf(!MONGO)("account deletion", () => {
     expect(String(ok.headers["set-cookie"] ?? "")).toMatch(/session_token=;|Max-Age=0/i);
     expect((await agent.get("/api/me")).status).toBe(401);
 
-    const uid = new ObjectId(id);
+    const uid = id;
     expect(await c("user").countDocuments({ _id: uid })).toBe(0);
     expect(await c("session").countDocuments({ userId: uid })).toBe(0);
     expect(await c("account").countDocuments({ userId: uid })).toBe(0);
@@ -159,7 +152,7 @@ describe.skipIf(!MONGO)("account deletion", () => {
 
   it("accounts without a password need a sign-in from the last 15 minutes", async () => {
     const g = await signUp("googleonly@diu.edu.bd");
-    const uid = new ObjectId(g.id);
+    const uid = g.id;
     // Make it a Google-only account: no password sign-in method.
     await c("account").deleteMany({ userId: uid, providerId: "credential" });
 

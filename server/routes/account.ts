@@ -1,5 +1,4 @@
 import { Router } from "express";
-import { ObjectId } from "mongodb";
 import { z } from "zod";
 import type { Profile, UploadKind } from "../../shared/types";
 import {
@@ -10,7 +9,7 @@ import {
 } from "../lib/cloudinary";
 import { fromNodeHeaders } from "better-auth/node";
 import { getAuth, googleConfig } from "../lib/auth";
-import { col, getDb, toApi } from "../lib/db";
+import { db, notifications as notificationRows, reviews as reviewRows, toApi } from "../lib/db";
 import { isAPIError } from "better-auth/api";
 import { accountDeletionBlocker } from "../lib/accountDeletion";
 import { badRequest, HttpError, loadAuth, me, parse, requireUser } from "../lib/http";
@@ -20,22 +19,20 @@ export const accountRouter = Router();
 // Sign-in applies to this router's own paths only, so unknown /api paths answer 404.
 accountRouter.use(["/me", "/notifications", "/uploads"], requireUser);
 
-const userKey = (id: string) => (ObjectId.isValid(id) ? new ObjectId(id) : id);
-
 accountRouter.get("/me", async (req, res) => {
   const u = me(req);
-  const doc = await col.users().findOne({ _id: userKey(u.id) } as never);
+  const doc = await db().user.findUnique({ where: { id: u.id } });
   const profile: Profile & { student_id: string | null } = {
     id: u.id,
-    full_name: String(doc?.["name"] ?? u.name ?? ""),
-    email: String(doc?.["email"] ?? u.email),
-    phone: String(doc?.["phone"] ?? ""),
-    department: (doc?.["department"] as string) || null,
-    batch: (doc?.["batch"] as string) || null,
-    avatar_path: signedPrivateUrl((doc?.["avatarId"] as string) || null, 400),
-    role: String(doc?.["role"] ?? "user"),
-    student_id: (doc?.["studentId"] as string) || null,
-    buyer_profile: doc?.["buyerProfile"] !== false,
+    full_name: doc?.name ?? u.name ?? "",
+    email: doc?.email ?? u.email,
+    phone: doc?.phone ?? "",
+    department: doc?.department || null,
+    batch: doc?.batch || null,
+    avatar_path: signedPrivateUrl(doc?.avatarId || null, 400),
+    role: doc?.role ?? "user",
+    student_id: doc?.studentId || null,
+    buyer_profile: doc?.buyerProfile !== false,
   };
   res.json(profile);
 });
@@ -99,13 +96,11 @@ accountRouter.post("/me/delete", async (req, res) => {
 
 /** How this account can sign in. Google and e-mail/password resolve to the same user. */
 async function signInMethods(userId: string) {
-  const accounts = await getDb()
-    .collection("account")
-    .find({ userId: { $in: [userKey(userId), userId] } } as never, {
-      projection: { providerId: 1 },
-    })
-    .toArray();
-  const providers = new Set(accounts.map((a) => String(a["providerId"])));
+  const accounts = await db().account.findMany({
+    where: { userId },
+    select: { providerId: true },
+  });
+  const providers = new Set(accounts.map((a) => a.providerId));
   return {
     password: providers.has("credential"),
     google: providers.has("google"),
@@ -156,10 +151,9 @@ accountRouter.patch("/me", async (req, res) => {
 });
 
 accountRouter.get("/me/reviews", async (req, res) => {
-  const reviews = await col
-    .reviews()
-    .find({ buyer_id: me(req).id })
-    .toArray();
+  const reviews = reviewRows.docs(
+    await db().review.findMany({ where: { buyer_id: me(req).id }, orderBy: { created_at: "asc" } }),
+  );
   res.json(reviews.map(({ author_name: _a, ...r }) => toApi(r)));
 });
 
@@ -183,9 +177,16 @@ accountRouter.post("/uploads/sign", (req, res) => {
 
 accountRouter.get("/notifications", async (req, res) => {
   const audience = req.query["audience"];
-  const filter: Record<string, unknown> = { user_id: me(req).id };
-  if (audience === "buyer" || audience === "seller") filter["audience"] = audience;
-  const list = await col.notifications().find(filter).sort({ created_at: -1 }).limit(100).toArray();
+  const list = notificationRows.docs(
+    await db().notification.findMany({
+      where: {
+        user_id: me(req).id,
+        ...(audience === "buyer" || audience === "seller" ? { audience } : {}),
+      },
+      orderBy: { created_at: "desc" },
+      take: 100,
+    }),
+  );
   res.json(list.map((n) => toApi(n)));
 });
 
@@ -197,12 +198,10 @@ accountRouter.post("/notifications/read", async (req, res) => {
     req.body,
   );
   if (ids.length > 0) {
-    await col
-      .notifications()
-      .updateMany(
-        { _id: { $in: ids }, user_id: me(req).id, read_at: null },
-        { $set: { read_at: new Date() } },
-      );
+    await db().notification.updateMany({
+      where: { id: { in: ids }, user_id: me(req).id, read_at: null },
+      data: { read_at: new Date() },
+    });
   }
   res.json({ ok: true });
 });

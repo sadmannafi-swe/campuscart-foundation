@@ -2,7 +2,8 @@ import { Router } from "express";
 import { z } from "zod";
 import { logAdmin } from "../lib/adminAudit";
 import { money, netSales } from "../lib/billing";
-import { col, type OrderRefundDoc } from "../lib/db";
+import { Prisma } from "../generated/prisma/client";
+import { db, ORDER_INCLUDE, orders as orderRows, type OrderRefundDoc } from "../lib/db";
 import { HttpError, me, newId, notFound, parse, requireAdmin, uuid } from "../lib/http";
 import { notifyRefund } from "../lib/notify";
 import { REFUND_ENTRY_LIMIT, refundBillingInfo, refundsView } from "../lib/refunds";
@@ -25,11 +26,14 @@ const orderId = (raw: string | undefined) => {
 };
 
 adminRefundsRouter.get("/:id/refunds", async (req, res) => {
-  const order = await col.orders().findOne({ _id: orderId(req.params["id"]) });
+  const order = await loadOrder(orderId(req.params["id"]));
   if (!order) throw notFound("Order not found");
   res.setHeader("Cache-Control", "no-store");
   res.json(await refundsView(order));
 });
+
+const loadOrder = async (id: string) =>
+  orderRows.maybe(await db().order.findUnique({ where: { id }, include: ORDER_INCLUDE }));
 
 const entrySchema = z.object({
   kind: z.enum(["refund", "correction"]).default("refund"),
@@ -57,36 +61,28 @@ adminRefundsRouter.post("/:id/refunds", async (req, res) => {
     actor_id: me(req).id,
     at: new Date(),
   };
-  const refunded = { $ifNull: ["$refunded_amount", 0] };
-  const next =
-    body.kind === "refund" ? { $add: [refunded, amount] } : { $subtract: [refunded, amount] };
-  // One atomic step: the cap (0 ≤ refunded ≤ subtotal), the entry limit and the delivered
-  // status are checked in the filter, so two admins at once can't overshoot.
+  const signed = body.kind === "refund" ? amount : -amount;
+  const next = Prisma.sql`(COALESCE(refunded_amount, 0) + ${signed}::numeric)`;
+  const cap =
+    body.kind === "refund"
+      ? Prisma.sql`${next} <= subtotal + 0.000001`
+      : Prisma.sql`${next} >= -0.000001`;
+  // One atomic statement: the cap (0 ≤ refunded ≤ subtotal), the entry limit and the
+  // delivered status are checked in the WHERE clause, so two admins at once can't
+  // overshoot. The note travels as a bound JSON parameter, never as SQL.
   // `updated_at` is left alone on purpose: older delivered orders without `delivered_at`
   // are dated by it for billing, and a refund must not move them to another month.
-  const updated = await col.orders().findOneAndUpdate(
-    {
-      _id: id,
-      status: "delivered",
-      [`refunds.${REFUND_ENTRY_LIMIT - 1}`]: { $exists: false },
-      $expr:
-        body.kind === "refund"
-          ? { $lte: [next, { $add: ["$subtotal", 0.000001] }] }
-          : { $gte: [next, -0.000001] },
-    },
-    [
-      {
-        $set: {
-          refunded_amount: { $max: [0, { $round: [next, 2] }] },
-          // $literal: the note is user text and must never be read as a field path.
-          refunds: { $concatArrays: [{ $ifNull: ["$refunds", []] }, { $literal: [entry] }] },
-        },
-      },
-    ],
-    { returnDocument: "after" },
-  );
+  const changed = await db().$executeRaw`
+    UPDATE orders
+    SET refunded_amount = GREATEST(0, ROUND(${next}, 2)),
+        refunds = COALESCE(refunds, '[]'::jsonb) || jsonb_build_array(${JSON.stringify(entry)}::jsonb)
+    WHERE id = ${id}
+      AND status = 'delivered'
+      AND jsonb_array_length(COALESCE(refunds, '[]'::jsonb)) < ${REFUND_ENTRY_LIMIT}
+      AND ${cap}`;
+  const updated = changed === 1 ? await loadOrder(id) : null;
   if (!updated) {
-    const order = await col.orders().findOne({ _id: id });
+    const order = await loadOrder(id);
     if (!order) throw notFound("Order not found");
     if (order.status !== "delivered")
       throw new HttpError(409, "Refunds can only be recorded on delivered orders.");

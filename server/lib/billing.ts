@@ -5,7 +5,7 @@
  * of times, concurrently:
  *
  *  - one invoice per store per month (unique index on store_id + billing_month,
- *    written with $setOnInsert);
+ *    written with ON CONFLICT DO NOTHING);
  *  - a `billing_runs` marker per month so finished months are skipped cheaply;
  *  - state changes are compare-and-set (`overdue: false` → true, `status: "active"`
  *    → "expired"), so two runs can never act twice.
@@ -13,7 +13,6 @@
  * Time: timestamps are stored in UTC; months, periods and deadlines are Asia/Dhaka
  * (UTC+6 all year, no daylight saving).
  */
-import type { ClientSession } from "mongodb";
 import {
   BILLING_START_MONTH,
   FREE_MONTHS,
@@ -27,11 +26,20 @@ import {
   type SellerPromotion,
 } from "../../shared/types";
 import {
-  col,
+  db,
+  dbOr,
+  invoices,
+  json,
+  notifications,
+  paymentAudit,
+  Prisma,
+  promotions,
+  stores,
   type PaymentAuditDoc,
   type PlatformInvoiceDoc,
   type PromotionDoc,
   type StoreDoc,
+  type Tx,
 } from "./db";
 import { newId } from "./http";
 
@@ -126,32 +134,17 @@ export async function eligibleSales(
   storeId: string,
   start: Date,
   end: Date,
-  session?: ClientSession,
+  tx?: Tx,
 ): Promise<{ sales: number; orders: number }> {
-  const [row] = await col
-    .orders()
-    .aggregate<{ sales: number; orders: number }>(
-      [
-        { $match: { store_id: storeId, status: "delivered" } },
-        // Orders delivered before `delivered_at` existed fall back to their last update.
-        { $addFields: { at: { $ifNull: ["$delivered_at", "$updated_at"] } } },
-        { $match: { at: { $gte: start, $lt: end } } },
-        {
-          $group: {
-            _id: null,
-            sales: {
-              $sum: {
-                $max: [0, { $subtract: ["$subtotal", { $ifNull: ["$refunded_amount", 0] }] }],
-              },
-            },
-            orders: { $sum: 1 },
-          },
-        },
-      ],
-      { session },
-    )
-    .toArray();
-  return { sales: money(row?.sales ?? 0), orders: row?.orders ?? 0 };
+  // Orders delivered before `delivered_at` existed fall back to their last update.
+  const [row] = await dbOr(tx).$queryRaw<{ sales: string; orders: number }[]>`
+    SELECT COALESCE(SUM(GREATEST(0, subtotal - COALESCE(refunded_amount, 0))), 0)::text AS sales,
+           COUNT(*)::int AS orders
+    FROM orders
+    WHERE store_id = ${storeId} AND status = 'delivered'
+      AND COALESCE(delivered_at, updated_at) >= ${start}
+      AND COALESCE(delivered_at, updated_at) < ${end}`;
+  return { sales: money(Number(row?.sales ?? 0)), orders: row?.orders ?? 0 };
 }
 
 // ---- Notifications & audit ------------------------------------------------------------
@@ -161,10 +154,10 @@ export async function notifySeller(
   kind: string,
   title: string,
   body: string,
-  session?: ClientSession,
+  tx?: Tx,
 ) {
-  await col.notifications().insertOne(
-    {
+  await dbOr(tx).notification.create({
+    data: notifications.data({
       _id: newId(),
       user_id: userId,
       audience: "seller",
@@ -174,18 +167,14 @@ export async function notifySeller(
       order_id: null,
       read_at: null,
       created_at: new Date(),
-    },
-    { session },
-  );
+    }),
+  });
 }
 
-export async function audit(
-  entry: Omit<PaymentAuditDoc, "_id" | "created_at">,
-  session?: ClientSession,
-) {
-  await col
-    .paymentAudit()
-    .insertOne({ _id: newId(), ...entry, created_at: new Date() }, { session });
+export async function audit(entry: Omit<PaymentAuditDoc, "_id" | "created_at">, tx?: Tx) {
+  await dbOr(tx).paymentAudit.create({
+    data: paymentAudit.data({ _id: newId(), ...entry, created_at: new Date() } as PaymentAuditDoc),
+  });
 }
 
 const monthLabel = (key: string) =>
@@ -242,19 +231,11 @@ export async function invoiceStoreMonth(
     created_at: now,
     updated_at: now,
   };
-  try {
-    const r = await col
-      .invoices()
-      .updateOne(
-        { store_id: store._id, billing_month: key },
-        { $setOnInsert: doc },
-        { upsert: true },
-      );
-    if (!r.upsertedCount) return null; // already invoiced (another run got there first)
-  } catch (err) {
-    if ((err as { code?: number }).code === 11000) return null; // concurrent upsert
-    throw err;
-  }
+  const r = await db().platformInvoice.createMany({
+    data: [invoices.data(doc)],
+    skipDuplicates: true,
+  });
+  if (!r.count) return null; // already invoiced (another run got there first)
   if (fee > 0) {
     await notifySeller(
       store.user_id,
@@ -277,17 +258,15 @@ export async function generateInvoices(now = new Date()): Promise<number> {
   for (let key = BILLING_START_MONTH; key <= lastClosed; key = addMonths(key, 1)) {
     if (isFeeFreeMonth(key)) continue;
     const marker = `invoices:${key}`;
-    if (await col.billingRuns().findOne({ _id: marker })) continue;
-    const stores = await col
-      .stores()
-      .find({ created_at: { $lt: monthEnd(key) } })
-      .toArray();
-    for (const store of stores) if (await invoiceStoreMonth(store, key)) created += 1;
-    try {
-      await col.billingRuns().insertOne({ _id: marker, created_at: new Date() });
-    } catch (err) {
-      if ((err as { code?: number }).code !== 11000) throw err;
-    }
+    if (await db().billingRun.findUnique({ where: { id: marker } })) continue;
+    const list = stores.docs(
+      await db().store.findMany({ where: { created_at: { lt: monthEnd(key) } } }),
+    );
+    for (const store of list) if (await invoiceStoreMonth(store, key)) created += 1;
+    await db().billingRun.createMany({
+      data: [{ id: marker, created_at: new Date() }],
+      skipDuplicates: true,
+    });
   }
   return created;
 }
@@ -302,42 +281,39 @@ const UNPAID: InvoiceStatus[] = ["pending", "submitted", "rejected"];
  * dashboard access — and comes back automatically once its overdue fees are paid.
  */
 export async function markOverdue(now = new Date()): Promise<number> {
-  const due = await col
-    .invoices()
-    .find({
-      status: { $in: UNPAID },
-      fee: { $gt: 0 },
-      due_at: { $lte: now },
-      overdue: false,
-      // A free month never makes a store overdue, even if a bill for it existed.
-      billing_month: { $nin: [...FREE_MONTHS] },
-    })
-    .toArray();
+  const due = invoices.docs(
+    await db().platformInvoice.findMany({
+      where: {
+        status: { in: UNPAID },
+        fee: { gt: 0 },
+        due_at: { lte: now },
+        overdue: false,
+        // A free month never makes a store overdue, even if a bill for it existed.
+        billing_month: { notIn: [...FREE_MONTHS] },
+      },
+    }),
+  );
   let marked = 0;
   for (const inv of due) {
-    const r = await col
-      .invoices()
-      .updateOne(
-        { _id: inv._id, overdue: false, status: { $in: UNPAID } },
-        { $set: { overdue: true, updated_at: now } },
-      );
-    if (!r.modifiedCount) continue;
+    const r = await db().platformInvoice.updateMany({
+      where: { id: inv._id, overdue: false, status: { in: UNPAID } },
+      data: { overdue: true, updated_at: now },
+    });
+    if (!r.count) continue;
     marked += 1;
-    const suspended = await col.stores().findOneAndUpdate(
-      { _id: inv.store_id, status: "approved" },
-      {
-        $set: {
-          status: "suspended",
-          fee_suspension: {
-            previous_status: "approved",
-            invoice_ids: [inv._id],
-            suspended_at: now,
-          },
-          updated_at: now,
-        },
+    const suspended = await db().store.updateMany({
+      where: { id: inv.store_id, status: "approved" },
+      data: {
+        status: "suspended",
+        fee_suspension: json({
+          previous_status: "approved",
+          invoice_ids: [inv._id],
+          suspended_at: now,
+        }),
+        updated_at: now,
       },
-    );
-    if (suspended) {
+    });
+    if (suspended.count) {
       await audit({
         actor_id: "system",
         store_id: inv.store_id,
@@ -350,12 +326,16 @@ export async function markOverdue(now = new Date()): Promise<number> {
       });
     } else {
       // Already unpublished for another overdue fee: remember this one too.
-      await col
-        .stores()
-        .updateOne(
-          { _id: inv.store_id, fee_suspension: { $type: "object" } },
-          { $addToSet: { "fee_suspension.invoice_ids": inv._id } },
-        );
+      await db().$executeRaw`
+        UPDATE stores
+        SET fee_suspension = jsonb_set(
+          fee_suspension,
+          '{invoice_ids}',
+          COALESCE(fee_suspension->'invoice_ids', '[]'::jsonb) || jsonb_build_array(${inv._id}::text)
+        )
+        WHERE id = ${inv.store_id}
+          AND jsonb_typeof(fee_suspension) = 'object'
+          AND NOT COALESCE(fee_suspension->'invoice_ids', '[]'::jsonb) @> jsonb_build_array(${inv._id}::text)`;
     }
     await notifySeller(
       inv.seller_user_id,
@@ -375,23 +355,20 @@ export async function markOverdue(now = new Date()): Promise<number> {
 export async function restoreIfSettled(
   storeId: string,
   actorId: string,
-  session?: ClientSession,
+  tx?: Tx,
 ): Promise<boolean> {
-  const store = await col.stores().findOne({ _id: storeId }, { session });
+  const store = stores.maybe(await dbOr(tx).store.findUnique({ where: { id: storeId } }));
   if (!store?.fee_suspension || store.status !== "suspended") return false;
-  const outstanding = await col
-    .invoices()
-    .countDocuments({ store_id: storeId, overdue: true, status: { $in: UNPAID } }, { session });
+  const outstanding = await dbOr(tx).platformInvoice.count({
+    where: { store_id: storeId, overdue: true, status: { in: UNPAID } },
+  });
   if (outstanding > 0) return false;
   const previous = store.fee_suspension.previous_status;
-  const r = await col
-    .stores()
-    .updateOne(
-      { _id: storeId, status: "suspended", fee_suspension: { $type: "object" } },
-      { $set: { status: previous, updated_at: new Date() }, $unset: { fee_suspension: "" } },
-      { session },
-    );
-  if (!r.modifiedCount) return false;
+  const r = await dbOr(tx).store.updateMany({
+    where: { id: storeId, status: "suspended", fee_suspension: { not: Prisma.DbNull } },
+    data: { status: previous, updated_at: new Date(), fee_suspension: Prisma.DbNull },
+  });
+  if (!r.count) return false;
   await audit(
     {
       actor_id: actorId,
@@ -403,14 +380,14 @@ export async function restoreIfSettled(
       new_status: previous,
       note: "Overdue platform fees settled",
     },
-    session,
+    tx,
   );
   await notifySeller(
     store.user_id,
     "platform_fee_paid",
     "Store published again",
     "Thanks — your overdue platform fee is confirmed and your store is visible again.",
-    session,
+    tx,
   );
   return true;
 }
@@ -419,19 +396,16 @@ export async function restoreIfSettled(
 
 /** End promotions whose time is up (featuring already stops at expires_at on reads). */
 export async function expirePromotions(now = new Date()): Promise<number> {
-  const ending = await col
-    .promotions()
-    .find({ status: "active", expires_at: { $lte: now } })
-    .toArray();
+  const ending = promotions.docs(
+    await db().promotion.findMany({ where: { status: "active", expires_at: { lte: now } } }),
+  );
   let expired = 0;
   for (const p of ending) {
-    const r = await col
-      .promotions()
-      .updateOne(
-        { _id: p._id, status: "active" },
-        { $set: { status: "expired" satisfies PromotionStatus, updated_at: now } },
-      );
-    if (!r.modifiedCount) continue;
+    const r = await db().promotion.updateMany({
+      where: { id: p._id, status: "active" },
+      data: { status: "expired" satisfies PromotionStatus, updated_at: now },
+    });
+    if (!r.count) continue;
     expired += 1;
     await notifySeller(
       p.seller_user_id,
@@ -447,35 +421,27 @@ export async function expirePromotions(now = new Date()): Promise<number> {
  * When an approved promotion starts: now, or when the store's last approved
  * promotion ends, so a new purchase never shortens or overlaps an existing one.
  */
-export async function nextPromotionStart(
-  storeId: string,
-  now: Date,
-  session?: ClientSession,
-): Promise<Date> {
-  const last = await col
-    .promotions()
-    .find({ store_id: storeId, status: "active", expires_at: { $gt: now } }, { session })
-    .sort({ expires_at: -1 })
-    .limit(1)
-    .toArray();
-  const end = last[0]?.expires_at;
+export async function nextPromotionStart(storeId: string, now: Date, tx?: Tx): Promise<Date> {
+  const last = await dbOr(tx).promotion.findFirst({
+    where: { store_id: storeId, status: "active", expires_at: { gt: now } },
+    orderBy: { expires_at: "desc" },
+    select: { expires_at: true },
+  });
+  const end = last?.expires_at;
   return end && end > now ? end : now;
 }
 
 /** Products and stores featured right now through paid promotions, per marketplace. */
 export async function activePromotions(university: string, now = new Date()) {
-  const list = await col
-    .promotions()
-    .find(
-      {
-        university_slug: university,
-        status: "active",
-        starts_at: { $lte: now },
-        expires_at: { $gt: now },
-      },
-      { projection: { store_id: 1, product_ids: 1 } },
-    )
-    .toArray();
+  const list = await db().promotion.findMany({
+    where: {
+      university_slug: university,
+      status: "active",
+      starts_at: { lte: now },
+      expires_at: { gt: now },
+    },
+    select: { store_id: true, product_ids: true },
+  });
   const storeIds = new Set(list.map((p) => p.store_id));
   // A product counts only for the store that bought the promotion.
   const productKeys = new Set(
@@ -600,47 +566,29 @@ export function promotionToApi(
  * - promotions: collected = verified promotion payments; pending = awaiting verification.
  */
 export async function revenueSummary(): Promise<AdminRevenue> {
-  const [paidBills, unpaidBills, subs] = await Promise.all([
-    col
-      .invoices()
-      .aggregate<{ n: number; v: number }>([
-        { $match: { status: "paid" } },
-        {
-          $group: { _id: null, n: { $sum: 1 }, v: { $sum: { $ifNull: ["$paid_amount", "$fee"] } } },
-        },
-      ])
-      .toArray(),
-    col
-      .invoices()
-      .aggregate<{ n: number; v: number }>([
-        { $match: { status: { $in: ["pending", "rejected"] }, fee: { $gt: 0 } } },
-        { $group: { _id: null, n: { $sum: 1 }, v: { $sum: "$fee" } } },
-      ])
-      .toArray(),
-    col
-      .paymentSubmissions()
-      .aggregate<{ _id: { type: string; status: string }; n: number; v: number }>([
-        { $match: { status: { $in: ["confirmed", "pending_verification"] } } },
-        {
-          $group: {
-            _id: { type: "$type", status: "$status" },
-            n: { $sum: 1 },
-            v: {
-              $sum: {
-                $cond: [
-                  { $eq: ["$status", "confirmed"] },
-                  { $ifNull: ["$verified_amount", "$submitted_amount"] },
-                  "$submitted_amount",
-                ],
-              },
-            },
-          },
-        },
-      ])
-      .toArray(),
+  const p = db();
+  type Sum = { n: number; v: string };
+  const [paidRows, unpaidRows, subRows] = await Promise.all([
+    p.$queryRaw<Sum[]>`
+      SELECT COUNT(*)::int AS n, COALESCE(SUM(COALESCE(paid_amount, fee)), 0)::text AS v
+      FROM platform_invoices WHERE status = 'paid'`,
+    p.$queryRaw<Sum[]>`
+      SELECT COUNT(*)::int AS n, COALESCE(SUM(fee), 0)::text AS v
+      FROM platform_invoices WHERE status IN ('pending', 'rejected') AND fee > 0`,
+    p.$queryRaw<(Sum & { type: string; status: string })[]>`
+      SELECT type, status, COUNT(*)::int AS n,
+             COALESCE(SUM(CASE WHEN status = 'confirmed'
+                               THEN COALESCE(verified_amount, submitted_amount)
+                               ELSE submitted_amount END), 0)::text AS v
+      FROM payment_submissions
+      WHERE status IN ('confirmed', 'pending_verification')
+      GROUP BY type, status`,
   ]);
+  const total = (r: Sum | undefined) => ({ n: r?.n ?? 0, v: Number(r?.v ?? 0) });
+  const paidBills = [total(paidRows[0])];
+  const unpaidBills = [total(unpaidRows[0])];
   const sub = (type: string, status: string) =>
-    subs.find((x) => x._id.type === type && x._id.status === status) ?? { n: 0, v: 0 };
+    total(subRows.find((x) => x.type === type && x.status === status));
   const fp = sub("platform_fee", "pending_verification");
   const pc = sub("promotion", "confirmed");
   const pp = sub("promotion", "pending_verification");

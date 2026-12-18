@@ -41,27 +41,44 @@ export function checkConfig(env: NodeJS.ProcessEnv = process.env): ConfigIssue[]
   const production = vercelEnv === "production";
 
   // Database
-  const uri = env["MONGODB_URI"]?.trim();
-  if (!uri) add("error", "MONGODB_URI", "not set: every database-backed API route answers 503");
-  else if (!/^mongodb(\+srv)?:\/\//.test(uri))
-    add("error", "MONGODB_URI", "is not a mongodb:// or mongodb+srv:// connection string");
-  const dbName = env["MONGODB_DB"]?.trim();
-  if (dbName && !/^[A-Za-z0-9_-]{1,63}$/.test(dbName))
-    add("error", "MONGODB_DB", "is not a valid MongoDB database name");
-  if (vercelEnv === "preview" && (dbName || "campuscart") === "campuscart")
-    add(
-      "warning",
-      "MONGODB_DB",
-      'this preview uses the database name "campuscart" (the production default): give Preview its own database',
-    );
+  const isPgUrl = (v: string) => /^postgres(ql)?:\/\//.test(v);
+  const uri = env["DATABASE_URL"]?.trim();
+  if (!uri) add("error", "DATABASE_URL", "not set: every database-backed API route answers 503");
+  else if (!isPgUrl(uri))
+    add("error", "DATABASE_URL", "is not a postgres:// or postgresql:// connection string");
+  else {
+    let dbName = "";
+    try {
+      dbName = decodeURIComponent(new URL(uri).pathname.replace(/^\//, ""));
+    } catch {
+      add("error", "DATABASE_URL", "is not a valid URL");
+    }
+    if (vercelEnv === "preview" && dbName.toLowerCase() === "campuscart")
+      add(
+        "error",
+        "DATABASE_URL",
+        'this preview names the production database "campuscart": give Preview its own database (preview API routes answer 503)',
+      );
+    if (production && !/[?&]sslmode=(require|verify-full|verify-ca)/.test(uri))
+      add(
+        "warning",
+        "DATABASE_URL",
+        "has no sslmode=require: production traffic may be unencrypted",
+      );
+  }
+  const direct = env["DIRECT_URL"]?.trim();
+  if (direct && !isPgUrl(direct))
+    add("error", "DIRECT_URL", "is not a postgres:// or postgresql:// connection string");
 
   // Sessions
   const secret = env["BETTER_AUTH_SECRET"]?.trim();
   if (!secret)
     add(
-      "warning",
+      env["MONGODB_URI"]?.trim() ? "warning" : "error",
       "BETTER_AUTH_SECRET",
-      "not set: the session secret is derived from MONGODB_URI, so changing the database password signs everyone out",
+      env["MONGODB_URI"]?.trim()
+        ? "not set: the session secret is derived from MONGODB_URI, so changing or removing that variable signs everyone out"
+        : "not set and MONGODB_URI is gone: there is no session secret, so sign-in cannot work",
     );
   else if (secret.length < 32)
     add("warning", "BETTER_AUTH_SECRET", "shorter than 32 characters: use a long random value");

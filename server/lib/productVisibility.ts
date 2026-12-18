@@ -1,10 +1,14 @@
-import type { ProductDoc } from "./db";
+import type { Prisma, ProductDoc } from "./db";
 
 /**
  * Admin-hidden products are out of every buyer-facing read: lists, store counts, reviews,
- * search, events, chat, featuring, promotions and checkout. Add this to those filters.
+ * search, events, chat, featuring, promotions and checkout. Add this to those filters
+ * (inside an `AND` list: it is an `OR`). A NULL moderation is visible, and SQL's
+ * `<> 'hidden'` alone would leave those rows out.
  */
-export const NOT_HIDDEN = { moderation: { $ne: "hidden" as const } };
+export const NOT_HIDDEN = {
+  OR: [{ moderation: null }, { moderation: { not: "hidden" } }],
+} satisfies Prisma.ProductWhereInput;
 
 export const isHiddenProduct = (p: Pick<ProductDoc, "moderation">) => p.moderation === "hidden";
 

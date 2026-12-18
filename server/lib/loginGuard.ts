@@ -1,5 +1,5 @@
 import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
-import { getDb } from "./db";
+import { db } from "./db";
 
 /**
  * Account-based brute-force protection, complementing Better Auth's per-IP limits.
@@ -14,16 +14,8 @@ export const LOGIN_GUARD = {
   resetWindowMs: 60 * 60_000, // … per hour
 };
 
-interface AttemptDoc {
-  _id: string; // lower-cased e-mail
-  failures: number;
-  first_failure_at: Date | null;
-  locked_until: Date | null;
-  resets: number;
-  first_reset_at: Date | null;
-}
-
-const attempts = () => getDb().collection<AttemptDoc>("auth_attempts");
+/** One row per lower-cased e-mail (`auth_attempts`). */
+const attempts = () => db().authAttempt;
 const emailOf = (body: unknown) =>
   body && typeof body === "object" && typeof (body as { email?: unknown }).email === "string"
     ? (body as { email: string }).email.trim().toLowerCase()
@@ -37,7 +29,7 @@ export const loginGuardBefore = createAuthMiddleware(async (ctx) => {
   if (!email) return;
   const now = Date.now();
   if (ctx.path === "/sign-in/email") {
-    const doc = await attempts().findOne({ _id: email });
+    const doc = await attempts().findUnique({ where: { id: email } });
     if (doc?.locked_until && doc.locked_until.getTime() > now) {
       throw new APIError("TOO_MANY_REQUESTS", {
         message: `Too many failed sign-in attempts for this account. Try again in ${minutesLeft(doc.locked_until)} minute(s).`,
@@ -45,7 +37,7 @@ export const loginGuardBefore = createAuthMiddleware(async (ctx) => {
     }
   }
   if (ctx.path === "/request-password-reset") {
-    const doc = await attempts().findOne({ _id: email });
+    const doc = await attempts().findUnique({ where: { id: email } });
     const fresh =
       !doc?.first_reset_at || now - doc.first_reset_at.getTime() > LOGIN_GUARD.resetWindowMs;
     if (!fresh && (doc?.resets ?? 0) >= LOGIN_GUARD.maxResetEmails) {
@@ -53,16 +45,11 @@ export const loginGuardBefore = createAuthMiddleware(async (ctx) => {
         message: "Too many reset requests. Please try again later.",
       });
     }
-    await attempts().updateOne(
-      { _id: email },
-      fresh
-        ? {
-            $set: { resets: 1, first_reset_at: new Date(now) },
-            $setOnInsert: { failures: 0, first_failure_at: null, locked_until: null },
-          }
-        : { $inc: { resets: 1 } },
-      { upsert: true },
-    );
+    await attempts().upsert({
+      where: { id: email },
+      create: { id: email, resets: 1, first_reset_at: new Date(now) },
+      update: fresh ? { resets: 1, first_reset_at: new Date(now) } : { resets: { increment: 1 } },
+    });
   }
 });
 
@@ -74,28 +61,25 @@ export const loginGuardAfter = createAuthMiddleware(async (ctx) => {
   if (isAPIError(returned)) {
     if (returned.statusCode !== 401) return; // only count wrong credentials
     const now = Date.now();
-    const doc = await attempts().findOne({ _id: email });
+    const doc = await attempts().findUnique({ where: { id: email } });
     const fresh =
       !doc?.first_failure_at || now - doc.first_failure_at.getTime() > LOGIN_GUARD.failureWindowMs;
     const failures = fresh ? 1 : (doc?.failures ?? 0) + 1;
-    await attempts().updateOne(
-      { _id: email },
-      {
-        $set: {
-          failures,
-          first_failure_at: fresh ? new Date(now) : (doc?.first_failure_at ?? new Date(now)),
-          locked_until:
-            failures >= LOGIN_GUARD.maxFailures ? new Date(now + LOGIN_GUARD.lockMs) : null,
-        },
-        $setOnInsert: { resets: 0, first_reset_at: null },
-      },
-      { upsert: true },
-    );
+    const set = {
+      failures,
+      first_failure_at: fresh ? new Date(now) : (doc?.first_failure_at ?? new Date(now)),
+      locked_until: failures >= LOGIN_GUARD.maxFailures ? new Date(now + LOGIN_GUARD.lockMs) : null,
+    };
+    await attempts().upsert({
+      where: { id: email },
+      create: { id: email, ...set },
+      update: set,
+    });
   } else if (returned) {
     // Successful sign-in clears the failure counter.
-    await attempts().updateOne(
-      { _id: email },
-      { $set: { failures: 0, first_failure_at: null, locked_until: null } },
-    );
+    await attempts().updateMany({
+      where: { id: email },
+      data: { failures: 0, first_failure_at: null, locked_until: null },
+    });
   }
 });

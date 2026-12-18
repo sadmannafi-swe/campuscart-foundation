@@ -1,93 +1,114 @@
-import type { Db } from "mongodb";
-
 /**
- * Read-only health check of the Better Auth collections: which lookup indexes exist and
- * whether any values that must be unique are duplicated. It runs only `listIndexes` and
- * aggregations, never writes, and reports counts — never e-mail addresses, tokens or ids.
+ * Read-only health check of the Better Auth tables on PostgreSQL: which lookup indexes
+ * exist and whether any values that must be unique are duplicated. It reads the catalog
+ * (pg_index) and runs counting queries only, never writes, and reports counts — never
+ * e-mail addresses, tokens or ids.
+ *
+ * On PostgreSQL every index comes from the Prisma migrations (Better Auth creates none), so
+ * a missing index means a migration was not applied.
  */
 
-/** Lookups that must be backed by an index (collection, key, must it be unique). */
+/** Anything that runs a query: a pg Pool, Client or PoolClient. */
+export interface Queryable {
+  query<R extends object = Record<string, unknown>>(sql: string): Promise<{ rows: R[] }>;
+}
+
+/** Lookups that must be backed by an index (table, columns in order, must it be unique). */
 export const AUTH_INDEX_EXPECTATIONS = [
-  // Created by Better Auth's MongoDB adapter on first use.
-  { collection: "user", key: { email: 1 }, unique: true, owner: "better-auth" },
-  { collection: "session", key: { token: 1 }, unique: true, owner: "better-auth" },
-  { collection: "session", key: { userId: 1 }, unique: false, owner: "better-auth" },
-  { collection: "account", key: { userId: 1 }, unique: false, owner: "better-auth" },
-  { collection: "verification", key: { identifier: 1 }, unique: false, owner: "better-auth" },
-  { collection: "rateLimit", key: { key: 1 }, unique: true, owner: "better-auth" },
-  // Created by CampusCart (INDEX_SPECS in db.ts).
-  {
-    collection: "account",
-    key: { providerId: 1, accountId: 1 },
-    unique: false,
-    owner: "campuscart",
-  },
+  { table: "user", columns: ["email"], unique: true, owner: "better-auth" },
+  { table: "session", columns: ["token"], unique: true, owner: "better-auth" },
+  { table: "session", columns: ["userId"], unique: false, owner: "better-auth" },
+  { table: "account", columns: ["userId"], unique: false, owner: "better-auth" },
+  { table: "verification", columns: ["identifier"], unique: false, owner: "better-auth" },
+  { table: "rateLimit", columns: ["key"], unique: true, owner: "better-auth" },
+  // Google sign-in: account by provider + provider account id.
+  { table: "account", columns: ["providerId", "accountId"], unique: false, owner: "campuscart" },
 ] as const;
 
-/** Values that must not repeat; each check returns how many values occur more than once. */
-const DUPLICATE_CHECKS: { name: string; collection: string; groupBy: Record<string, unknown> }[] = [
+/** Values that must not repeat; each check counts values that occur more than once. */
+const DUPLICATE_CHECKS: { name: string; table: string; groupBy: string }[] = [
   // Better Auth stores e-mails lower-cased; the case-insensitive check also catches older rows.
-  { name: "user.email (case-insensitive)", collection: "user", groupBy: { $toLower: "$email" } },
-  { name: "session.token", collection: "session", groupBy: "$token" as never },
-  { name: "rateLimit.key", collection: "rateLimit", groupBy: "$key" as never },
+  { name: "user.email (case-insensitive)", table: "user", groupBy: 'lower("email")' },
+  { name: "session.token", table: "session", groupBy: '"token"' },
+  { name: "rateLimit.key", table: "rateLimit", groupBy: '"key"' },
   {
     name: "account (providerId, accountId)",
-    collection: "account",
-    groupBy: { p: "$providerId", a: "$accountId" },
+    table: "account",
+    groupBy: '"providerId", "accountId"',
   },
 ];
 
 export interface AuthIndexAudit {
   indexes: {
-    collection: string;
-    key: Record<string, number>;
+    table: string;
+    columns: string[];
     owner: string;
     present: boolean;
     /** null when the index is missing */
     unique: boolean | null;
     ok: boolean;
   }[];
-  duplicates: { name: string; duplicateValues: number; affectedDocuments: number }[];
+  duplicates: { name: string; duplicateValues: number; affectedRows: number }[];
 }
 
-async function indexesOf(db: Db, collection: string) {
-  try {
-    return await db.collection(collection).listIndexes().toArray();
-  } catch (err) {
-    if ((err as { code?: number }).code === 26) return []; // collection doesn't exist yet
-    throw err;
+/** Every index of the current schema with its columns in order. */
+const INDEX_SQL = `
+  SELECT t.relname AS "table", ix.indisunique AS "unique",
+         array_agg(a.attname::text ORDER BY k.ord) AS "columns"
+    FROM pg_index ix
+    JOIN pg_class i ON i.oid = ix.indexrelid
+    JOIN pg_class t ON t.oid = ix.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+   WHERE n.nspname = current_schema()
+   GROUP BY i.oid, t.relname, ix.indisunique`;
+
+const TABLES_SQL = `
+  SELECT c.relname AS "table" FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')`;
+
+export async function auditAuthIndexes(db: Queryable): Promise<AuthIndexAudit> {
+  const { rows: found } = await db.query<{ table: string; unique: boolean; columns: string[] }>(
+    INDEX_SQL,
+  );
+  const { rows: tableRows } = await db.query<{ table: string }>(TABLES_SQL);
+  const tables = new Set(tableRows.map((r) => r.table));
+
+  const indexes = AUTH_INDEX_EXPECTATIONS.map((e) => {
+    const same = found.filter(
+      (f) => f.table === e.table && f.columns.join(",") === e.columns.join(","),
+    );
+    // A unique index serves a non-unique lookup too; prefer reporting the unique one.
+    const hit = same.find((f) => f.unique) ?? same[0];
+    const unique = hit ? hit.unique : null;
+    return {
+      table: e.table,
+      columns: [...e.columns],
+      owner: e.owner,
+      present: !!hit,
+      unique,
+      ok: !!hit && (!e.unique || unique === true),
+    };
+  });
+
+  const duplicates = [];
+  for (const c of DUPLICATE_CHECKS) {
+    if (!tables.has(c.table)) {
+      duplicates.push({ name: c.name, duplicateValues: 0, affectedRows: 0 });
+      continue;
+    }
+    // Fixed SQL: table and column names come from the constant list above, never from input.
+    const { rows } = await db.query<{ values: string; rows: string }>(
+      `SELECT count(*) AS "values", coalesce(sum(n), 0) AS "rows"
+         FROM (SELECT count(*) AS n FROM "${c.table}" GROUP BY ${c.groupBy} HAVING count(*) > 1) d`,
+    );
+    duplicates.push({
+      name: c.name,
+      duplicateValues: Number(rows[0]?.values ?? 0),
+      affectedRows: Number(rows[0]?.rows ?? 0),
+    });
   }
-}
-
-export async function auditAuthIndexes(db: Db): Promise<AuthIndexAudit> {
-  const indexes = await Promise.all(
-    AUTH_INDEX_EXPECTATIONS.map(async (e) => {
-      const found = (await indexesOf(db, e.collection)).find(
-        (i) => JSON.stringify(i["key"]) === JSON.stringify(e.key),
-      );
-      const unique = found ? found["unique"] === true : null;
-      return {
-        collection: e.collection,
-        key: { ...e.key } as Record<string, number>,
-        owner: e.owner,
-        present: !!found,
-        unique,
-        ok: !!found && (!e.unique || unique === true),
-      };
-    }),
-  );
-  const duplicates = await Promise.all(
-    DUPLICATE_CHECKS.map(async (c) => {
-      const [row] = await db
-        .collection(c.collection)
-        .aggregate<{ values: number; docs: number }>([
-          { $group: { _id: c.groupBy, n: { $sum: 1 } } },
-          { $match: { n: { $gt: 1 } } },
-          { $group: { _id: null, values: { $sum: 1 }, docs: { $sum: "$n" } } },
-        ])
-        .toArray();
-      return { name: c.name, duplicateValues: row?.values ?? 0, affectedDocuments: row?.docs ?? 0 };
-    }),
-  );
   return { indexes, duplicates };
 }

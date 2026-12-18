@@ -2,13 +2,13 @@
  * The sitemap lists exactly the pages search engines may index (the public pages, approved
  * stores, visible listings of the default marketplace), at the addresses those pages give
  * as canonical, and robots.txt points to it.
- * Database tests run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0.
+ * Database tests run with TEST_DATABASE_URL (a local PostgreSQL server).
  */
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { productSlug } from "../shared/catalog";
 import { vercelRoutes } from "../scripts/routes.mjs";
 import { SITE_ORIGIN } from "../shared/site";
@@ -16,8 +16,6 @@ import type { ProductDoc, StoreDoc } from "./lib/db";
 import { SITEMAP_CACHE, SITEMAP_PAGES, sitemapIndexXml, sitemapXml } from "./routes/sitemap";
 import { STATIC_SEO, universitySeo } from "../shared/seo";
 import type { BashaDoc, PreOwnedDoc } from "./lib/db";
-
-const MONGO = process.env["TEST_MONGODB_URI"];
 
 /** The addresses a sitemap lists, in order. */
 const locs = (xml: string) =>
@@ -119,12 +117,11 @@ describe("robots.txt and the site's address", () => {
   });
 });
 
-describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("GET /sitemap.xml", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
   let entries: typeof import("./routes/sitemap").sitemapEntries;
-  const dbName = `cc_test_sitemap_${Date.now()}`;
   const day = (n: number) => new Date(Date.UTC(2026, 10, n, 8, 0, 0));
 
   const S = {
@@ -239,16 +236,13 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
   };
 
   beforeAll(async () => {
-    process.env["MONGODB_URI"] ??= MONGO;
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("sitemap");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     entries = (await import("./routes/sitemap")).sitemapEntries;
     const { createApp } = await import("./app");
     app = createApp();
-    await db.col
+    await t.col
       .stores()
       .insertMany([
         store(S.alpha),
@@ -257,14 +251,13 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
         store(S.suspended, { status: "suspended" }),
         store(S.north, { university_slug: "nsu" }),
       ]);
-    await db.col.products().insertMany([...Object.values(P), ...Object.values(hidden)]);
-    await db.col.preowned().insertMany(Object.values(U));
-    await db.col.basha().insertMany(Object.values(R));
+    await t.col.products().insertMany([...Object.values(P), ...Object.values(hidden)]);
+    await t.col.preowned().insertMany(Object.values(U));
+    await t.col.basha().insertMany(Object.values(R));
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const pageUrl = (p: ProductDoc) => `${SITE_ORIGIN}/products/${productSlug(p.name, p._id)}`;
@@ -341,14 +334,14 @@ describe.skipIf(!MONGO)("GET /sitemap.xml", () => {
   });
 
   it("answers 503 without a database, like the API", async () => {
-    const uri = process.env["MONGODB_URI"];
-    delete process.env["MONGODB_URI"];
+    const uri = process.env["DATABASE_URL"];
+    delete process.env["DATABASE_URL"];
     try {
       const r = await request(app).get("/sitemap.xml");
       expect(r.status).toBe(503);
       expect(r.headers["cache-control"] ?? "").not.toMatch(/s-maxage/);
     } finally {
-      process.env["MONGODB_URI"] = uri;
+      process.env["DATABASE_URL"] = uri;
     }
   });
 });

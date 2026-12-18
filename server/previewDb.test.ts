@@ -1,24 +1,48 @@
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app";
-import { databaseMisconfigured, databaseName } from "./lib/db";
+import { databaseMisconfigured, databaseName, PreviewDatabaseError } from "./lib/db";
+
+// Placeholder URLs on a documentation address (192.0.2.0/24): nothing here ever connects.
+const url = (name: string) => `postgresql://app:not-a-password@192.0.2.1:5432/${name}`;
 
 describe("database selection", () => {
-  it("production and local keep the existing default", () => {
-    expect(databaseName({ VERCEL_ENV: "production" })).toBe("campuscart");
-    expect(databaseName({})).toBe("campuscart");
-    expect(databaseName({ MONGODB_DB: " campuscart_dev " })).toBe("campuscart_dev");
+  it("production and local use the database named in DATABASE_URL", () => {
+    expect(databaseName({ VERCEL_ENV: "production", DATABASE_URL: url("campuscart") })).toBe(
+      "campuscart",
+    );
+    expect(databaseName({ DATABASE_URL: ` ${url("campuscart_dev")} ` })).toBe("campuscart_dev");
+    expect(() => databaseName({})).toThrow(/DATABASE_URL is not set/);
   });
 
   it("previews must name their own, non-production database", () => {
-    expect(() => databaseName({ VERCEL_ENV: "preview" })).toThrow(/MONGODB_DB/);
-    expect(() => databaseName({ VERCEL_ENV: "preview", MONGODB_DB: "  " })).toThrow();
-    expect(() => databaseName({ VERCEL_ENV: "preview", MONGODB_DB: "CampusCart" })).toThrow();
-    expect(databaseName({ VERCEL_ENV: "preview", MONGODB_DB: "campuscart_preview" })).toBe(
+    expect(() => databaseName({ VERCEL_ENV: "preview" })).toThrow(PreviewDatabaseError);
+    expect(() => databaseName({ VERCEL_ENV: "preview", DATABASE_URL: "  " })).toThrow(
+      /DATABASE_URL/,
+    );
+    expect(() => databaseName({ VERCEL_ENV: "preview", DATABASE_URL: url("CampusCart") })).toThrow(
+      PreviewDatabaseError,
+    );
+    expect(() => databaseName({ VERCEL_ENV: "preview", DATABASE_URL: url("") })).toThrow(
+      PreviewDatabaseError,
+    );
+    expect(databaseName({ VERCEL_ENV: "preview", DATABASE_URL: url("campuscart_preview") })).toBe(
       "campuscart_preview",
     );
     expect(databaseMisconfigured({ VERCEL_ENV: "preview" })).toBe(true);
-    expect(databaseMisconfigured({ VERCEL_ENV: "production" })).toBe(false);
+    expect(
+      databaseMisconfigured({ VERCEL_ENV: "production", DATABASE_URL: url("campuscart") }),
+    ).toBe(false);
+  });
+
+  it("never puts the connection string in the error", () => {
+    try {
+      databaseName({ VERCEL_ENV: "preview", DATABASE_URL: url("campuscart") });
+      expect.unreachable();
+    } catch (err) {
+      expect(String(err)).not.toContain("not-a-password");
+      expect(String(err)).not.toContain("192.0.2.1");
+    }
   });
 });
 
@@ -27,9 +51,9 @@ describe("misconfigured preview deployment", () => {
 
   it("refuses every API request before touching the database", async () => {
     vi.stubEnv("VERCEL_ENV", "preview");
-    vi.stubEnv("MONGODB_DB", "");
-    // Unroutable address: if anything tried to connect, the test would time out.
-    vi.stubEnv("MONGODB_URI", "mongodb://192.0.2.1:27017/");
+    // The production database name in a preview: if anything tried to connect, the
+    // unroutable address would make the test time out.
+    vi.stubEnv("DATABASE_URL", url("campuscart"));
     const app = createApp();
 
     const health = await request(app).get("/api/health");

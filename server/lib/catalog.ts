@@ -3,9 +3,8 @@
  * university marketplace. Pages are filtered, sorted and counted here, on the server,
  * so a buyer's device never needs the whole catalogue.
  *
- * The parsing and filter building are pure (unit-tested); the rest reads MongoDB.
+ * The parsing and filter building are pure (unit-tested); the rest reads PostgreSQL.
  */
-import type { Document, Filter, Sort } from "mongodb";
 import type { CatalogPage, CategoryCount, PublicProduct } from "../../shared/types";
 import {
   CATALOG_MAX_LIMIT,
@@ -20,7 +19,15 @@ import {
   type CatalogSort,
 } from "../../shared/catalog";
 import { activePromotions } from "./billing";
-import { col, toApi, type ProductDoc, type StoreDoc } from "./db";
+import {
+  db,
+  Prisma,
+  PRODUCT_INCLUDE,
+  products as productRows,
+  toApi,
+  type ProductDoc,
+  type StoreDoc,
+} from "./db";
 import { numParam, strParam } from "./modules";
 import { NOT_HIDDEN, withoutModeration } from "./productVisibility";
 import {
@@ -115,11 +122,11 @@ export function parseCatalogQuery(query: Record<string, unknown>): CatalogQuery 
 // ---- Filters (pure) -----------------------------------------------------------------
 
 /** Every buyer-facing listing read: active, not hidden by an admin, from approved stores. */
-export const listingBase = (university: string, storeIds: string[]) => ({
-  ...NOT_HIDDEN,
+export const listingBase = (university: string, storeIds: string[]): Prisma.ProductWhereInput => ({
+  AND: [NOT_HIDDEN],
   is_active: true,
   university_slug: university,
-  store_id: { $in: storeIds },
+  store_id: { in: storeIds },
 });
 
 export interface FilterContext {
@@ -132,62 +139,113 @@ export interface FilterContext {
   now: Date;
 }
 
-/** The MongoDB filter for a catalogue query (same rules as the old in-browser filter). */
+/** The database filter for a catalogue query (same rules as the old in-browser filter). */
 export function catalogFilter(
   university: string,
   q: CatalogQuery,
   ctx: FilterContext,
-): Filter<ProductDoc> {
+): Prisma.ProductWhereInput {
   const storeIds = q.stores.length
     ? q.stores.filter((s) => ctx.storeIds.includes(s))
     : ctx.storeIds;
-  const filter: Record<string, unknown> = listingBase(university, storeIds);
-  const and: Record<string, unknown>[] = [];
-  if (q.cats.length) filter["category"] = { $in: q.cats };
+  const and: Prisma.ProductWhereInput[] = [listingBase(university, storeIds)];
+  if (q.cats.length) and.push({ category: { in: q.cats } });
   // A subcategory belongs to one category: it narrows only a one-category query.
   if (q.cats.length === 1 && q.sub) {
-    filter["subcategory"] = q.sub;
-    if (q.item) filter["item_type"] = q.item;
+    and.push({ subcategory: q.sub });
+    if (q.item) and.push({ item_type: q.item });
   }
   if (q.min !== undefined || q.max !== undefined) {
-    filter["price"] = {
-      ...(q.min !== undefined ? { $gte: q.min } : {}),
-      ...(q.max !== undefined ? { $lte: q.max } : {}),
-    };
+    and.push({
+      price: {
+        ...(q.min !== undefined ? { gte: q.min } : {}),
+        ...(q.max !== undefined ? { lte: q.max } : {}),
+      },
+    });
   }
-  if (q.instock) filter["in_stock"] = true;
+  if (q.instock) and.push({ in_stock: true });
   if (q.fresh) {
-    filter["created_at"] = { $gt: new Date(ctx.now.getTime() - NEW_LISTING_DAYS * 86_400_000) };
+    and.push({
+      created_at: { gt: new Date(ctx.now.getTime() - NEW_LISTING_DAYS * 86_400_000) },
+    });
   }
-  // A missing or null "was" price never compares greater than a number.
-  if (q.offers) and.push({ $expr: { $gt: ["$original_price", "$price"] } });
+  // A NULL "was" price never compares greater than a number.
+  if (q.offers) and.push({ original_price: { gt: db().product.fields.price } });
   if (q.featured) {
     and.push({
-      $or: [
+      OR: [
         { featured_university_slug: university },
-        ...ctx.promoted.map(([store_id, _id]) => ({ store_id, _id })),
+        ...ctx.promoted.map(([store_id, id]) => ({ store_id, id })),
       ],
     });
   }
   // The search ranks listings by name, category, store and description, typos included;
   // the live rules above still decide which of them can be shown.
-  if (ctx.matchIds) filter["_id"] = { $in: ctx.matchIds };
-  if (and.length) filter["$and"] = and;
-  return filter as Filter<ProductDoc>;
+  if (ctx.matchIds) and.push({ id: { in: ctx.matchIds } });
+  return { AND: and };
 }
 
 /** Sort order with tie-breakers, so pages never repeat or skip a listing. */
-export function catalogSort(sort: CatalogSort): Sort {
+export function catalogSort(sort: CatalogSort): Prisma.ProductOrderByWithRelationInput[] {
   switch (sort) {
     case "price-asc":
-      return { price: 1, created_at: -1, _id: 1 };
+      return [{ price: "asc" }, { created_at: "desc" }, { id: "asc" }];
     case "price-desc":
-      return { price: -1, created_at: -1, _id: 1 };
-    case "rating":
-      return { rating_shown: -1, created_at: -1, _id: 1 };
+      return [{ price: "desc" }, { created_at: "desc" }, { id: "asc" }];
     default:
-      return { created_at: -1, _id: 1 };
+      // "rating" sorts in ratingPage(); these are its tie-breakers.
+      return [{ created_at: "desc" }, { id: "asc" }];
   }
+}
+
+/** Rating as shown to buyers: the average rounded half up to one decimal (Math.round). */
+const ratingShown = (avg: number | null | undefined) => Math.floor((avg ?? 0) * 10 + 0.5) / 10;
+
+/** Review averages and counts of some listings, by product id. */
+async function ratingsOf(ids: string[]): Promise<Map<string, { avg: number; count: number }>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db().review.groupBy({
+    by: ["product_id"],
+    where: { product_id: { in: ids } },
+    _avg: { rating: true },
+    _count: { _all: true },
+  });
+  return new Map(
+    rows.map((r) => [r.product_id, { avg: Number(r._avg.rating ?? 0), count: r._count._all }]),
+  );
+}
+
+/**
+ * The ids a filter allows, with their shown rating, kept to `minRating` and sorted by
+ * rating (best first) when asked, else by the newest first. Ratings live in `reviews`:
+ * this join runs only when the rating filters or sorts.
+ */
+async function idsByRating(
+  filter: Prisma.ProductWhereInput,
+  minRating: number | undefined,
+  sortByRating: boolean,
+): Promise<string[]> {
+  const rows = await db().product.findMany({
+    where: filter,
+    select: { id: true, created_at: true },
+    orderBy: [{ created_at: "desc" }, { id: "asc" }],
+  });
+  const ratings = await ratingsOf(rows.map((r) => r.id));
+  const shown = new Map(rows.map((r) => [r.id, ratingShown(ratings.get(r.id)?.avg)]));
+  const kept = rows.filter((r) => minRating === undefined || shown.get(r.id)! >= minRating);
+  // Array.prototype.sort is stable: equal ratings keep newest-first, then id order.
+  if (sortByRating) kept.sort((a, b) => shown.get(b.id)! - shown.get(a.id)!);
+  return kept.map((r) => r.id);
+}
+
+/** Listings by id, in the given order (with their variants). */
+async function productsInOrder(ids: string[]): Promise<ProductDoc[]> {
+  if (!ids.length) return [];
+  const rows = productRows.docs(
+    await db().product.findMany({ where: { id: { in: ids } }, include: PRODUCT_INCLUDE }),
+  );
+  const at = new Map(ids.map((id, i) => [id, i]));
+  return rows.sort((a, b) => at.get(a._id)! - at.get(b._id)!);
 }
 
 // ---- Reads --------------------------------------------------------------------------
@@ -197,14 +255,17 @@ type Promotions = Awaited<ReturnType<typeof activePromotions>>;
 
 /** Approved stores of one marketplace, by id (names, sellers and WhatsApp numbers). */
 export async function approvedStores(university: string): Promise<Map<string, StoreInfo>> {
-  const stores = await col
-    .stores()
-    .find(
-      { status: "approved", university_slug: university },
-      { projection: { name: 1, seller_id: 1, whatsapp: 1 } },
-    )
-    .toArray();
-  return new Map(stores.map((s) => [s._id, s]));
+  const stores = await db().store.findMany({
+    where: { status: "approved", university_slug: university },
+    select: { id: true, name: true, seller_id: true, whatsapp: true },
+  });
+  return new Map(
+    stores.map((s) => {
+      const info: StoreInfo = { _id: s.id, name: s.name, seller_id: s.seller_id };
+      if (s.whatsapp !== null) info.whatsapp = s.whatsapp;
+      return [s.id, info];
+    }),
+  );
 }
 
 /**
@@ -223,14 +284,7 @@ export async function toPublicProducts(
   promo: Promotions,
 ): Promise<PublicProduct[]> {
   if (products.length === 0) return [];
-  const ratings = await col
-    .reviews()
-    .aggregate<{ _id: string; avg: number; count: number }>([
-      { $match: { product_id: { $in: products.map((p) => p._id) } } },
-      { $group: { _id: "$product_id", avg: { $avg: "$rating" }, count: { $sum: 1 } } },
-    ])
-    .toArray();
-  const ratingBy = new Map(ratings.map((r) => [r._id, r]));
+  const ratingBy = await ratingsOf(products.map((p) => p._id));
   // The owner's account id is internal: public listings identify the store instead.
   return products.map(({ user_id: _owner, ...p }) => ({
     ...toApi(withoutModeration(p)),
@@ -258,32 +312,19 @@ export async function toPublicProducts(
  */
 export async function marketplaceProducts(
   university: string,
-  match: Record<string, unknown> = {},
+  match: Prisma.ProductWhereInput = {},
 ): Promise<PublicProduct[]> {
   const stores = await approvedStores(university);
-  const products = await col
-    .products()
-    .find({ ...match, ...listingBase(university, [...stores.keys()]) })
-    .sort({ created_at: -1 })
-    .limit(500)
-    .toArray();
+  const products = productRows.docs(
+    await db().product.findMany({
+      where: { AND: [match, listingBase(university, [...stores.keys()])] },
+      include: PRODUCT_INCLUDE,
+      orderBy: { created_at: "desc" },
+      take: 500,
+    }),
+  );
   return toPublicProducts(products, stores, university, await activePromotions(university));
 }
-
-/**
- * Rating as shown to buyers (average rounded half up to one decimal, like Math.round),
- * computed in the database so a page can be filtered and sorted by it.
- */
-const RATING_SHOWN = {
-  $divide: [
-    {
-      $floor: {
-        $add: [{ $multiply: [{ $ifNull: [{ $avg: "$catalog_reviews.rating" }, 0] }, 10] }, 0.5],
-      },
-    },
-    10,
-  ],
-};
 
 /** One page of a marketplace's catalogue, with the total across all pages. */
 export async function catalogPage(
@@ -310,43 +351,34 @@ export async function catalogPage(
   if (hits && q.sort === "relevance") {
     [docs, total] = await relevancePage(filter, hits, q, skip);
   } else if (q.sort === "rating" || q.rating !== undefined) {
-    // Ratings live in `reviews`: join them only when the rating filters or sorts.
-    const pipeline: Document[] = [
-      { $match: filter },
-      {
-        $lookup: {
-          from: "reviews",
-          localField: "_id",
-          foreignField: "product_id",
-          as: "catalog_reviews",
-          pipeline: [{ $project: { _id: 0, rating: 1 } }],
-        },
-      },
-      { $addFields: { rating_shown: RATING_SHOWN } },
-      ...(q.rating !== undefined ? [{ $match: { rating_shown: { $gte: q.rating } } }] : []),
-      { $sort: catalogSort(q.sort) },
-      {
-        $facet: {
-          items: [
-            { $skip: skip },
-            { $limit: q.limit },
-            { $project: { catalog_reviews: 0, rating_shown: 0 } },
-          ],
-          total: [{ $count: "n" }],
-        },
-      },
-    ];
-    const [result] = await col
-      .products()
-      .aggregate<{ items: ProductDoc[]; total: Array<{ n: number }> }>(pipeline)
-      .toArray();
-    docs = result?.items ?? [];
-    total = result?.total[0]?.n ?? 0;
+    const ids = await idsByRating(filter, q.rating, q.sort === "rating");
+    if (q.sort !== "rating" && q.sort !== "relevance") {
+      // A price sort with a rating filter: the database sorts the kept ids.
+      const page = await db().product.findMany({
+        where: { id: { in: ids } },
+        select: { id: true },
+        orderBy: catalogSort(q.sort),
+        skip,
+        take: q.limit,
+      });
+      docs = await productsInOrder(page.map((r) => r.id));
+    } else {
+      docs = await productsInOrder(ids.slice(skip, skip + q.limit));
+    }
+    total = ids.length;
   } else {
-    [docs, total] = await Promise.all([
-      col.products().find(filter).sort(catalogSort(q.sort)).skip(skip).limit(q.limit).toArray(),
-      col.products().countDocuments(filter),
+    const [rows, count] = await Promise.all([
+      db().product.findMany({
+        where: filter,
+        include: PRODUCT_INCLUDE,
+        orderBy: catalogSort(q.sort),
+        skip,
+        take: q.limit,
+      }),
+      db().product.count({ where: filter }),
     ]);
+    docs = productRows.docs(rows);
+    total = count;
   }
   return {
     items: await toPublicProducts(docs, stores, university, promo),
@@ -363,7 +395,7 @@ export async function catalogPage(
  * marketplace, matching the other filters), ranked as the search ranked them.
  */
 async function relevancePage(
-  filter: Filter<ProductDoc>,
+  filter: Prisma.ProductWhereInput,
   hits: SearchHit[],
   q: CatalogQuery,
   skip: number,
@@ -371,36 +403,12 @@ async function relevancePage(
   const rank = new Map(hits.map((h, i) => [h.id, i]));
   const allowed =
     q.rating !== undefined
-      ? await col
-          .products()
-          .aggregate<{ _id: string }>([
-            { $match: filter },
-            {
-              $lookup: {
-                from: "reviews",
-                localField: "_id",
-                foreignField: "product_id",
-                as: "catalog_reviews",
-                pipeline: [{ $project: { _id: 0, rating: 1 } }],
-              },
-            },
-            { $addFields: { rating_shown: RATING_SHOWN } },
-            { $match: { rating_shown: { $gte: q.rating } } },
-            { $project: { _id: 1 } },
-          ])
-          .toArray()
-      : await col
-          .products()
-          .find(filter, { projection: { _id: 1 } })
-          .toArray();
-  const ids = allowed.map((d) => d._id).sort((a, b) => rank.get(a)! - rank.get(b)!);
+      ? await idsByRating(filter, q.rating, false)
+      : (await db().product.findMany({ where: filter, select: { id: true } })).map((d) => d.id);
+  const ids = allowed.sort((a, b) => rank.get(a)! - rank.get(b)!);
   const pageIds = ids.slice(skip, skip + q.limit);
   if (!pageIds.length) return [[], ids.length];
-  const docs = await col
-    .products()
-    .find({ ...filter, _id: { $in: pageIds } } as Filter<ProductDoc>)
-    .toArray();
-  return [docs.sort((a, b) => rank.get(a._id)! - rank.get(b._id)!), ids.length];
+  return [await productsInOrder(pageIds), ids.length];
 }
 
 /** Category words a listing is found by: its slug, display name and the seller's own name. */
@@ -429,29 +437,30 @@ export function searchMarketplace(
   stores: Map<string, StoreInfo>,
 ): Promise<SearchHit[] | null> {
   return searchListings(searchKey(university), raw, async () => {
-    const docs = await col
-      .products()
-      .find(listingBase(university, [...stores.keys()]), {
-        projection: {
-          name: 1,
-          category: 1,
-          category_other: 1,
-          subcategory: 1,
-          item_type: 1,
-          // Only the start of a description is searched: read no more of it.
-          description: { $substrCP: [{ $ifNull: ["$description", ""] }, 0, DESCRIPTION_CHARS] },
-          store_id: 1,
-          created_at: 1,
-        },
-      })
-      .sort({ created_at: -1 })
-      .limit(SEARCH_INDEX_MAX)
-      .toArray();
+    const docs = await db().product.findMany({
+      where: listingBase(university, [...stores.keys()]),
+      select: {
+        id: true,
+        name: true,
+        category: true,
+        category_other: true,
+        subcategory: true,
+        item_type: true,
+        description: true,
+        store_id: true,
+        created_at: true,
+      },
+      orderBy: { created_at: "desc" },
+      take: SEARCH_INDEX_MAX,
+    });
     return docs.map((d) => ({
-      id: d._id,
+      id: d.id,
       name: d.name ?? "",
       category: categoryWords(d.category ?? "", d.category_other, d.subcategory, d.item_type),
-      description: d.description ?? "",
+      // Only the start of a description is searched (in characters, not UTF-16 units).
+      description: Array.from(d.description ?? "")
+        .slice(0, DESCRIPTION_CHARS)
+        .join(""),
       storeName: stores.get(d.store_id)?.name ?? "",
       createdAt: d.created_at instanceof Date ? d.created_at.getTime() : 0,
     }));
@@ -470,16 +479,20 @@ export async function productBySlug(
   const parsed = parseProductSlug(slug);
   if (!parsed) return null;
   const stores = await approvedStores(university);
-  const candidates = await col
-    .products()
-    .find({
-      ...listingBase(university, [...stores.keys()]),
-      // An anchored prefix of lowercase hex: an index range scan, never a pattern.
-      _id: { $regex: `^${parsed.idPrefix}` },
-    })
-    .sort({ created_at: -1 })
-    .limit(20)
-    .toArray();
+  const candidates = productRows.docs(
+    await db().product.findMany({
+      where: {
+        AND: [
+          listingBase(university, [...stores.keys()]),
+          // A prefix of lowercase hex (parseProductSlug): no LIKE wildcard can be in it.
+          { id: { startsWith: parsed.idPrefix } },
+        ],
+      },
+      include: PRODUCT_INCLUDE,
+      orderBy: { created_at: "desc" },
+      take: 20,
+    }),
+  );
   const product =
     candidates.find((p) => (slugify(p.name) || "listing") === parsed.name) ?? candidates[0];
   if (!product) return null;
@@ -497,25 +510,27 @@ export async function productsByIds(university: string, ids: string[]): Promise<
   const unique = [...new Set(ids)].slice(0, PRODUCT_LOOKUP_MAX);
   if (unique.length === 0) return [];
   const stores = await approvedStores(university);
-  const products = await col
-    .products()
-    .find({ ...listingBase(university, [...stores.keys()]), _id: { $in: unique } })
-    .toArray();
+  const products = productRows.docs(
+    await db().product.findMany({
+      where: { AND: [listingBase(university, [...stores.keys()]), { id: { in: unique } }] },
+      include: PRODUCT_INCLUDE,
+    }),
+  );
   return toPublicProducts(products, stores, university, await activePromotions(university));
 }
 
 /** Live listings per category, for the category pages and the filter panel. */
 export async function categoryCounts(university: string): Promise<CategoryCount[]> {
   const stores = await approvedStores(university);
-  return col
-    .products()
-    .aggregate<CategoryCount>([
-      { $match: listingBase(university, [...stores.keys()]) },
-      { $group: { _id: "$category", count: { $sum: 1 } } },
-      { $project: { _id: 0, category: "$_id", count: 1 } },
-      { $sort: { category: 1 } },
-    ])
-    .toArray();
+  const rows = await db().product.groupBy({
+    by: ["category"],
+    where: listingBase(university, [...stores.keys()]),
+    _count: { _all: true },
+  });
+  // Sorted by code point (as MongoDB did), not by the database's collation.
+  return rows
+    .map((r) => ({ category: r.category, count: r._count._all }))
+    .sort((a, b) => (a.category < b.category ? -1 : a.category > b.category ? 1 : 0));
 }
 
 /**
@@ -530,14 +545,11 @@ export async function suggestProductNames(university: string, q: string): Promis
     .slice(0, 20)
     .map((h) => h.id);
   if (!top.length) return [];
-  const docs = await col
-    .products()
-    .find(
-      { ...listingBase(university, [...stores.keys()]), _id: { $in: top } },
-      { projection: { name: 1 } },
-    )
-    .toArray();
-  const nameOf = new Map(docs.map((d) => [d._id, d.name]));
+  const docs = await db().product.findMany({
+    where: { AND: [listingBase(university, [...stores.keys()]), { id: { in: top } }] },
+    select: { id: true, name: true },
+  });
+  const nameOf = new Map(docs.map((d) => [d.id, d.name]));
   const names = top
     .map((id) => nameOf.get(id))
     .filter((n): n is string => !!n && textScore(query, n) >= TEXT_MATCH_MIN);

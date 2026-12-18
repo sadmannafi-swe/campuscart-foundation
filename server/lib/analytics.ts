@@ -21,7 +21,8 @@ import {
 } from "../../shared/types";
 import { PRODUCT_CATEGORY_NAMES } from "../../shared/catalog";
 import { revenueSummary } from "./billing";
-import { col, type OrderDoc } from "./db";
+import { db, num, numOrNull, ORDER_INCLUDE, orders as orderRows, type OrderDoc } from "./db";
+import { NOT_HIDDEN } from "./productVisibility";
 
 const DHAKA = 6 * 3600_000;
 const DAY = 86_400_000;
@@ -218,65 +219,59 @@ export async function sellerAnalytics(
   range: AnalyticsRange,
 ): Promise<SellerAnalytics> {
   const w = windowFor(range);
+  const p = db();
   const [orders, follows, products, convs] = await Promise.all([
-    col
-      .orders()
-      .find({
-        store_id: storeId,
-        $or: [{ created_at: { $gte: w.prevFrom } }, { delivered_at: { $gte: w.prevFrom } }],
+    p.order
+      .findMany({
+        where: {
+          store_id: storeId,
+          OR: [{ created_at: { gte: w.prevFrom } }, { delivered_at: { gte: w.prevFrom } }],
+        },
+        include: ORDER_INCLUDE,
+        take: 20000,
       })
-      .limit(20000)
-      .toArray(),
-    col
-      .storeFollows()
-      .find({ store_id: storeId }, { projection: { created_at: 1 } })
-      .toArray(),
-    col
-      .products()
-      .find(
-        { store_id: storeId },
-        { projection: { _id: 1, is_active: 1, in_stock: 1, moderation: 1 } },
-      )
-      .toArray(),
-    col
-      .conversations()
-      .find({ store_id: storeId, first_message_at: { $gte: w.prevFrom } })
-      .project<{ _id: string; first_message_at: Date }>({ first_message_at: 1 })
-      .toArray(),
+      .then(orderRows.docs),
+    p.storeFollow.findMany({ where: { store_id: storeId }, select: { created_at: true } }),
+    p.product.findMany({
+      where: { store_id: storeId },
+      select: { id: true, is_active: true, in_stock: true, moderation: true },
+    }),
+    p.conversation
+      .findMany({
+        where: { store_id: storeId, first_message_at: { gte: w.prevFrom } },
+        select: { id: true, first_message_at: true },
+      })
+      .then((rows) => rows.map((c) => ({ _id: c.id, first_message_at: c.first_message_at }))),
   ]);
   const openOrders = (
-    await col
-      .orders()
-      .find(
-        { store_id: storeId, status: { $nin: ["delivered", "cancelled"] } },
-        { projection: { subtotal: 1, status: 1 } },
-      )
-      .toArray()
-  ).filter(isConfirmed);
-  const reviews = await col
-    .reviews()
-    .find(
-      { product_id: { $in: products.map((p) => p._id) } },
-      { projection: { rating: 1, created_at: 1 } },
-    )
-    .toArray();
+    await p.order.findMany({
+      where: { store_id: storeId, status: { notIn: ["delivered", "cancelled"] } },
+      select: { subtotal: true, status: true },
+    })
+  )
+    // Only these two fields are read (valueOf, isConfirmed).
+    .map((o) => ({ subtotal: num(o.subtotal), status: o.status }) as unknown as OrderDoc)
+    .filter(isConfirmed);
+  const reviews = await p.review.findMany({
+    where: { product_id: { in: products.map((x) => x.id) } },
+    select: { rating: true, created_at: true },
+  });
 
   // First human reply time per conversation started in the current window.
   const curConvs = convs.filter((c) => inCur(w, c.first_message_at));
   const firstReplies = curConvs.length
-    ? await col
-        .messages()
-        .aggregate<{ _id: string; at: Date }>([
-          {
-            $match: {
-              conversation_id: { $in: curConvs.map((c) => c._id) },
-              sender_role: "seller",
-              auto_reply: { $ne: true },
-            },
+    ? (
+        await p.message.groupBy({
+          by: ["conversation_id"],
+          where: {
+            conversation_id: { in: curConvs.map((c) => c._id) },
+            sender_role: "seller",
+            // auto_reply is NULL on most messages: `not: true` alone would skip those.
+            OR: [{ auto_reply: null }, { auto_reply: false }],
           },
-          { $group: { _id: "$conversation_id", at: { $min: "$created_at" } } },
-        ])
-        .toArray()
+          _min: { created_at: true },
+        })
+      ).map((r) => ({ _id: r.conversation_id, at: r._min.created_at! }))
     : [];
   const startedAt = new Map(curConvs.map((c) => [c._id, c.first_message_at]));
   const waits = firstReplies
@@ -367,81 +362,85 @@ export async function sellerAnalytics(
 
 export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalytics> {
   const w = windowFor(range);
+  const p = db();
   const [orders, users, stores, payments, convs, totalUsers, liveProducts] = await Promise.all([
-    col
-      .orders()
-      .find({
-        $or: [{ created_at: { $gte: w.prevFrom } }, { delivered_at: { $gte: w.prevFrom } }],
-      })
-      .limit(50000)
-      .toArray(),
-    col
-      .users()
-      .find({ createdAt: { $gte: w.prevFrom } }, { projection: { createdAt: 1 } })
-      .toArray(),
-    col
-      .stores()
-      .find({}, { projection: { name: 1, status: 1, created_at: 1, university_slug: 1 } })
-      .toArray(),
-    col
-      .paymentSubmissions()
-      .find(
-        { status: "confirmed", type: "promotion", verified_at: { $gte: w.prevFrom } },
-        {
-          projection: {
-            verified_amount: 1,
-            submitted_amount: 1,
-            verified_at: 1,
-            package_id: 1,
-          },
+    p.order
+      .findMany({
+        where: {
+          OR: [{ created_at: { gte: w.prevFrom } }, { delivered_at: { gte: w.prevFrom } }],
         },
-      )
-      .toArray(),
-    col
-      .conversations()
-      .find({ first_message_at: { $gte: w.prevFrom } }, { projection: { first_message_at: 1 } })
-      .toArray(),
-    col.users().countDocuments({}),
-    col.products().countDocuments({ is_active: true, moderation: { $ne: "hidden" } }),
+        include: ORDER_INCLUDE,
+        take: 50000,
+      })
+      .then(orderRows.docs),
+    p.user.findMany({ where: { createdAt: { gte: w.prevFrom } }, select: { createdAt: true } }),
+    p.store
+      .findMany({
+        select: { id: true, name: true, status: true, created_at: true, university_slug: true },
+      })
+      .then((rows) => rows.map(({ id, ...st }) => ({ _id: id, ...st }))),
+    p.paymentSubmission
+      .findMany({
+        where: { status: "confirmed", type: "promotion", verified_at: { gte: w.prevFrom } },
+        select: {
+          verified_amount: true,
+          submitted_amount: true,
+          verified_at: true,
+          package_id: true,
+        },
+      })
+      .then((rows) =>
+        rows.map((r) => ({
+          ...r,
+          verified_amount: numOrNull(r.verified_amount),
+          submitted_amount: num(r.submitted_amount),
+        })),
+      ),
+    p.conversation.findMany({
+      where: { first_message_at: { gte: w.prevFrom } },
+      select: { first_message_at: true },
+    }),
+    p.user.count(),
+    p.product.count({ where: { AND: [NOT_HIDDEN], is_active: true } }),
   ]);
   const now = w.to;
   const [paidBills, owed, livePromos, revenueNow] = await Promise.all([
-    col
-      .invoices()
-      .find(
-        { status: "paid", paid_at: { $gte: w.prevFrom } },
-        { projection: { paid_amount: 1, fee: 1, paid_at: 1 } },
-      )
-      .toArray(),
-    col
-      .invoices()
-      .aggregate<{ _id: string; v: number; n: number }>([
-        { $match: { status: { $in: ["pending", "rejected"] }, fee: { $gt: 0 } } },
-        { $group: { _id: "$store_id", v: { $sum: "$fee" }, n: { $sum: 1 } } },
-        { $sort: { v: -1 } },
-        { $limit: 8 },
-      ])
-      .toArray(),
-    col
-      .promotions()
-      .find(
-        { status: "active", starts_at: { $lte: now }, expires_at: { $gt: now } },
-        { projection: { store_id: 1 } },
-      )
-      .toArray(),
+    p.platformInvoice
+      .findMany({
+        where: { status: "paid", paid_at: { gte: w.prevFrom } },
+        select: { paid_amount: true, fee: true, paid_at: true },
+      })
+      .then((rows) =>
+        rows.map((r) => ({ ...r, paid_amount: numOrNull(r.paid_amount), fee: num(r.fee) })),
+      ),
+    p.platformInvoice
+      .groupBy({
+        by: ["store_id"],
+        where: { status: { in: ["pending", "rejected"] }, fee: { gt: 0 } },
+        _sum: { fee: true },
+        _count: { _all: true },
+        orderBy: { _sum: { fee: "desc" } },
+        take: 8,
+      })
+      .then((rows) =>
+        rows.map((r) => ({ _id: r.store_id, v: num(r._sum.fee ?? 0), n: r._count._all })),
+      ),
+    p.promotion.findMany({
+      where: { status: "active", starts_at: { lte: now }, expires_at: { gt: now } },
+      select: { store_id: true },
+    }),
     revenueSummary(),
   ]);
   const created = (o: OrderDoc) => o.created_at;
   const cur = orders.filter((o) => inCur(w, o.created_at));
   const delivered = orders.filter(isDelivered);
   const curDelivered = delivered.filter((o) => inCur(w, deliveredAt(o)));
-  const open = await col
-    .orders()
-    .aggregate<{ n: number; v: number }>([
-      { $match: { status: { $nin: ["delivered", "cancelled"] } } },
-      { $group: { _id: null, n: { $sum: 1 }, v: { $sum: "$subtotal" } } },
-    ])
-    .toArray();
+  const openAgg = await p.order.aggregate({
+    where: { status: { notIn: ["delivered", "cancelled"] } },
+    _count: { _all: true },
+    _sum: { subtotal: true },
+  });
+  const open = [{ n: openAgg._count._all, v: num(openAgg._sum.subtotal ?? 0) }];
   const storeName = new Map(stores.map((s) => [s._id, s.name]));
 
   const productIds = [
@@ -449,11 +448,11 @@ export async function adminAnalytics(range: AnalyticsRange): Promise<AdminAnalyt
   ] as string[];
   const prodCat = new Map(
     (
-      await col
-        .products()
-        .find({ _id: { $in: productIds } }, { projection: { category: 1 } })
-        .toArray()
-    ).map((p) => [p._id, p.category]),
+      await p.product.findMany({
+        where: { id: { in: productIds } },
+        select: { id: true, category: true },
+      })
+    ).map((x) => [x.id, x.category]),
   );
   const catName = new Map(Object.entries(PRODUCT_CATEGORY_NAMES));
 

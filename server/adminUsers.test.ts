@@ -1,30 +1,25 @@
 /**
  * Admin user management: search, ban / unban (sessions end, sign-in refused) and role
  * changes, each with its guard rails and an audit entry.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const PASSWORD = "password123";
 
-describe.skipIf(!MONGO)("admin user management", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("admin user management", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_test_adminusers_${Date.now()}`;
   let admin: { agent: ReturnType<typeof request.agent>; id: string };
 
   beforeAll(async () => {
     delete process.env["GMAIL_CLIENT_ID"];
     delete process.env["ADMIN_EMAILS"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("adminUsers");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
     admin = await signUp("boss@diu.edu.bd", "Boss Admin");
@@ -36,12 +31,11 @@ describe.skipIf(!MONGO)("admin user management", () => {
 
   afterAll(async () => {
     delete process.env["ADMIN_EMAILS"];
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
-  const users = () => client.db(dbName).collection("user");
-  const audit = () => client.db(dbName).collection("admin_audit_log");
+  const users = () => t.collection("user");
+  const audit = () => t.collection("admin_audit_log");
 
   async function signUp(email: string, name = email.split("@")[0]!) {
     const agent = request.agent(app);

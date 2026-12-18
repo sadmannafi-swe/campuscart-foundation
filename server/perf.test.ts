@@ -1,17 +1,17 @@
 /**
  * Phase-1 performance changes: CDN caching only on public marketplace reads,
  * read-first index setup, serverless pool settings and the Mumbai region.
- * The API parts run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0.
+ * The API parts run with TEST_DATABASE_URL (a local PostgreSQL server).
  */
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { Collection, MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { PUBLIC_CDN_CACHE, STATIC_CDN_CACHE } from "./lib/http";
-import { POOL_OPTIONS } from "./lib/db";
+import pg from "pg";
+import { POOL_OPTIONS } from "./lib/prisma";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const root = path.resolve(__dirname, "..");
 
@@ -53,13 +53,14 @@ describe("CDN cache policy (static checks)", () => {
 });
 
 describe("serverless pool settings", () => {
-  it("uses a small pool that closes idle connections", () => {
-    expect(POOL_OPTIONS.maxPoolSize).toBeLessThanOrEqual(5);
-    expect(POOL_OPTIONS.minPoolSize).toBe(0);
-    expect(POOL_OPTIONS.maxIdleTimeMS).toBeGreaterThan(0);
-    const c = new MongoClient("mongodb://127.0.0.1:1", POOL_OPTIONS);
-    expect(c.options.maxPoolSize).toBe(POOL_OPTIONS.maxPoolSize);
-    expect(c.options.maxIdleTimeMS).toBe(POOL_OPTIONS.maxIdleTimeMS);
+  it("uses a small pool that closes idle connections", async () => {
+    expect(POOL_OPTIONS.max).toBeLessThanOrEqual(5);
+    expect(POOL_OPTIONS.idleTimeoutMillis).toBeGreaterThan(0);
+    expect(POOL_OPTIONS.connectionTimeoutMillis).toBeGreaterThan(0);
+    const p = new pg.Pool({ connectionString: "postgresql://u@127.0.0.1:1/x", ...POOL_OPTIONS });
+    expect(p.options.max).toBe(POOL_OPTIONS.max);
+    expect(p.options.idleTimeoutMillis).toBe(POOL_OPTIONS.idleTimeoutMillis);
+    await p.end();
   });
 });
 
@@ -74,28 +75,23 @@ describe("function region", () => {
   });
 });
 
-describe.skipIf(!MONGO)("cache headers and index setup against MongoDB", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("cache headers and indexes against PostgreSQL", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_perf_${Date.now()}`;
 
   beforeAll(async () => {
-    process.env["MONGODB_URI"] ??= MONGO;
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("perf");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
     vi.restoreAllMocks();
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   async function signedIn(email: string, extraSetup?: (a: request.Agent) => Promise<void>) {
@@ -112,27 +108,38 @@ describe.skipIf(!MONGO)("cache headers and index setup against MongoDB", () => {
     return a;
   }
 
-  it("creates every index on an empty database", async () => {
-    await db.ensureIndexes();
-    expect(await db.missingIndexes()).toEqual([]);
+  it("every index from the migrations exists, and the API never creates one itself", async () => {
+    const dir = path.join(root, "prisma/migrations");
+    const declared = new Set<string>();
+    for (const m of readdirSync(dir).filter((d) => !d.endsWith(".toml"))) {
+      const sql = readFileSync(path.join(dir, m, "migration.sql"), "utf8");
+      for (const [, name] of sql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g))
+        declared.add(name!);
+      for (const [, name] of sql.matchAll(/DROP INDEX "([^"]+)"/g)) declared.delete(name!);
+    }
+    expect(declared.size).toBeGreaterThan(20);
+    const rows = await t.prisma.$queryRaw<{ indexname: string }[]>`
+      SELECT indexname FROM pg_indexes WHERE schemaname = 'public'`;
+    const present = new Set(rows.map((r) => r.indexname));
+    expect([...declared].filter((n) => !present.has(n))).toEqual([]);
+    // Indexes are schema migrations (prisma migrate deploy), never request-time work.
+    const src = readdirSync(path.join(root, "server/lib"))
+      .concat(readdirSync(path.join(root, "server/routes")).map((f) => `../routes/${f}`))
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+      .map((f) => readFileSync(path.join(root, "server/lib", f), "utf8"))
+      .join("\n");
+    expect(src).not.toMatch(/CREATE\s+(UNIQUE\s+)?INDEX|createIndex\(/i);
   });
 
-  it("writes nothing on a later cold start when the indexes already exist", async () => {
-    db.setDbForTests(client, dbName); // a fresh instance: the per-process flag is reset
-    const createIndex = vi.spyOn(Collection.prototype, "createIndex");
-    await db.ensureIndexes();
-    expect(createIndex).not.toHaveBeenCalled();
-    createIndex.mockRestore();
-  });
-
-  it("creates only an index that went missing", async () => {
-    await client.db(dbName).collection("products").dropIndex("is_active_1_created_at_-1");
-    db.setDbForTests(client, dbName);
-    const createIndex = vi.spyOn(Collection.prototype, "createIndex");
-    await db.ensureIndexes();
-    expect(createIndex).toHaveBeenCalledTimes(1);
-    createIndex.mockRestore();
-    expect(await db.missingIndexes()).toEqual([]);
+  it("the catalogue's hot paths are indexed", async () => {
+    const rows = await t.prisma.$queryRaw<{ tablename: string; indexdef: string }[]>`
+      SELECT tablename, indexdef FROM pg_indexes WHERE schemaname = 'public'`;
+    const on = (table: string, cols: string) =>
+      rows.some((r) => r.tablename === table && r.indexdef.includes(`(${cols})`));
+    expect(on("products", "is_active, created_at DESC")).toBe(true);
+    expect(on("products", "university_slug, is_active")).toBe(true);
+    expect(on("orders", "buyer_id, created_at DESC")).toBe(true);
+    expect(on("reviews", "product_id, created_at DESC")).toBe(true);
   });
 
   it("public marketplace reads are CDN-cacheable, identical for everyone, and set no cookie", async () => {
@@ -164,7 +171,7 @@ describe.skipIf(!MONGO)("cache headers and index setup against MongoDB", () => {
   });
 
   it("a failure after the cache header was set is still answered no-store", async () => {
-    const find = vi.spyOn(Collection.prototype, "find").mockImplementationOnce(() => {
+    const find = vi.spyOn(db.db().product, "findMany").mockImplementationOnce(() => {
       throw new Error("simulated database failure");
     });
     vi.spyOn(console, "error").mockImplementationOnce(() => {});

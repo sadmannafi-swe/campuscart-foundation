@@ -1,14 +1,6 @@
 import type { ProductVariant, SizeChart, VariantDimension } from "../../shared/variants";
 import type { AutoReplySettings, OrderPayment, PaymentMethods } from "../../shared/sellerPayments";
 import type { PaymentHistoryAction } from "../../shared/paymentVerification";
-import { attachDatabasePool } from "@vercel/functions/db-connections";
-import {
-  MongoClient,
-  type Collection,
-  type Db,
-  type Document,
-  type IndexDescription,
-} from "mongodb";
 import type {
   BashaFacilities,
   BashaRoommate,
@@ -40,8 +32,7 @@ import type {
   OrderStatus,
   RefundEntryKind,
 } from "../../shared/types";
-import { COMPLAINT_CATEGORIES, COMPLAINT_STATUSES, COMPLAINT_TARGETS } from "../../shared/types";
-import { errorMessage } from "./log";
+import { UNIVERSITIES } from "../../shared/universities";
 import type { DeliverySettings, FulfillmentMethod } from "../../shared/delivery";
 import type {
   DeliveryTimeSettings,
@@ -50,90 +41,65 @@ import type {
 } from "../../shared/deliveryTime";
 import type { StoreContactLinks } from "../../shared/storeContact";
 import type { AccountRole, StaffProfile, StaffRole } from "../../shared/roles";
+import { getPrisma, json, Prisma, type Db, type Tx } from "./prisma";
 
 /**
- * One MongoClient per process. On Vercel the module is reused across warm
- * invocations, so connections are pooled instead of re-opened per request.
+ * Data access: PostgreSQL through Prisma (server/lib/prisma.ts, prisma/schema.prisma).
+ *
+ * The server keeps the document types it had on MongoDB (`_id`, numbers for money,
+ * optional fields absent when unset, Dates), so business logic and API responses are
+ * unchanged. Each table has a mapper below that turns rows into those documents and
+ * documents into row data.
  */
-let client: MongoClient | undefined;
-let db: Db | undefined;
-let indexesReady: Promise<void> | undefined;
+export {
+  PRODUCTION_DB_NAME,
+  PreviewDatabaseError,
+  databaseName,
+  databaseMisconfigured,
+  isNotFound,
+  isUniqueViolation,
+  json,
+  num,
+  numOrNull,
+  Prisma,
+} from "./prisma";
+export type { Db, Tx } from "./prisma";
 
-export function getMongoUri(): string {
-  const uri = process.env["MONGODB_URI"];
-  if (!uri) throw new Error("MONGODB_URI is not set");
-  return uri;
-}
+/** The Prisma client (one per process; see server/lib/prisma.ts). */
+export const db = () => getPrisma();
 
-/**
- * Pool sizing for serverless: one instance serves many concurrent requests, and a
- * query to Atlas in the same region takes a few milliseconds, so a small pool is
- * plenty. Keeping it small (and closing idle sockets) keeps the total across all
- * warm instances well under the cluster's connection limit (M0: 500).
- */
-export const POOL_OPTIONS = {
-  maxPoolSize: 5,
-  minPoolSize: 0,
-  maxIdleTimeMS: 10_000,
-  waitQueueTimeoutMS: 10_000,
-  serverSelectionTimeoutMS: 8000,
-  appName: "campuscart",
-} as const;
+// ---- Transactions ------------------------------------------------------------------
 
-export function getClient(): MongoClient {
-  if (!client) {
-    client = new MongoClient(getMongoUri(), POOL_OPTIONS);
-    // On Vercel (Fluid compute) keep the instance alive just long enough to close
-    // idle connections before it is suspended, so they don't pile up on Atlas.
-    // Outside Vercel this is a no-op.
-    attachDatabasePool(client);
-  }
-  return client;
-}
-
-export const PRODUCTION_DB_NAME = "campuscart";
-
-export class PreviewDatabaseError extends Error {
-  constructor() {
-    super("Preview deployments must set MONGODB_DB to a non-production database.");
-    this.name = "PreviewDatabaseError";
-  }
+/** Serialization failures and deadlocks: the transaction can simply be run again. */
+function isRetryable(err: unknown): boolean {
+  const e = err as { code?: string; message?: string; meta?: unknown };
+  if (e?.code === "P2034") return true;
+  const text = `${e?.message ?? ""} ${JSON.stringify(e?.meta ?? {})}`;
+  return /40001|40P01|could not serialize|deadlock detected/i.test(text);
 }
 
 /**
- * The database this deployment may use. Preview deployments fail closed: they
- * must name their own database and may never fall back to (or name) the
- * production one, so a preview built from any branch cannot touch live data.
+ * Runs `fn` in one transaction (REPEATABLE READ: like MongoDB's snapshot transactions,
+ * two transactions that update the same row conflict and the later one is retried).
+ * Like MongoDB's `withTransaction`, a conflicting attempt is retried a few times.
  */
-export function databaseName(env: NodeJS.ProcessEnv = process.env): string {
-  const name = (env["MONGODB_DB"] ?? "").trim();
-  if (env["VERCEL_ENV"] === "preview") {
-    if (!name || name.toLowerCase() === PRODUCTION_DB_NAME) throw new PreviewDatabaseError();
-  }
-  return name || PRODUCTION_DB_NAME;
-}
-
-/** True when this deployment's database settings are unusable (see databaseName). */
-export function databaseMisconfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  try {
-    databaseName(env);
-    return false;
-  } catch {
-    return true;
+export async function withTx<T>(fn: (tx: Tx) => Promise<T>, attempts = 5): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await getPrisma().$transaction(fn, {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        maxWait: 10_000,
+        timeout: 20_000,
+      });
+    } catch (err) {
+      if (i >= attempts || !isRetryable(err)) throw err;
+      await new Promise((r) => setTimeout(r, 15 * i + Math.random() * 25));
+    }
   }
 }
 
-export function getDb(): Db {
-  if (!db) db = getClient().db(databaseName());
-  return db;
-}
-
-/** Test helper: point the module at another client/database. */
-export function setDbForTests(c: MongoClient, name: string) {
-  client = c;
-  db = c.db(name);
-  indexesReady = undefined;
-}
+/** `tx` when given, else the shared client: helpers that may run inside a transaction. */
+export const dbOr = (tx?: Db): Db => tx ?? getPrisma();
 
 // ---- Collection documents (string ids, Date timestamps) -------------------
 
@@ -741,394 +707,542 @@ export interface SessionRoleDoc {
   updated_at: Date;
 }
 
-export const col = {
-  staffRoles: () => getDb().collection<StaffRoleDoc>("staff_roles"),
-  sessionRoles: () => getDb().collection<SessionRoleDoc>("session_roles"),
-  sellers: () => getDb().collection<SellerDoc>("sellers"),
-  sellerIdentities: () => getDb().collection<SellerIdentityDoc>("seller_identities"),
-  stores: () => getDb().collection<StoreDoc>("stores"),
-  products: () => getDb().collection<ProductDoc>("products"),
-  orders: () => getDb().collection<OrderDoc>("orders"),
-  reviews: () => getDb().collection<ReviewDoc>("reviews"),
-  notifications: () => getDb().collection<NotificationDoc>("notifications"),
-  conversations: () => getDb().collection<ConversationDoc>("conversations"),
-  messages: () => getDb().collection<MessageDoc>("messages"),
-  emailOutbox: () => getDb().collection<EmailJobDoc>("email_outbox"),
-  users: () => getDb().collection<Document>("user"),
-  preowned: () => getDb().collection<PreOwnedDoc>("preowned_listings"),
-  bloodRequests: () => getDb().collection<BloodRequestDoc>("blood_requests"),
-  donors: () => getDb().collection<DonorProfileDoc>("donor_profiles"),
-  basha: () => getDb().collection<BashaDoc>("bashalagbe_listings"),
-  reports: () => getDb().collection<ReportDoc>("reports"),
-  complaints: () => getDb().collection<ComplaintDoc>("complaints"),
-  events: () => getDb().collection<EventDoc>("marketplace_events"),
-  invoices: () => getDb().collection<PlatformInvoiceDoc>("platform_invoices"),
-  paymentSubmissions: () => getDb().collection<PaymentSubmissionDoc>("payment_submissions"),
-  promotions: () => getDb().collection<PromotionDoc>("featured_promotions"),
-  paymentConfig: () => getDb().collection<PaymentConfigDoc>("payment_config"),
-  paymentAudit: () => getDb().collection<PaymentAuditDoc>("payment_audit_log"),
-  adminAudit: () => getDb().collection<AdminAuditDoc>("admin_audit_log"),
-  apiRateLimits: () =>
-    getDb().collection<{ _id: string; count: number; expires_at: Date }>("api_rate_limits"),
-  storeFollows: () => getDb().collection<StoreFollowDoc>("store_follows"),
-  billingRuns: () => getDb().collection<{ _id: string; created_at: Date }>("billing_runs"),
-  /** Site-wide settings admins edit (e.g. `_id: "popular_searches"`). */
-  siteConfig: () =>
-    getDb().collection<{
-      _id: string;
-      terms?: string[];
-      /** "marketplace_contact" (shared/siteContact.ts). */
-      contact?: Omit<import("../../shared/siteContact").MarketplaceContact, "updated_at">;
-      updated_at: Date;
-      updated_by: string;
-    }>("site_config"),
-  /** Chat presence: one row per user, refreshed by their signed-in polling. */
-  presence: () =>
-    getDb().collection<{ _id: string; last_seen_at: Date; online_until: Date }>("user_presence"),
-};
-
-// ---- Schema validation for the module collections ------------------------------
-// The API validates every write with zod first; these MongoDB validators are a
-// second line so a bad write from anywhere else can't corrupt the data.
-
-const str = { bsonType: "string" };
-const date = { bsonType: "date" };
-const num = { bsonType: ["double", "int", "long", "decimal"] };
-const moderation = { enum: ["visible", "hidden"] };
-const base = ["_id", "owner_id", "university_slug", "moderation", "created_at", "updated_at"];
-
-const validators: Record<string, Document> = {
-  preowned_listings: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: [...base, "title", "price", "condition", "images", "status", "location"],
-      properties: {
-        owner_id: str,
-        university_slug: str,
-        title: { bsonType: "string", minLength: 3, maxLength: 120 },
-        price: { ...num, minimum: 0 },
-        condition: { enum: ["like-new", "good", "fair", "used"] },
-        images: { bsonType: "array", maxItems: 8, items: str },
-        status: { enum: ["available", "sold"] },
-        moderation,
-        created_at: date,
-        updated_at: date,
-      },
-    },
-  },
-  blood_requests: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: [...base, "blood_group", "hospital_name", "needed_on", "donors_needed", "status"],
-      properties: {
-        owner_id: str,
-        blood_group: { enum: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
-        needed_on: date,
-        donors_needed: { ...num, minimum: 1 },
-        contact_preference: { enum: ["messages", "phone"] },
-        status: { enum: ["active", "fulfilled", "cancelled"] },
-        moderation,
-        created_at: date,
-        updated_at: date,
-      },
-    },
-  },
-  donor_profiles: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: [...base, "name", "blood_group", "availability"],
-      properties: {
-        owner_id: str,
-        blood_group: { enum: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] },
-        contact_preference: { enum: ["messages", "phone"] },
-        availability: { enum: ["available", "unavailable"] },
-        moderation,
-        created_at: date,
-        updated_at: date,
-      },
-    },
-  },
-  bashalagbe_listings: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: [...base, "title", "type", "rent", "available_from", "area", "status", "images"],
-      properties: {
-        owner_id: str,
-        type: { enum: ["single_room", "shared_room", "apartment"] },
-        rent: { ...num, minimum: 0 },
-        available_from: date,
-        images: { bsonType: "array", maxItems: 10, items: str },
-        status: { enum: ["available", "rented", "unavailable"] },
-        moderation,
-        created_at: date,
-        updated_at: date,
-      },
-    },
-  },
-  reports: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: [
-        "_id",
-        "target_type",
-        "target_id",
-        "reporter_id",
-        "reason",
-        "status",
-        "created_at",
-      ],
-      properties: {
-        target_type: { enum: ["preowned", "blood_request", "donor", "basha"] },
-        status: { enum: ["open", "reviewed", "dismissed"] },
-        created_at: date,
-      },
-    },
-  },
-  complaints: {
-    $jsonSchema: {
-      bsonType: "object",
-      required: [
-        "_id",
-        "university_slug",
-        "target_type",
-        "target_id",
-        "target_label",
-        "reporter_id",
-        "category",
-        "description",
-        "status",
-        "history",
-        "created_at",
-        "updated_at",
-      ],
-      properties: {
-        target_type: { enum: [...COMPLAINT_TARGETS] },
-        category: { enum: [...new Set(Object.values(COMPLAINT_CATEGORIES).flat())] },
-        description: { bsonType: "string", maxLength: 1000 },
-        status: { enum: [...COMPLAINT_STATUSES] },
-        history: { bsonType: "array", maxItems: 200 },
-        created_at: date,
-        updated_at: date,
-      },
-    },
-  },
-};
-
-/** Same validator already on the collection? (Skips a collMod round-trip.) */
-const sameValidator = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/**
- * Applies the module validators. They are a second line of defence only (zod
- * already validates every write), so this is best-effort: a database user that
- * may not run `collMod` — Atlas's built-in `readWrite` role, for example — must
- * never take the API down. Failures are logged and the API carries on.
- */
-async function ensureValidators() {
-  const database = getDb();
-  const existing = new Map(
-    (await database.listCollections({}, { nameOnly: false }).toArray()).map((c) => [
-      c.name,
-      (c as { options?: { validator?: unknown } }).options?.validator,
-    ]),
-  );
-  await Promise.all(
-    Object.entries(validators).map(async ([name, validator]) => {
-      try {
-        if (existing.has(name)) {
-          if (sameValidator(existing.get(name), validator)) return;
-          await database.command({ collMod: name, validator, validationLevel: "moderate" });
-        } else {
-          await database.createCollection(name, { validator, validationLevel: "moderate" });
-        }
-      } catch (err) {
-        // 48 = NamespaceExists: another instance created it first.
-        if ((err as { code?: number }).code === 48) return;
-        console.warn(
-          `[db] schema validator for "${name}" not applied (${errorMessage(err, 300)}); continuing without it`,
-        );
-      }
-    }),
-  );
+/** A Better Auth user row as the app reads it (`_id` = Better Auth's user id). */
+export interface UserDoc {
+  _id: string;
+  name: string;
+  email: string;
+  emailVerified: boolean;
+  image?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  role?: string | null;
+  banned?: boolean | null;
+  banReason?: string | null;
+  banExpires?: Date | null;
+  phone?: string | null;
+  department?: string | null;
+  batch?: string | null;
+  studentId?: string | null;
+  avatarId?: string | null;
+  buyerProfile?: boolean | null;
 }
 
-const INDEX_RETRY_MS = 60_000;
+export interface SiteConfigDoc {
+  _id: string;
+  terms?: string[];
+  /** "marketplace_contact" (shared/siteContact.ts). */
+  contact?: Omit<import("../../shared/siteContact").MarketplaceContact, "updated_at">;
+  updated_at: Date;
+  updated_by: string;
+}
 
-type IndexSpec = {
-  collection: string;
-  key: IndexDescription["key"];
-  unique?: boolean;
-  /** Unique only among documents that have this field (used as a lock). */
-  partialOn?: string;
-  /** TTL index: documents are deleted this many seconds after the indexed date. */
-  expireAfterSeconds?: number;
-};
-const ix = (collection: string, key: Record<string, 1 | -1>, unique?: boolean): IndexSpec => ({
-  collection,
-  key,
-  ...(unique ? { unique } : {}),
-});
-const lockIx = (collection: string, field: string): IndexSpec => ({
-  collection,
-  key: { [field]: 1 },
-  unique: true,
-  partialOn: field,
+export interface PresenceDoc {
+  _id: string;
+  last_seen_at: Date;
+  online_until: Date;
+}
+
+// ---- Row ↔ document mapping ------------------------------------------------------------
+
+type Row = Record<string, unknown>;
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})$/;
+const isDateKey = (key: string) => key === "at" || key.endsWith("_at");
+
+/**
+ * Dates inside JSON columns come back as ISO strings; the documents always held Dates
+ * there (e.g. `payment.submitted_at`, `refunds[].at`, `history[].at`). Revives values
+ * under keys named `at` or ending in `_at`.
+ */
+export function reviveDates<T>(value: T, key = ""): T {
+  if (typeof value === "string")
+    return (isDateKey(key) && ISO_DATE.test(value) ? new Date(value) : value) as T;
+  if (Array.isArray(value)) return value.map((v) => reviveDates(v, key)) as T;
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    const out: Row = {};
+    for (const [k, v] of Object.entries(value)) out[k] = reviveDates(v, k);
+    return out as T;
+  }
+  return value;
+}
+
+const isDecimal = (v: unknown): v is Prisma.Decimal => Prisma.Decimal.isDecimal(v);
+const plainNumber = (v: unknown) => (isDecimal(v) ? v.toNumber() : v);
+
+interface ModelSpec {
+  /** Optional document fields: absent (not null) in the document while NULL in the row. */
+  optional?: readonly string[];
+  /** JSONB columns (dates inside are revived; null is written as SQL NULL). */
+  json?: readonly string[];
+  /** Row columns that are not part of the document. */
+  omit?: readonly string[];
+  /** Keep the row's `id` as `id` (embedded lines such as order items), not `_id`. */
+  keepId?: boolean;
+}
+
+export interface Mapper<T, Create, Update> {
+  /** A row as the document type. */
+  doc(row: object): T;
+  /** Same, keeping null for a missing row. */
+  maybe(row: object | null | undefined): T | null;
+  docs(rows: object[]): T[];
+  /** A whole document as row data for `create`. */
+  data(doc: T): Create;
+  /** Some document fields as row data for `update` (undefined fields are left alone). */
+  patch(fields: Partial<T>): Update;
+}
+
+function mapper<T, Create = unknown, Update = unknown>(
+  spec: ModelSpec = {},
+): Mapper<T, Create, Update> {
+  const optional = new Set(spec.optional ?? []);
+  const jsonCols = new Set(spec.json ?? []);
+  const omit = new Set(spec.omit ?? []);
+  const idKey = spec.keepId ? "id" : "_id";
+  const doc = (row: object): T => {
+    const out: Row = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (omit.has(k)) continue;
+      if (v === null && optional.has(k)) continue;
+      out[k === "id" ? idKey : k] = jsonCols.has(k) ? reviveDates(v, k) : plainNumber(v);
+    }
+    return out as T;
+  };
+  const write = (fields: object): Row => {
+    const out: Row = {};
+    for (const [k, v] of Object.entries(fields)) {
+      if (v === undefined) continue;
+      out[k === "_id" ? "id" : k] = jsonCols.has(k) ? json(v) : v;
+    }
+    return out;
+  };
+  return {
+    doc,
+    maybe: (row) => (row ? doc(row) : null),
+    docs: (rows) => rows.map(doc),
+    data: (d) => write(d as object) as Create,
+    patch: (f) => write(f as object) as Update,
+  };
+}
+
+// ---- Products and their variants --------------------------------------------------------
+
+/** Always load a product's variants with it (stock lives there). */
+export const PRODUCT_INCLUDE = {
+  variants: { orderBy: { position: "asc" } },
+} as const satisfies Prisma.ProductInclude;
+
+function variantDoc(row: Row): ProductVariant {
+  const v: ProductVariant = {
+    id: row["id"] as string,
+    options: (row["options"] ?? {}) as Record<string, string>,
+    price:
+      row["price"] === null || row["price"] === undefined
+        ? null
+        : Number(plainNumber(row["price"])),
+    stock: row["stock"] as number,
+  };
+  if (row["sku"] !== null && row["sku"] !== undefined) v.sku = row["sku"] as string;
+  if (row["volume"] !== null && row["volume"] !== undefined)
+    v.volume = row["volume"] as ProductVariant["volume"];
+  if (row["weight"] !== null && row["weight"] !== undefined)
+    v.weight = row["weight"] as ProductVariant["weight"];
+  return v;
+}
+
+/** Variant rows to create for a product (positions keep the seller's order). */
+export function variantRows(variants: readonly ProductVariant[] | undefined) {
+  return (variants ?? []).map((v, position) => ({
+    id: v.id,
+    position,
+    options: v.options as Prisma.InputJsonValue,
+    price: v.price,
+    stock: v.stock,
+    sku: v.sku ?? null,
+    volume: json(v.volume),
+    weight: json(v.weight),
+  }));
+}
+
+const productBase = mapper<
+  ProductDoc,
+  Prisma.ProductUncheckedCreateInput,
+  Prisma.ProductUncheckedUpdateInput
+>({
+  // Fields MongoDB stored on every new product (often as null) are not listed, so the API
+  // keeps returning them as `null`; only fields that could be missing are.
+  optional: [
+    "product_type",
+    "variant_options",
+    "variant_pricing",
+    "online_payment",
+    "moderation",
+    "moderation_reason",
+    "moderated_at",
+  ],
+  json: ["variant_options", "size_chart"],
+  omit: ["variants"],
 });
 
-/** Every index the app relies on (core marketplace first, then the campus modules). */
-export const INDEX_SPECS: IndexSpec[] = [
-  ix("sellers", { user_id: 1 }, true),
-  ix("stores", { seller_id: 1 }, true),
-  ix("stores", { status: 1, university_slug: 1 }),
-  ix("products", { store_id: 1, created_at: -1 }),
-  ix("products", { is_active: 1, created_at: -1 }),
-  ix("orders", { buyer_id: 1, created_at: -1 }),
-  lockIx("orders", "payment_trx_key"),
-  ix("orders", { seller_user_id: 1, created_at: -1 }),
-  ix("orders", { "payment.status": 1, created_at: -1 }),
-  ix("reviews", { order_id: 1, product_id: 1 }, true),
-  ix("reviews", { product_id: 1, created_at: -1 }),
-  ix("notifications", { user_id: 1, audience: 1, created_at: -1 }),
-  ix("conversations", { buyer_id: 1, product_id: 1 }, true),
-  ix("conversations", { seller_user_id: 1, last_message_at: -1 }),
-  ix("messages", { conversation_id: 1, created_at: 1 }),
-  lockIx("messages", "auto_reply_key"),
-  ix("email_outbox", { kind: 1, order_id: 1 }, true),
-  ix("email_outbox", { status: 1, created_at: 1 }),
-  ix("preowned_listings", { university_slug: 1, moderation: 1, status: 1, created_at: -1 }),
-  ix("preowned_listings", { owner_id: 1, created_at: -1 }),
-  ix("blood_requests", { university_slug: 1, moderation: 1, status: 1, created_at: -1 }),
-  ix("blood_requests", { owner_id: 1, created_at: -1 }),
-  ix("donor_profiles", { owner_id: 1 }, true),
-  ix("donor_profiles", { university_slug: 1, moderation: 1, availability: 1, blood_group: 1 }),
-  ix("bashalagbe_listings", { university_slug: 1, moderation: 1, status: 1, created_at: -1 }),
-  ix("bashalagbe_listings", { owner_id: 1, created_at: -1 }),
-  ix("reports", { reporter_id: 1, target_type: 1, target_id: 1 }, true),
-  ix("reports", { status: 1, created_at: -1 }),
-  ix("marketplace_events", { university_slug: 1, is_active: 1, updated_at: -1 }),
-  ix("orders", { store_id: 1, status: 1, delivered_at: 1 }),
-  ix("platform_invoices", { store_id: 1, billing_month: 1 }, true),
-  ix("platform_invoices", { status: 1, due_at: 1 }),
-  ix("platform_invoices", { billing_month: 1, status: 1 }),
-  ix("payment_submissions", { status: 1, submitted_at: -1 }),
-  ix("payment_submissions", { store_id: 1, submitted_at: -1 }),
-  lockIx("payment_submissions", "open_key"),
-  lockIx("payment_submissions", "trx_key"),
-  ix("featured_promotions", { store_id: 1, created_at: -1 }),
-  ix("featured_promotions", { university_slug: 1, status: 1, expires_at: 1 }),
-  ix("featured_promotions", { status: 1, expires_at: 1 }),
-  ix("payment_audit_log", { store_id: 1, created_at: -1 }),
-  ix("payment_audit_log", { created_at: -1 }),
-  ix("admin_audit_log", { created_at: -1 }),
-  // Per-account write counters expire on their own once the window has passed.
-  { collection: "api_rate_limits", key: { expires_at: 1 }, expireAfterSeconds: 0 },
-  ix("admin_audit_log", { target_type: 1, target_id: 1, created_at: -1 }),
-  ix("store_follows", { user_id: 1, store_id: 1 }, true),
-  ix("store_follows", { store_id: 1 }),
-  ix("store_follows", { user_id: 1, created_at: -1 }),
-  // Marketplace complaints: one active complaint per reporter and target, the reporter's
-  // list (also the daily cap), the admin queue by status, and open complaints per target.
-  lockIx("complaints", "open_key"),
-  ix("complaints", { reporter_id: 1, created_at: -1 }),
-  ix("complaints", { status: 1, created_at: -1 }),
-  ix("complaints", { target_type: 1, target_id: 1, status: 1 }),
-  // Better Auth's MongoDB adapter creates its own field indexes at runtime (user.email,
-  // session.token, session.userId, account.userId, verification.identifier, rateLimit.key).
-  // It has none for the Google sign-in lookup by provider + provider account id, which
-  // otherwise scans the whole `account` collection. Not unique on purpose: it only speeds
-  // up the lookup and can never fail on existing data or change sign-in behaviour.
-  ix("account", { providerId: 1, accountId: 1 }),
-  // Administrative roles: at most one active Admin/Moderator role per account (the lock
-  // field is set only while active), the role lists, and an account's role history.
-  lockIx("staff_roles", "active_key"),
-  ix("staff_roles", { status: 1, role: 1, assigned_at: -1 }),
-  ix("staff_roles", { user_id: 1, assigned_at: -1 }),
-  // The account type a signed-in session is using expires with the session.
-  { collection: "session_roles", key: { expires_at: 1 }, expireAfterSeconds: 0 },
-];
+export const products = {
+  ...productBase,
+  doc(row: object): ProductDoc {
+    const r = row as Row;
+    // A full product row loaded without its variants would look like a product without
+    // stock rules; fail loudly instead (load it with PRODUCT_INCLUDE).
+    if (!("variants" in r) && "price" in r && "store_id" in r)
+      throw new Error("products.doc: load products with PRODUCT_INCLUDE");
+    const d = productBase.doc(r);
+    if (Array.isArray(r["variants"])) d.variants = (r["variants"] as Row[]).map(variantDoc);
+    return d;
+  },
+  maybe(row: object | null | undefined): ProductDoc | null {
+    return row ? products.doc(row) : null;
+  },
+  docs(rows: object[]): ProductDoc[] {
+    return rows.map((r) => products.doc(r));
+  },
+  /** Row data for create, variants included (nested create). */
+  data(doc: ProductDoc): Prisma.ProductUncheckedCreateInput {
+    const { variants, ...rest } = doc;
+    return { ...productBase.data(rest as ProductDoc), variants: { create: variantRows(variants) } };
+  },
+  /** Row data for update; when `variants` is given they replace the current ones. */
+  patch(fields: Partial<ProductDoc>): Prisma.ProductUncheckedUpdateInput {
+    const { variants, ...rest } = fields;
+    const out = productBase.patch(rest);
+    if (variants !== undefined) out.variants = { deleteMany: {}, create: variantRows(variants) };
+    return out;
+  },
+};
 
-const keyOf = (key: unknown) => JSON.stringify(key);
+// ---- Orders and their lines --------------------------------------------------------------
+
+export const ORDER_INCLUDE = {
+  items: { orderBy: { position: "asc" } },
+} as const satisfies Prisma.OrderInclude;
+
+/** Orders whose `payment.status` (JSONB) is `status`. */
+export const paymentStatusIs = (status: string): Prisma.OrderWhereInput => ({
+  payment: { path: ["status"], equals: status },
+});
 
 /**
- * The indexes from INDEX_SPECS that don't exist yet. Reads only: one listIndexes
- * per collection, all in parallel. A missing collection simply has none yet.
+ * Orders whose `payment.status` is not `status`, including orders with no payment
+ * (cash on delivery), like MongoDB's `{"payment.status": {$ne: status}}`. A JSON path
+ * filter alone skips rows where the path is missing.
  */
-export async function missingIndexes(): Promise<IndexSpec[]> {
-  const database = getDb();
-  const names = [...new Set(INDEX_SPECS.map((s) => s.collection))];
-  const existing = new Map<string, Set<string>>();
-  await Promise.all(
-    names.map(async (name) => {
-      try {
-        const list = await database.collection(name).listIndexes().toArray();
-        existing.set(name, new Set(list.map((i) => keyOf(i["key"]))));
-      } catch (err) {
-        // 26 = NamespaceNotFound: the collection doesn't exist yet.
-        if ((err as { code?: number }).code !== 26) throw err;
-        existing.set(name, new Set());
-      }
-    }),
-  );
-  return INDEX_SPECS.filter((s) => !existing.get(s.collection)?.has(keyOf(s.key)));
+export const paymentStatusNot = (status: string): Prisma.OrderWhereInput => ({
+  OR: [{ payment: { equals: Prisma.DbNull } }, { NOT: paymentStatusIs(status) }],
+});
+
+const itemMapper = mapper<OrderItemDoc>({
+  optional: ["variant_id", "variant_label", "variant_options"],
+  json: ["variant_options"],
+  omit: ["order_id", "position"],
+  keepId: true,
+});
+
+/** Order lines to create (positions keep the cart's order). */
+export function itemRows(items: readonly OrderItemDoc[]) {
+  return items.map((it, position) => ({
+    id: it.id,
+    position,
+    product_id: it.product_id,
+    product_name: it.product_name,
+    product_image: it.product_image,
+    unit_price: it.unit_price,
+    quantity: it.quantity,
+    line_total: it.line_total,
+    variant_id: it.variant_id ?? null,
+    variant_label: it.variant_label ?? null,
+    variant_options: json(it.variant_options),
+  }));
 }
 
-/** Module collections whose schema validator is missing or out of date. */
-async function validatorsNeeded(): Promise<boolean> {
-  const list = await getDb().listCollections({}, { nameOnly: false }).toArray();
-  const current = new Map(
-    list.map((c) => [c.name, (c as { options?: { validator?: unknown } }).options?.validator]),
-  );
-  return Object.entries(validators).some(
-    ([name, v]) => !current.has(name) || !sameValidator(current.get(name), v),
-  );
-}
+const orderBase = mapper<
+  OrderDoc,
+  Prisma.OrderUncheckedCreateInput,
+  Prisma.OrderUncheckedUpdateInput
+>({
+  optional: [
+    "fulfillment",
+    "delivery_promise",
+    "same_day",
+    "delivered_at",
+    "refunded_amount",
+    "refunds",
+    "payment",
+    "payment_trx_key",
+  ],
+  json: ["fulfillment", "delivery_promise", "same_day", "refunds", "payment"],
+  omit: ["items"],
+});
 
-/**
- * Makes sure the indexes exist, once per process. On a database that is already
- * set up this costs two parallel rounds of reads (listCollections + listIndexes)
- * and writes nothing; it only creates what is missing (a new database, or an
- * index added in a later release). createIndex is idempotent on the server, so
- * two instances racing here is harmless.
- */
+export const orders = {
+  ...orderBase,
+  doc(row: object): OrderDoc {
+    const r = row as Row;
+    if (!("items" in r) && "subtotal" in r && "buyer_id" in r)
+      throw new Error("orders.doc: load orders with ORDER_INCLUDE");
+    const d = orderBase.doc(r);
+    if (Array.isArray(r["items"])) d.items = (r["items"] as Row[]).map((i) => itemMapper.doc(i));
+    return d;
+  },
+  maybe(row: object | null | undefined): OrderDoc | null {
+    return row ? orders.doc(row) : null;
+  },
+  docs(rows: object[]): OrderDoc[] {
+    return rows.map((r) => orders.doc(r));
+  },
+  data(doc: OrderDoc): Prisma.OrderUncheckedCreateInput {
+    const { items, ...rest } = doc;
+    return { ...orderBase.data(rest as OrderDoc), items: { create: itemRows(items) } };
+  },
+  patch(fields: Partial<OrderDoc>): Prisma.OrderUncheckedUpdateInput {
+    const { items, ...rest } = fields;
+    if (items !== undefined) throw new Error("orders.patch: order lines are never rewritten");
+    return orderBase.patch(rest);
+  },
+};
+
+// ---- Every other table -------------------------------------------------------------------
+
+export const users = mapper<
+  UserDoc,
+  Prisma.UserUncheckedCreateInput,
+  Prisma.UserUncheckedUpdateInput
+>({
+  optional: [
+    "image",
+    "role",
+    "banned",
+    "banReason",
+    "banExpires",
+    "avatarId",
+    "buyerProfile",
+    "signupAs",
+  ],
+  omit: ["signupAs"],
+});
+export const staffRoles = mapper<
+  StaffRoleDoc,
+  Prisma.StaffRoleUncheckedCreateInput,
+  Prisma.StaffRoleUncheckedUpdateInput
+>({
+  optional: ["active_key"],
+  json: ["profile"],
+});
+export const sessionRoles = mapper<
+  SessionRoleDoc,
+  Prisma.SessionRoleUncheckedCreateInput,
+  Prisma.SessionRoleUncheckedUpdateInput
+>();
+export const sellers = mapper<
+  SellerDoc,
+  Prisma.SellerUncheckedCreateInput,
+  Prisma.SellerUncheckedUpdateInput
+>();
+export const sellerIdentities = mapper<
+  SellerIdentityDoc,
+  Prisma.SellerIdentityUncheckedCreateInput,
+  Prisma.SellerIdentityUncheckedUpdateInput
+>();
+export const stores = mapper<
+  StoreDoc,
+  Prisma.StoreUncheckedCreateInput,
+  Prisma.StoreUncheckedUpdateInput
+>({
+  // Fields MongoDB stored on every new store (often as null) are not listed, so the API keeps
+  // returning them as `null`. setup_prompt_seen_at in particular: the seller UI shows the
+  // one-time setup prompt only when it is exactly `null`.
+  optional: ["fee_suspension", "payment_methods", "auto_reply", "delivery_time"],
+  json: [
+    "fee_suspension",
+    "payment_methods",
+    "auto_reply",
+    "contact_links",
+    "delivery",
+    "delivery_time",
+  ],
+});
+export const reviews = mapper<
+  ReviewDoc,
+  Prisma.ReviewUncheckedCreateInput,
+  Prisma.ReviewUncheckedUpdateInput
+>();
+export const notifications = mapper<
+  NotificationDoc,
+  Prisma.NotificationUncheckedCreateInput,
+  Prisma.NotificationUncheckedUpdateInput
+>();
+export const conversations = mapper<
+  ConversationDoc,
+  Prisma.ConversationUncheckedCreateInput,
+  Prisma.ConversationUncheckedUpdateInput
+>({
+  optional: ["kind", "context_id", "context_subtitle", "auto_replied_at"],
+});
+export const messages = mapper<
+  MessageDoc,
+  Prisma.MessageUncheckedCreateInput,
+  Prisma.MessageUncheckedUpdateInput
+>({
+  optional: ["auto_reply", "auto_reply_key"],
+});
+export const emailOutbox = mapper<
+  EmailJobDoc,
+  Prisma.EmailJobUncheckedCreateInput,
+  Prisma.EmailJobUncheckedUpdateInput
+>();
+export const preowned = mapper<
+  PreOwnedDoc,
+  Prisma.PreOwnedListingUncheckedCreateInput,
+  Prisma.PreOwnedListingUncheckedUpdateInput
+>({
+  optional: ["subcategory", "item_type", "price_type", "sold_price"],
+});
+export const bloodRequests = mapper<
+  BloodRequestDoc,
+  Prisma.BloodRequestUncheckedCreateInput,
+  Prisma.BloodRequestUncheckedUpdateInput
+>();
+export const donors = mapper<
+  DonorProfileDoc,
+  Prisma.DonorProfileUncheckedCreateInput,
+  Prisma.DonorProfileUncheckedUpdateInput
+>();
+export const basha = mapper<
+  BashaDoc,
+  Prisma.BashaListingUncheckedCreateInput,
+  Prisma.BashaListingUncheckedUpdateInput
+>({
+  json: ["facilities", "roommate"],
+});
+export const reports = mapper<
+  ReportDoc,
+  Prisma.ReportUncheckedCreateInput,
+  Prisma.ReportUncheckedUpdateInput
+>();
+export const complaints = mapper<
+  ComplaintDoc,
+  Prisma.ComplaintUncheckedCreateInput,
+  Prisma.ComplaintUncheckedUpdateInput
+>({
+  optional: ["reporter_role", "subject_user_id", "open_key"],
+  json: ["history"],
+});
+export const events = mapper<
+  EventDoc,
+  Prisma.MarketplaceEventUncheckedCreateInput,
+  Prisma.MarketplaceEventUncheckedUpdateInput
+>();
+export const invoices = mapper<
+  PlatformInvoiceDoc,
+  Prisma.PlatformInvoiceUncheckedCreateInput,
+  Prisma.PlatformInvoiceUncheckedUpdateInput
+>();
+export const paymentSubmissions = mapper<
+  PaymentSubmissionDoc,
+  Prisma.PaymentSubmissionUncheckedCreateInput,
+  Prisma.PaymentSubmissionUncheckedUpdateInput
+>({
+  optional: ["open_key", "trx_key"],
+});
+export const promotions = mapper<
+  PromotionDoc,
+  Prisma.PromotionUncheckedCreateInput,
+  Prisma.PromotionUncheckedUpdateInput
+>();
+export const paymentConfig = mapper<
+  PaymentConfigDoc,
+  Prisma.PaymentConfigUncheckedCreateInput,
+  Prisma.PaymentConfigUncheckedUpdateInput
+>();
+export const paymentAudit = mapper<
+  PaymentAuditDoc,
+  Prisma.PaymentAuditUncheckedCreateInput,
+  Prisma.PaymentAuditUncheckedUpdateInput
+>();
+export const adminAudit = mapper<
+  AdminAuditDoc,
+  Prisma.AdminAuditUncheckedCreateInput,
+  Prisma.AdminAuditUncheckedUpdateInput
+>();
+export const storeFollows = mapper<
+  StoreFollowDoc,
+  Prisma.StoreFollowUncheckedCreateInput,
+  Prisma.StoreFollowUncheckedUpdateInput
+>();
+export const siteConfig = mapper<
+  SiteConfigDoc,
+  Prisma.SiteConfigUncheckedCreateInput,
+  Prisma.SiteConfigUncheckedUpdateInput
+>({
+  optional: ["contact"],
+  json: ["contact"],
+});
+export const presence = mapper<
+  PresenceDoc,
+  Prisma.UserPresenceUncheckedCreateInput,
+  Prisma.UserPresenceUncheckedUpdateInput
+>();
+
+// ---- Start-up ------------------------------------------------------------------------------
+
+const READY_RETRY_MS = 60_000;
+let ready: Promise<void> | undefined;
+
 /** Pending / Processing / Shipped orders become Confirmed (no-op once migrated). */
 export async function migrateOrderStatuses(): Promise<number> {
-  const r = await getDb()
-    .collection("orders")
-    .updateMany(
-      { status: { $in: ["pending", "processing", "shipped"] } },
-      { $set: { status: "confirmed" } },
-    );
-  return r.modifiedCount;
+  const r = await db().order.updateMany({
+    where: { status: { in: ["pending", "processing", "shipped"] } },
+    data: { status: "confirmed" },
+  });
+  return r.count;
 }
 
-export function ensureIndexes(): Promise<void> {
-  indexesReady ??= (async () => {
-    const [missing, needValidators] = await Promise.all([missingIndexes(), validatorsNeeded()]);
-    // Validators go first so a new module collection is created with its validator
-    // (createIndex would otherwise create it without one).
-    if (needValidators) await ensureValidators();
-    // One-time, idempotent: the order lifecycle is now Confirmed → Delivered / Cancelled.
+/**
+ * Once per process: the reference data the foreign keys need (every campus in
+ * shared/universities.ts, so adding one there is the only change needed) and the old
+ * order-status migration. The tables themselves come from `prisma migrate deploy`.
+ */
+export function ensureDatabase(): Promise<void> {
+  ready ??= (async () => {
+    await db().university.createMany({
+      data: UNIVERSITIES.map((u) => ({ slug: u.slug, name: u.name, short_name: u.short_name })),
+      skipDuplicates: true,
+    });
     await migrateOrderStatuses();
-    await Promise.all(
-      missing.map((s) =>
-        getDb()
-          .collection(s.collection)
-          .createIndex(s.key, {
-            ...(s.unique ? { unique: true } : {}),
-            ...(s.partialOn
-              ? { partialFilterExpression: { [s.partialOn]: { $exists: true } } }
-              : {}),
-            ...(s.expireAfterSeconds !== undefined
-              ? { expireAfterSeconds: s.expireAfterSeconds }
-              : {}),
-          }),
-      ),
-    );
   })().catch((err) => {
     // Retry on a later request, but not on every request while the cause persists.
-    setTimeout(() => (indexesReady = undefined), INDEX_RETRY_MS).unref?.();
+    setTimeout(() => (ready = undefined), READY_RETRY_MS).unref?.();
     throw err;
   });
-  return indexesReady;
+  return ready;
+}
+
+/** Test helper: run the start-up work again (a fresh database). */
+export function resetDatabaseStateForTests(): void {
+  ready = undefined;
+}
+
+let lastPurge = 0;
+const PURGE_EVERY_MS = 10 * 60_000;
+
+/**
+ * Rows that only matter until a time has passed (MongoDB removed them with TTL indexes):
+ * per-account write counters and the account type of sessions that have expired. Every
+ * read checks the expiry itself, so this is only housekeeping; at most every 10 minutes.
+ */
+export async function purgeExpiredRows(now = new Date(), force = false): Promise<void> {
+  if (!force && Date.now() - lastPurge < PURGE_EVERY_MS) return;
+  lastPurge = Date.now();
+  await Promise.all([
+    db().apiRateLimit.deleteMany({ where: { expires_at: { lt: now } } }),
+    db().sessionRole.deleteMany({ where: { expires_at: { lt: now } } }),
+  ]);
 }
 
 // ---- Serialisation ---------------------------------------------------------
@@ -1143,6 +1257,7 @@ type Serialized<T> = T extends Date
 
 function serializeValue(value: unknown): unknown {
   if (value instanceof Date) return value.toISOString();
+  if (isDecimal(value)) return value.toNumber();
   if (Array.isArray(value)) return value.map(serializeValue);
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
@@ -1156,5 +1271,3 @@ function serializeValue(value: unknown): unknown {
 export function toApi<T extends object>(doc: T): Serialized<T> {
   return serializeValue(doc) as Serialized<T>;
 }
-
-export type { Collection };

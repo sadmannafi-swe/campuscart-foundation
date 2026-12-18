@@ -8,7 +8,14 @@ import {
   type ComplaintTarget,
 } from "../../shared/types";
 import { COMPLAINTS_PER_DAY, openKey, shortOrderId, toMyComplaint } from "../lib/complaints";
-import { col, type ComplaintDoc } from "../lib/db";
+import {
+  complaints as complaintRows,
+  db,
+  isUniqueViolation,
+  products as productRows,
+  PRODUCT_INCLUDE,
+  type ComplaintDoc,
+} from "../lib/db";
 import {
   badRequest,
   HttpError,
@@ -51,15 +58,15 @@ async function resolveTarget(
   if (type === "order" || type === "buyer") {
     // Order: its buyer or its seller. Buyer report: the order's seller only. Anyone else
     // gets the same answer as for a missing order.
-    const order = await col.orders().findOne(
-      {
-        _id: id,
+    const order = await db().order.findFirst({
+      where: {
+        id,
         ...(type === "buyer"
           ? { seller_user_id: userId }
-          : { $or: [{ buyer_id: userId }, { seller_user_id: userId }] }),
+          : { OR: [{ buyer_id: userId }, { seller_user_id: userId }] }),
       },
-      { projection: { store_id: 1, university_slug: 1, buyer_id: 1, seller_user_id: 1 } },
-    );
+      select: { store_id: true, university_slug: true, buyer_id: true, seller_user_id: true },
+    });
     if (!order) throw notFound("Order not found");
     const role = order.seller_user_id === userId ? "seller" : "buyer";
     if (type === "buyer") {
@@ -73,7 +80,10 @@ async function resolveTarget(
         subject_user_id: order.buyer_id,
       };
     }
-    const store = await col.stores().findOne({ _id: order.store_id }, { projection: { name: 1 } });
+    const store = await db().store.findUnique({
+      where: { id: order.store_id },
+      select: { name: true },
+    });
     return {
       label: `Order ${shortOrderId(id)}${store ? ` from ${store.name}` : ""}`,
       store_id: order.store_id,
@@ -82,15 +92,20 @@ async function resolveTarget(
     };
   }
   if (type === "store") {
-    const store = await col.stores().findOne({ _id: id, status: "approved" });
+    const store = await db().store.findFirst({ where: { id, status: "approved" } });
     if (!store) throw notFound("This store isn't available");
     if (store.user_id === userId) throw badRequest("You can't report your own store.");
-    return { label: store.name, store_id: store._id, university_slug: store.university_slug };
+    return { label: store.name, store_id: store.id, university_slug: store.university_slug };
   }
-  const product = await col.products().findOne({ _id: id, is_active: true });
+  const product = productRows.maybe(
+    await db().product.findFirst({ where: { id, is_active: true }, include: PRODUCT_INCLUDE }),
+  );
   const store =
     product && !isHiddenProduct(product)
-      ? await col.stores().findOne({ _id: product.store_id, status: "approved" })
+      ? await db().store.findFirst({
+          where: { id: product.store_id, status: "approved" },
+          select: { id: true },
+        })
       : null;
   if (!product || !store) throw notFound("This product isn't available");
   if (product.user_id === userId) throw badRequest("You can't report your own product.");
@@ -133,9 +148,9 @@ complaintsRouter.post("/complaints", requireUser, async (req, res) => {
       }
     : await resolveTarget(body.target_type, targetId, u.id);
 
-  const today = await col
-    .complaints()
-    .countDocuments({ reporter_id: u.id, created_at: { $gte: new Date(Date.now() - DAY_MS) } });
+  const today = await db().complaint.count({
+    where: { reporter_id: u.id, created_at: { gte: new Date(Date.now() - DAY_MS) } },
+  });
   if (today >= COMPLAINTS_PER_DAY)
     throw new HttpError(
       429,
@@ -164,13 +179,10 @@ complaintsRouter.post("/complaints", requireUser, async (req, res) => {
     updated_at: now,
   };
   try {
-    await col.complaints().insertOne(doc);
+    await db().complaint.create({ data: complaintRows.data(doc) });
   } catch (err) {
-    // An older schema validator on the collection (one the database user can't update)
-    // would refuse the new report kinds: say so instead of a bare 500.
-    if ((err as { code?: number }).code === 121)
-      throw new HttpError(503, "Reports of this kind aren't available yet. Please try later.");
-    if ((err as { code?: number }).code === 11000)
+    // One open complaint per reporter and target (unique open_key).
+    if (isUniqueViolation(err))
       throw new HttpError(
         409,
         "You already have an open complaint about this. We'll update you on that one.",
@@ -183,11 +195,12 @@ complaintsRouter.post("/complaints", requireUser, async (req, res) => {
 
 /** The signed-in user's own complaints, newest first. */
 complaintsRouter.get("/complaints", requireUser, async (req, res) => {
-  const list = await col
-    .complaints()
-    .find({ reporter_id: me(req).id })
-    .sort({ created_at: -1 })
-    .limit(100)
-    .toArray();
+  const list = complaintRows.docs(
+    await db().complaint.findMany({
+      where: { reporter_id: me(req).id },
+      orderBy: { created_at: "desc" },
+      take: 100,
+    }),
+  );
   res.set("cache-control", "no-store").json(list.map(toMyComplaint));
 });

@@ -1,74 +1,94 @@
 /**
- * Regression test for the 23 Nov 2026 production outage: the Atlas app user
- * (built-in `readWrite`) may not run `collMod`, so applying the module schema
- * validators threw on every cold start and every /api route answered 500 —
- * sign-in included. Validators are best-effort now; the API must keep working.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * The API runs with a least-privilege database role (PostgreSQL, TEST_DATABASE_URL).
+ *
+ * Regression guard in the spirit of the 23 Nov 2026 outage, when the app user could not
+ * run a schema command (MongoDB collMod) the API issued on every cold start and every
+ * /api route answered 500. On PostgreSQL the schema belongs to `prisma migrate deploy`
+ * (run with the owner role); the app itself must only read and write rows. Here the whole
+ * API runs as a role that may SELECT/INSERT/UPDATE/DELETE and nothing else.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { randomBytes } from "node:crypto";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { Db, MongoClient } from "mongodb";
+import { adminClient, openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
+import { setPrismaForTests } from "./lib/prisma";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("API without collMod permission (Atlas readWrite)", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("API with a DML-only database role", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_perm_${Date.now()}`;
-  let collModCalls = 0;
+  const role = `cc_app_${randomBytes(4).toString("hex")}`;
+  const password = randomBytes(12).toString("hex");
+
+  async function asOwner(sql: string) {
+    const c = new pg.Client({ connectionString: t.url });
+    await c.connect();
+    try {
+      await c.query(sql);
+    } finally {
+      await c.end();
+    }
+  }
 
   beforeAll(async () => {
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
-    // Collections already exist, as they did in production, so the collMod path runs.
-    for (const name of [
-      "preowned_listings",
-      "blood_requests",
-      "donor_profiles",
-      "bashalagbe_listings",
-      "reports",
-    ])
-      await client.db(dbName).createCollection(name);
-    // Existing marketplace data that must stay readable.
-    await client
-      .db(dbName)
-      .collection("products")
-      .insertOne({ _id: "keep-me" as never, name: "Existing product" });
-
-    const realCommand = Db.prototype.command;
-    vi.spyOn(Db.prototype, "command").mockImplementation(function (this: Db, cmd, opts) {
-      if (cmd && "collMod" in cmd) {
-        collModCalls++;
-        const err = Object.assign(
-          new Error(
-            `user is not allowed to do action [collMod] on [${this.databaseName}.${cmd["collMod"]}]`,
-          ),
-          { code: 8000, codeName: "AtlasError" },
-        );
-        return Promise.reject(err);
-      }
-      return realCommand.call(this, cmd, opts);
+    t = await openTestDatabase("dbPermissions");
+    // Existing marketplace data that must stay readable and untouched.
+    await t.prisma.seller.create({
+      data: {
+        id: "keep-seller",
+        user_id: "keep-user",
+        university_slug: "diu",
+        full_name: "Existing Seller",
+        email: "keep@example.invalid",
+        phone: "",
+        department: "",
+        batch: "",
+        status: "approved",
+        created_at: new Date(),
+        updated_at: new Date(),
+      },
     });
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    const { createApp } = await import("./app");
-    app = createApp();
+    await asOwner(`
+      CREATE ROLE ${role} LOGIN PASSWORD '${password}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+      GRANT CONNECT ON DATABASE "${t.name}" TO ${role};
+      GRANT USAGE ON SCHEMA public TO ${role};
+      GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${role};
+      GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${role};`);
+    const url = new URL(t.url);
+    url.username = role;
+    url.password = password;
+    process.env["DATABASE_URL"] = url.toString();
+    await setPrismaForTests(url.toString());
+    (await import("./lib/db")).resetDatabaseStateForTests();
+    (await import("./lib/auth")).resetAuthForTests();
+    app = (await import("./app")).createApp();
   });
 
   afterAll(async () => {
-    vi.restoreAllMocks();
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    (await import("./lib/auth")).resetAuthForTests();
+    await t.drop();
+    const c = adminClient();
+    await c.connect();
+    try {
+      await c.query(`DROP ROLE IF EXISTS ${role}`);
+    } finally {
+      await c.end();
+    }
+  });
+
+  it("really cannot change the schema", async () => {
+    await expect(
+      (await import("./lib/db")).db().$executeRawUnsafe(`CREATE TABLE should_fail (x int)`),
+    ).rejects.toThrow(/permission denied/);
   });
 
   it("serves public routes instead of 500", async () => {
     const r = await request(app).get("/api/products?university=diu");
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(collModCalls).toBeGreaterThan(0); // the forbidden path was really exercised
+    expect((await request(app).get("/api/health")).body).toMatchObject({ ok: true });
   });
 
   it("lets a user sign up, sign out and sign back in", async () => {
@@ -92,33 +112,14 @@ describe.skipIf(!MONGO)("API without collMod permission (Atlas readWrite)", () =
     expect((await b.get("/api/auth/get-session")).body?.user?.email).toBe("seller@diu.edu.bd");
   });
 
-  it("still creates a NEW collection with its validator (no collMod needed)", async () => {
-    // `complaints` didn't exist before: readWrite may create it, validator included.
-    const [info] = await client
-      .db(dbName)
-      .listCollections({ name: "complaints" }, { nameOnly: false })
-      .toArray();
-    expect(
-      (info as { options?: { validator?: { $jsonSchema?: unknown } } } | undefined)?.options
-        ?.validator?.$jsonSchema,
-    ).toBeTruthy();
-    const indexes = await client.db(dbName).collection("complaints").listIndexes().toArray();
-    expect(indexes.map((i) => Object.keys(i["key"]).join(","))).toEqual(
-      expect.arrayContaining([
-        "open_key",
-        "reporter_id,created_at",
-        "status,created_at",
-        "target_type,target_id,status",
-      ]),
-    );
-  });
-
-  it("never touches existing documents", async () => {
-    expect(
-      await client
-        .db(dbName)
-        .collection("products")
-        .findOne({ _id: "keep-me" as never }),
-    ).toMatchObject({ name: "Existing product" });
+  it("never touches existing rows", async () => {
+    const c = new pg.Client({ connectionString: t.url });
+    await c.connect();
+    try {
+      const { rows } = await c.query(`SELECT full_name FROM sellers WHERE id = 'keep-seller'`);
+      expect(rows).toEqual([{ full_name: "Existing Seller" }]);
+    } finally {
+      await c.end();
+    }
   });
 });

@@ -9,11 +9,12 @@
 import {
   isFeeFreeMonth,
   normalizeOrderStatus,
+  type InvoiceStatus,
   type AdminOrderRefunds,
   type RefundBillingInfo,
 } from "../../shared/types";
 import { feeDateOf, monthKeyOf, netSales } from "./billing";
-import { col, type OrderDoc } from "./db";
+import { db, num, type OrderDoc } from "./db";
 import { publicOwners } from "./modules";
 
 /** Entries kept per order: a cap on document growth, far above any real use. */
@@ -24,17 +25,19 @@ export async function refundBillingInfo(o: OrderDoc): Promise<RefundBillingInfo 
   if (o.status !== "delivered") return null;
   const key = monthKeyOf(feeDateOf(o));
   if (isFeeFreeMonth(key)) return { billing_month: key, fee_free: true, invoice: null };
-  const invoice = await col
-    .invoices()
-    .findOne(
-      { store_id: o.store_id, billing_month: key },
-      { projection: { fee: 1, eligible_sales: 1, status: 1 } },
-    );
+  const invoice = await db().platformInvoice.findUnique({
+    where: { store_id_billing_month: { store_id: o.store_id, billing_month: key } },
+    select: { fee: true, eligible_sales: true, status: true },
+  });
   return {
     billing_month: key,
     fee_free: false,
     invoice: invoice
-      ? { fee: invoice.fee, eligible_sales: invoice.eligible_sales, status: invoice.status }
+      ? {
+          fee: num(invoice.fee),
+          eligible_sales: num(invoice.eligible_sales),
+          status: invoice.status as InvoiceStatus,
+        }
       : null,
   };
 }
@@ -44,7 +47,7 @@ export async function refundsView(o: OrderDoc): Promise<AdminOrderRefunds> {
   const entries = o.refunds ?? [];
   const [people, store, billing] = await Promise.all([
     publicOwners([...new Set(entries.map((e) => e.actor_id))]),
-    col.stores().findOne({ _id: o.store_id }, { projection: { name: 1 } }),
+    db().store.findUnique({ where: { id: o.store_id }, select: { name: true } }),
     refundBillingInfo(o),
   ]);
   return {

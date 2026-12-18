@@ -75,19 +75,21 @@ the **API environment variable** (`cloudinary://KEY:SECRET@CLOUD`) → `CLOUDINA
 
 ### 4. Vercel → Project → Settings → Environment Variables
 
-| Variable                                                        | Value                                                                  |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `MONGODB_URI`                                                   | Atlas connection string                                                |
-| `MONGODB_DB`                                                    | `campuscart` (optional)                                                |
-| `BETTER_AUTH_SECRET`                                            | optional — random 32+ chars; if unset it is derived from `MONGODB_URI` |
-| `SITE_URL`                                                      | `https://campuscart-foundation.vercel.app` (already set)               |
-| `CLOUDINARY_URL`                                                | from step 2                                                            |
-| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | from step 3                                                            |
-| `GMAIL_SENDER`                                                  | the Gmail address that authorised the token                            |
-| `ADMIN_EMAILS`                                                  | your e-mail (comma-separated for several admins)                       |
-| `CRON_SECRET`                                                   | random 16+ chars; enables the daily e-mail retry and billing jobs      |
-| `REQUIRE_EMAIL_VERIFICATION`                                    | `true` to require confirmed e-mails (needs Gmail)                      |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                      | optional — turns on "Continue with Google" (see below)                 |
+| Variable                                                        | Value                                                                                                                                |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`                                                  | PostgreSQL (Neon) **pooled** connection string — this branch's code                                                                  |
+| `DIRECT_URL`                                                    | PostgreSQL direct (non-pooled) string, for `prisma migrate deploy`                                                                   |
+| `MONGODB_URI`                                                   | Atlas connection string — production today, kept as the rollback                                                                     |
+| `MONGODB_DB`                                                    | `campuscart` (optional)                                                                                                              |
+| `BETTER_AUTH_SECRET`                                            | random 32+ chars; if unset it is derived from `MONGODB_URI` (set it before the PostgreSQL cutover, see `docs/POSTGRES_MIGRATION.md`) |
+| `SITE_URL`                                                      | `https://campuscart-foundation.vercel.app` (already set)                                                                             |
+| `CLOUDINARY_URL`                                                | from step 2                                                                                                                          |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | from step 3                                                                                                                          |
+| `GMAIL_SENDER`                                                  | the Gmail address that authorised the token                                                                                          |
+| `ADMIN_EMAILS`                                                  | your e-mail (comma-separated for several admins)                                                                                     |
+| `CRON_SECRET`                                                   | random 16+ chars; enables the daily e-mail retry and billing jobs                                                                    |
+| `REQUIRE_EMAIL_VERIFICATION`                                    | `true` to require confirmed e-mails (needs Gmail)                                                                                    |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`                      | optional — turns on "Continue with Google" (see below)                                                                               |
 
 After deploying, open `/api/health` (public: only `ok` and `db`). Signed in as an admin,
 `/api/admin/health` reports `db`, `cloudinary`, `gmail`,
@@ -225,30 +227,38 @@ are compiled out of production builds.
 ## Development
 
 ```sh
-npm install
-cp .env.example .env.local     # fill in MONGODB_URI etc.
+npm install                    # also runs `prisma generate`
+cp .env.example .env.local     # fill in DATABASE_URL etc.
+npm run db:migrate             # apply prisma/migrations to DATABASE_URL (DIRECT_URL if set)
 npm run dev                    # API on :3001 + Vite on :5173 (proxies /api)
 ```
 
 ```sh
 npm run typecheck
 npm test                                   # unit tests (warns which API test files it skips)
-TEST_MONGODB_URI="mongodb://127.0.0.1:27017/?replicaSet=rs0" npm test   # + API tests (needs a replica set)
+TEST_DATABASE_URL="postgresql://postgres:<pw>@127.0.0.1:5432/postgres" npm test   # + API tests
 npm run build                              # dist/ + .vercel/output (static + api function)
 npm run e2e                                # browser tests of the built site (run build first)
-npm run check:auth-indexes                 # read-only: auth indexes + duplicate counts for MONGODB_URI
+npm run check:auth-indexes                 # read-only: auth indexes + duplicate counts (PostgreSQL)
+npm run check:auth-indexes:mongo           # the same for the MongoDB rollback database
 ```
 
-Without `TEST_MONGODB_URI` the API test files are skipped (listed in a warning). In CI, or with
-`REQUIRE_TEST_DB=1`, a missing or unreachable test database fails the run instead.
-`.github/workflows/ci.yml` runs typecheck, all tests against a throwaway replica set, the
-build and the browser tests on every push and pull request; it never deploys.
+`TEST_DATABASE_URL` points at a **local** PostgreSQL server; each API test file creates its
+own `cc_test_<random>` database, applies the migrations and drops it afterwards (anything not
+on localhost is refused). Without it the API test files are skipped (listed in a warning). In
+CI, or with `REQUIRE_TEST_DB=1`, a missing or unreachable test database fails the run instead.
+`TEST_MONGODB_URI` (a local replica set) is only needed for the MongoDB rollback tools' tests.
+`.github/workflows/ci.yml` runs typecheck, lint, all tests against a throwaway PostgreSQL 17
+(plus MongoDB for the rollback tools), the build and the browser tests on every push and pull
+request; it never deploys.
 
-`npm run e2e` (Playwright, `e2e/`) starts the API and `vite preview`, empties and seeds a
-`campuscart_e2e` database on a **local** MongoDB (`E2E_MONGODB_URI`, else `TEST_MONGODB_URI`;
-anything not on localhost is refused), then drives a browser through the public pages, a
-buyer signing up and ordering, the seller handling the order and listing a product, and an
-admin approving a store. Cloudinary and analytics are faked, so it needs no accounts or keys.
+`npm run e2e` (Playwright, `e2e/`) starts the API and `vite preview`, recreates and seeds a
+`campuscart_e2e` database on a **local** PostgreSQL (`E2E_DATABASE_URL`, else
+`TEST_DATABASE_URL`; anything not on localhost is refused), then drives a browser through the
+public pages, a buyer signing up and ordering, the seller handling the order and listing a
+product, and an admin approving a store. Cloudinary and analytics are faked, so it needs no
+accounts or keys.
 
-A local replica set for tests: `docker run -d -p 27017:27017 mongo:8 --replSet rs0`
-then `docker exec <id> mongosh --eval 'rs.initiate()'`.
+A local PostgreSQL for tests: `docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=<pw> postgres:17`.
+A local replica set for the MongoDB rollback tools' tests:
+`docker run -d -p 27017:27017 mongo:8 --replSet rs0` then `docker exec <id> mongosh --eval 'rs.initiate()'`.

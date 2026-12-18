@@ -2,20 +2,18 @@
  * Admin product moderation: a hidden product disappears from every buyer-facing path
  * (lists, store counts, reviews, search, chat, featuring, payment options, checkout),
  * the seller sees why and is notified, can't undo it, and every change is audited.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 
-describe.skipIf(!MONGO)("product moderation", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("product moderation", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_test_prodmod_${Date.now()}`;
 
   type Agent = ReturnType<typeof request.agent>;
   const post = (a: Agent, url: string, body?: object) =>
@@ -43,18 +41,13 @@ describe.skipIf(!MONGO)("product moderation", () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "mod-admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("productModeration");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
 
     admin = await signUp("mod-admin@diu.edu.bd", "Moderator");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "mod-admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     seller = await signUp("gadget-seller@diu.edu.bd", "Gadget Seller");
@@ -101,8 +94,7 @@ describe.skipIf(!MONGO)("product moderation", () => {
 
   afterAll(async () => {
     delete process.env["ADMIN_EMAILS"];
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const publicIds = async () =>
@@ -165,7 +157,7 @@ describe.skipIf(!MONGO)("product moderation", () => {
     });
     expect(order.status).toBe(400);
     expect(order.body.error).toContain("no longer available");
-    expect(await db.col.orders().countDocuments({})).toBe(0);
+    expect(await t.col.orders().countDocuments({})).toBe(0);
 
     const featurable = await admin.get("/api/admin/featurable-products");
     expect(featurable.body.map((p: { id: string }) => p.id)).toEqual([other]);
@@ -202,7 +194,7 @@ describe.skipIf(!MONGO)("product moderation", () => {
       .set("origin", ORIGIN)
       .send({ name: "Charger (original)", is_active: true, moderation: "visible" });
     expect(edit.status).toBe(200);
-    const doc = await db.col.products().findOne({ _id: hidden });
+    const doc = await t.col.products().findOne({ _id: hidden });
     expect(doc?.name).toBe("Charger (original)");
     expect(doc?.moderation).toBe("hidden");
     expect(await publicIds()).toEqual([other]);
@@ -259,6 +251,6 @@ describe.skipIf(!MONGO)("product moderation", () => {
         })
       ).status,
     ).toBe(403);
-    expect((await db.col.products().findOne({ _id: hidden }))?.moderation).toBe("visible");
+    expect((await t.col.products().findOne({ _id: hidden }))?.moderation).toBe("visible");
   });
 });

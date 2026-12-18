@@ -1,229 +1,219 @@
 /**
- * Backup → verify → restore round trip on the local replica set, plain and
- * encrypted, plus the refusals (non-empty or production-named target, tampered
- * files, wrong passphrase). Run with
- * TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * PostgreSQL backup → verify → restore round trip (local server, TEST_DATABASE_URL),
+ * plain and encrypted, plus the refusals (non-empty, unmigrated or production-named
+ * target, tampered files, wrong passphrase).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { BSON, Decimal128, Long, MongoClient, ObjectId, type Db } from "mongodb";
-import { BackupError, createBackup, readManifest, restoreBackup, verifyBackup } from "./lib/backup";
+import pg from "pg";
+import {
+  assertRestoreName,
+  BackupError,
+  createBackup,
+  readManifest,
+  restoreBackup,
+  verifyBackup,
+} from "./lib/backup";
+import {
+  adminClient,
+  createDatabaseFrom,
+  dropDatabase,
+  openTestDatabase,
+  TEMPLATE_DB,
+  TEST_DB,
+  withDatabase,
+  type TestDatabase,
+} from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const PASS = "correct horse battery staple";
-const stamp = Date.now();
+const stamp = `${Date.now().toString(36)}_${process.pid}`;
 
-const canon = (docs: unknown[]) =>
-  docs.map((d) => BSON.EJSON.stringify(d as BSON.Document, { relaxed: false }));
-
-describe.skipIf(!MONGO)("database backup and restore", () => {
-  let client: MongoClient;
-  let src: Db;
+describe.skipIf(!TEST_DB)("PostgreSQL backup and restore", () => {
+  let t: TestDatabase;
+  let src: pg.Client;
+  const clients: pg.Client[] = [];
   const dbs: string[] = [];
   const dirs: string[] = [];
-  const dbName = (label: string) => {
-    const name = `cc_test_backup_${label}_${stamp}`;
-    dbs.push(name);
-    return name;
-  };
+
   const tempDir = async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "cc-backup-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "cc-pg-backup-"));
     dirs.push(dir);
     return dir;
   };
-
-  async function expectSameData(a: Db, b: Db, names: string[]) {
-    for (const name of names) {
-      const [left, right] = await Promise.all([
-        a.collection(name).find().sort({ _id: 1 }).toArray(),
-        b.collection(name).find().sort({ _id: 1 }).toArray(),
-      ]);
-      expect(canon(right)).toEqual(canon(left));
-      const ix = async (d: Db) =>
-        (await d.collection(name).listIndexes().toArray())
-          .map(({ v: _v, ns: _ns, ...rest }) => rest)
-          .sort((x, y) => String(x["name"]).localeCompare(String(y["name"])));
-      expect(await ix(b)).toEqual(await ix(a));
+  /** A new database: migrated (from the test template) unless `empty`. */
+  async function target(label: string, empty = false): Promise<pg.Client> {
+    const name = `cc_test_restore_${label}_${stamp}`;
+    dbs.push(name);
+    if (empty) {
+      const admin = adminClient();
+      await admin.connect();
+      await admin.query(`CREATE DATABASE "${name}"`);
+      await admin.end();
+    } else {
+      await createDatabaseFrom(TEMPLATE_DB, name);
     }
-    const opts = async (d: Db) =>
-      Object.fromEntries(
-        (await d.listCollections({}, { nameOnly: false }).toArray()).map((c) => [
-          c.name,
-          c.options ?? {},
-        ]),
+    const c = new pg.Client({ connectionString: withDatabase(TEST_DB!, name) });
+    await c.connect();
+    clients.push(c);
+    return c;
+  }
+
+  /** Every row of every table, as PostgreSQL renders it, in primary-key order. */
+  async function snapshot(c: pg.Client, tables: string[]) {
+    const out: Record<string, string[]> = {};
+    await c.query("SET TimeZone = 'UTC'");
+    for (const table of tables) {
+      const { rows } = await c.query<{ j: string }>(
+        `SELECT row_to_json(r)::text AS j FROM "${table}" r ORDER BY 1`,
       );
-    const [oa, ob] = await Promise.all([opts(a), opts(b)]);
-    for (const name of names) expect(ob[name]).toEqual(oa[name]);
+      out[table] = rows.map((r) => r.j).sort();
+    }
+    return out;
   }
 
   beforeAll(async () => {
-    client = new MongoClient(MONGO!);
-    await client.connect();
-    src = client.db(dbName("src"));
-
-    await src.createCollection("orders", {
-      validator: { $jsonSchema: { bsonType: "object", required: ["status"] } },
-      validationLevel: "moderate",
-    });
-    await src.collection("orders").insertMany([
-      {
-        _id: "0f1c2d3e-0000-4000-8000-000000000001" as never,
-        status: "delivered",
-        subtotal: 1200, // int32
-        total: 1250.5, // double
-        fee: Decimal128.fromString("60.03"),
-        big: Long.fromString("9007199254740993"),
-        delivered_at: new Date("2027-01-05T10:00:00Z"),
-        items: [{ name: "বই (Bangla book)", qty: 2, tags: ["used", null] }],
-        note: "",
-        flags: { paid: true },
-      },
-      {
-        _id: "0f1c2d3e-0000-4000-8000-000000000002" as never,
-        status: "cancelled",
-        subtotal: 0,
-        refunded_amount: null,
-      },
-    ]);
-    await src.collection("orders").createIndexes([
-      { key: { store_id: 1, created_at: -1 }, name: "store_created" },
-      { key: { trx: 1 }, name: "trx_unique", unique: true, sparse: true },
-      {
-        key: { status: 1 },
-        name: "open_only",
-        partialFilterExpression: { status: "confirmed" },
-      },
-    ]);
-    // Written before the validator existed: must survive the restore unchanged.
-    await src.collection("orders").insertOne(
-      { _id: "legacy-no-status" as never, old: true },
-      {
-        bypassDocumentValidation: true,
-      },
-    );
-
-    await src.collection("user").insertMany([
-      { _id: new ObjectId(), email: "a@example.com", role: "admin", createdAt: new Date() },
-      { _id: new ObjectId(), email: "b@example.com", role: "user", createdAt: new Date() },
-    ]);
-    await src
-      .collection("api_rate_limits")
-      .createIndex({ expires_at: 1 }, { expireAfterSeconds: 0, name: "ttl" });
-    await src.collection("api_rate_limits").insertOne({ _id: "k" as never, count: 1 });
-    await src.collection("session").insertOne({ token: "fake-session-token", userId: "x" });
-    // More than one insert batch (500).
-    await src
-      .collection("messages")
-      .insertMany(Array.from({ length: 1234 }, (_, i) => ({ _id: `m${i}` as never, n: i })));
+    t = await openTestDatabase("backupsrc");
+    src = new pg.Client({ connectionString: t.url });
+    await src.connect();
+    await src.query(`
+      INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt", role, phone)
+      VALUES ('6b253a5d9c290ab5934834e1', 'বই বিক্রেতা (Bangla)', 'a@example.com', true,
+              '2026-12-01 10:00:00.123+00', '2026-12-01 10:00:00.123+00', 'admin', '01700000000'),
+             ('6b253a5d9c290ab5934834e2', 'Quote "it" \\ back', 'b@example.com', false,
+              '2026-12-02 11:00:00+00', '2026-12-02 11:00:00+00', NULL, NULL);
+      INSERT INTO account (id, "accountId", "providerId", "userId", password, "createdAt", "updatedAt")
+      VALUES ('acc1', '6b253a5d9c290ab5934834e1', 'credential', '6b253a5d9c290ab5934834e1',
+              'deadbeef:0123456789abcdef', now(), now());
+      INSERT INTO session (id, "expiresAt", token, "createdAt", "updatedAt", "userId")
+      VALUES ('s1', now() + interval '1 day', 'fake-session-token', now(), now(), '6b253a5d9c290ab5934834e1');
+      INSERT INTO sellers (id, user_id, university_slug, full_name, email, phone, department, batch, status, created_at, updated_at)
+      VALUES ('seller-1', '6b253a5d9c290ab5934834e1', 'diu', 'Seller', 's@example.com', '', 'CSE', '61', 'approved', now(), now());
+      INSERT INTO stores (id, seller_id, user_id, university_slug, name, description, category, contact_number, status, created_at, updated_at)
+      VALUES ('store-1', 'seller-1', '6b253a5d9c290ab5934834e1', 'diu', 'Store', '', 'books', '', 'approved', now(), now());
+      INSERT INTO products (id, store_id, user_id, university_slug, name, category, price, original_price, condition, description, in_stock, is_active, variant_options, size_chart, created_at, updated_at)
+      VALUES ('p1', 'store-1', '6b253a5d9c290ab5934834e1', 'diu', 'Calculus', 'books', 1250.50, 1300.03, 'used', E'line1\\nline2', true, true,
+              '{"Size": ["S", "M"], "nested": {"n": 9007199254740993, "f": 0.1}}', NULL, now(), now());
+      INSERT INTO product_variants (id, product_id, position, options, price, stock)
+      VALUES ('v1', 'p1', 0, '{"Size": "S"}', 1250.5, 3), ('v2', 'p1', 1, '{"Size": "M"}', NULL, 0);
+      INSERT INTO "rateLimit" (id, key, count, "lastRequest") VALUES ('rl1', 'k', 1, 9007199254740993);
+      INSERT INTO notifications (id, user_id, audience, kind, title, body, created_at)
+      SELECT 'n' || i, '6b253a5d9c290ab5934834e1', 'buyer', 'order_status', 'T' || i, '', now()
+        FROM generate_series(1, 1234) AS i;`);
   });
 
   afterAll(async () => {
-    for (const name of dbs) await client.db(name).dropDatabase();
-    await client.close();
+    for (const c of clients) await c.end().catch(() => {});
+    await src?.end();
+    for (const name of dbs) await dropDatabase(name);
+    await t?.drop();
     for (const dir of dirs) await rm(dir, { recursive: true, force: true });
   });
 
   it("backs up, verifies and restores an exact copy (unencrypted)", async () => {
     const dir = await tempDir();
-    const manifest = await createBackup(client, src.databaseName, dir);
+    const manifest = await createBackup(src, dir);
     expect(manifest.encrypted).toBe(false);
     expect(manifest.consistency).toBe("snapshot");
-    const names = manifest.collections.map((c) => c.name);
-    // Session tokens and rate-limit counters are left out by default.
-    expect(names).toEqual(["messages", "orders", "user"]);
-    expect(manifest.collections.find((c) => c.name === "messages")?.count).toBe(1234);
+    expect(manifest.migrations.length).toBeGreaterThan(0);
+    const names = manifest.tables.map((c) => c.name);
+    // Session tokens and rate-limit counters are left out by default; so is Prisma's history.
+    expect(names).not.toContain("session");
+    expect(names).not.toContain("rateLimit");
+    expect(names).not.toContain("_prisma_migrations");
+    expect(names).toEqual(expect.arrayContaining(["user", "account", "products", "notifications"]));
+    expect(manifest.tables.find((c) => c.name === "notifications")?.count).toBe(1234);
     expect(await readdir(dir)).toEqual(
-      expect.arrayContaining(["manifest.json", "orders.ndjson.gz", "messages.ndjson.gz"]),
+      expect.arrayContaining(["manifest.json", "user.jsonl.gz", "products.jsonl.gz"]),
     );
+    expect(await verifyBackup(dir)).toMatchObject({ ok: true, problems: [] });
 
-    const check = await verifyBackup(dir);
-    expect(check).toMatchObject({ ok: true, problems: [], collections: 3, documents: 1239 });
-
-    const dst = client.db(dbName("plain"));
+    const dst = await target("plain");
     const result = await restoreBackup(dir, dst);
-    expect(result).toEqual({ collections: 3, documents: 1239 });
-    await expectSameData(src, dst, names);
-    expect(await dst.listCollections({ name: "session" }).toArray()).toHaveLength(0);
+    expect(result.tables).toBe(names.length);
+    expect(await snapshot(dst, names)).toEqual(await snapshot(src, names));
+    // A restored account still signs in: the password hash is byte-for-byte the same.
+    const { rows } = await dst.query(`SELECT password FROM account WHERE id = 'acc1'`);
+    expect(rows[0].password).toBe("deadbeef:0123456789abcdef");
+  });
+
+  it("can include every table, BIGINT values exactly", async () => {
+    const dir = await tempDir();
+    const manifest = await createBackup(src, dir, { exclude: [] });
+    const names = manifest.tables.map((c) => c.name);
+    expect(names).toEqual(expect.arrayContaining(["session", "rateLimit"]));
+    const dst = await target("all");
+    await restoreBackup(dir, dst);
+    const { rows } = await dst.query(`SELECT "lastRequest"::text AS v FROM "rateLimit"`);
+    expect(rows).toEqual([{ v: "9007199254740993" }]);
+    expect(await snapshot(dst, names)).toEqual(await snapshot(src, names));
   });
 
   it("encrypts: no readable data at rest, wrong passphrase refused, right one restores", async () => {
     const dir = await tempDir();
-    const manifest = await createBackup(client, src.databaseName, dir, {
-      passphrase: PASS,
-      exclude: ["session"], // keep the TTL collection this time
-    });
+    const manifest = await createBackup(src, dir, { passphrase: PASS });
     expect(manifest.encrypted).toBe(true);
-    expect(manifest.kdf?.name).toBe("scrypt");
-
-    const raw = await readFile(path.join(dir, "orders.ndjson.gz"));
-    expect(raw.includes(Buffer.from("delivered"))).toBe(false);
-    expect(() => gunzipSync(raw)).toThrow();
-
+    for (const f of (await readdir(dir)).filter((n) => n.endsWith(".gz"))) {
+      const raw = await readFile(path.join(dir, f));
+      expect(raw.toString("latin1")).not.toContain("example.com");
+      expect(() => gunzipSync(raw)).toThrow();
+    }
     await expect(verifyBackup(dir)).rejects.toThrow(/encrypted/);
-    const wrong = await verifyBackup(dir, { passphrase: "a wrong but long passphrase" });
-    expect(wrong.ok).toBe(false);
-    expect(wrong.problems.join("\n")).toMatch(/wrong passphrase/);
-
-    const dst = client.db(dbName("enc"));
+    await expect(
+      verifyBackup(dir, { passphrase: "a wrong but long passphrase" }),
+    ).resolves.toMatchObject({ ok: false });
+    const dst = await target("enc");
     await expect(
       restoreBackup(dir, dst, { passphrase: "a wrong but long passphrase" }),
     ).rejects.toThrow(BackupError);
-    expect(await dst.listCollections().toArray()).toHaveLength(0);
-
+    // Nothing was written by the refused attempt.
+    expect((await dst.query(`SELECT count(*)::int AS n FROM "user"`)).rows[0].n).toBe(0);
     await restoreBackup(dir, dst, { passphrase: PASS });
-    await expectSameData(src, dst, ["api_rate_limits", "messages", "orders", "user"]);
+    const names = manifest.tables.map((c) => c.name);
+    expect(await snapshot(dst, names)).toEqual(await snapshot(src, names));
   });
 
   it("rejects short passphrases", async () => {
-    await expect(
-      createBackup(client, src.databaseName, await tempDir(), { passphrase: "short" }),
-    ).rejects.toThrow(/at least 16/);
+    await expect(createBackup(src, await tempDir(), { passphrase: "short" })).rejects.toThrow(
+      /at least 16/,
+    );
   });
 
   it("detects a modified file and refuses to restore it", async () => {
     const dir = await tempDir();
-    await createBackup(client, src.databaseName, dir);
-    const file = path.join(dir, "orders.ndjson.gz");
+    await createBackup(src, dir);
+    const file = path.join(dir, "products.jsonl.gz");
     const bytes = await readFile(file);
-    bytes[bytes.length - 5] = (bytes[bytes.length - 5] ?? 0) ^ 0xff;
+    bytes[bytes.length - 5] = bytes[bytes.length - 5]! ^ 0xff;
     await writeFile(file, bytes);
-
     const check = await verifyBackup(dir);
     expect(check.ok).toBe(false);
-    expect(check.problems[0]).toMatch(/orders: checksum mismatch/);
-    await expect(restoreBackup(dir, client.db(dbName("tampered")))).rejects.toThrow(
-      /failed verification/,
-    );
+    expect(check.problems.join("\n")).toMatch(/products: checksum mismatch/);
+    const dst = await target("tampered");
+    await expect(restoreBackup(dir, dst)).rejects.toThrow(/failed verification/);
   });
 
-  it("never restores into a database that has data, or into the production name", async () => {
+  it("never restores into a database that has data, has no schema, or has the production name", async () => {
     const dir = await tempDir();
-    await createBackup(client, src.databaseName, dir);
-
-    await expect(restoreBackup(dir, src)).rejects.toThrow(/already has/);
-    const before = await src.collection("messages").countDocuments();
-    expect(before).toBe(1234);
-
-    await expect(restoreBackup(dir, client.db("campuscart"))).rejects.toThrow(
-      /production database name/,
-    );
-    await expect(restoreBackup(dir, client.db("CampusCart"))).rejects.toThrow(
-      /production database name/,
-    );
+    await createBackup(src, dir);
+    await expect(restoreBackup(dir, src)).rejects.toThrow(/already have data/);
+    await expect(restoreBackup(dir, await target("bare", true))).rejects.toThrow(/no schema yet/);
+    expect(() => assertRestoreName("campuscart")).toThrow(/production database name/);
+    expect(() => assertRestoreName("CampusCart")).toThrow(/production database name/);
+    expect(() => assertRestoreName("campuscart_restore_test")).not.toThrow();
   });
 
   it("refuses a non-empty output folder and reads the manifest back", async () => {
     const dir = await tempDir();
-    await writeFile(path.join(dir, "something.txt"), "x");
-    await expect(createBackup(client, src.databaseName, dir)).rejects.toThrow(/must be empty/);
-
+    await writeFile(path.join(dir, "stray.txt"), "x");
+    await expect(createBackup(src, dir)).rejects.toThrow(/must be empty/);
     const ok = await tempDir();
-    await createBackup(client, src.databaseName, ok);
+    await createBackup(src, ok);
     const manifest = await readManifest(ok);
-    expect(manifest.database).toBe(src.databaseName);
-    expect(manifest.excluded).toEqual(["api_rate_limits", "rateLimit", "session", "verification"]);
+    expect(manifest.format).toBe("campuscart-pg-backup/1");
+    expect(manifest.database).toBe(t.name);
+    expect(JSON.stringify(manifest)).not.toContain("example.com");
   });
 });

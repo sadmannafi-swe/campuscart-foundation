@@ -5,7 +5,6 @@
  * decided once and nothing else on the order is touched. Admins can read every record
  * and add review notes, but never decide for the seller.
  */
-import type { Filter } from "mongodb";
 import {
   VERIFICATION_STATUSES,
   type PaymentHistoryEntry,
@@ -16,15 +15,24 @@ import {
 import { WALLETS, type Wallet } from "../../shared/sellerPayments";
 import { normalizeOrderStatus } from "../../shared/types";
 import { signedPrivateUrl } from "./cloudinary";
-import { col, type OrderDoc, type PaymentHistoryDoc } from "./db";
+import {
+  db,
+  ORDER_INCLUDE,
+  orders,
+  paymentStatusIs,
+  Prisma,
+  type OrderDoc,
+  type PaymentHistoryDoc,
+} from "./db";
 import { HttpError } from "./http";
-import { userKey } from "./modules";
 import { notifyPaymentDecision } from "./notify";
 
 /** Orders the buyer chose to pay online (cash-on-delivery orders never appear). */
-export const ONLINE_PAYMENT: Filter<OrderDoc> = {
-  "payment.method": { $in: [...WALLETS] },
-  "payment.status": { $in: [...VERIFICATION_STATUSES] },
+export const ONLINE_PAYMENT: Prisma.OrderWhereInput = {
+  AND: [
+    { OR: WALLETS.map((m) => ({ payment: { path: ["method"], equals: m } })) },
+    { OR: VERIFICATION_STATUSES.map((s) => paymentStatusIs(s)) },
+  ],
 };
 
 export const orderRef = (id: string) => `#${id.slice(0, 8).toUpperCase()}`;
@@ -67,11 +75,11 @@ export function verificationItem(o: OrderDoc, storeName: string): PaymentVerific
 export async function userNames(ids: Iterable<string>): Promise<Map<string, string>> {
   const list = [...new Set([...ids].filter(Boolean))];
   if (list.length === 0) return new Map();
-  const users = await col
-    .users()
-    .find({ _id: { $in: list.map(userKey) } } as never, { projection: { name: 1 } })
-    .toArray();
-  return new Map(users.map((u) => [String(u["_id"]), String(u["name"] ?? "")]));
+  const users = await db().user.findMany({
+    where: { id: { in: list } },
+    select: { id: true, name: true },
+  });
+  return new Map(users.map((u) => [u.id, u.name ?? ""]));
 }
 
 /** The payment's history; older orders get their "submitted" step from the order. */
@@ -114,20 +122,15 @@ export async function verificationDetail(
 
 /** How many online payments are in each state, for the tab counts. */
 export async function verificationCounts(
-  scope: Filter<OrderDoc>,
+  scope: Prisma.OrderWhereInput,
 ): Promise<Record<VerificationStatus, number>> {
-  const rows = await col
-    .orders()
-    .aggregate<{
-      _id: VerificationStatus;
-      n: number;
-    }>([
-      { $match: { ...scope, ...ONLINE_PAYMENT } },
-      { $group: { _id: "$payment.status", n: { $sum: 1 } } },
-    ])
-    .toArray();
+  const counts = await Promise.all(
+    VERIFICATION_STATUSES.map((status) =>
+      db().order.count({ where: { AND: [scope, ONLINE_PAYMENT, paymentStatusIs(status)] } }),
+    ),
+  );
   const out = { pending_verification: 0, verified: 0, rejected: 0 };
-  for (const r of rows) out[r._id] = r.n;
+  VERIFICATION_STATUSES.forEach((status, i) => (out[status] = counts[i]!));
   return out;
 }
 
@@ -135,11 +138,11 @@ export async function verificationCounts(
 export async function storeNames(ids: Iterable<string>): Promise<Map<string, string>> {
   const list = [...new Set(ids)];
   if (list.length === 0) return new Map();
-  const stores = await col
-    .stores()
-    .find({ _id: { $in: list } }, { projection: { name: 1 } })
-    .toArray();
-  return new Map(stores.map((s) => [s._id, s.name]));
+  const stores = await db().store.findMany({
+    where: { id: { in: list } },
+    select: { id: true, name: true },
+  });
+  return new Map(stores.map((s) => [s.id, s.name]));
 }
 
 /**
@@ -163,37 +166,41 @@ export async function decidePayment(
   };
   const set: Record<string, unknown> =
     action === "verify"
-      ? {
-          "payment.status": "verified",
-          "payment.verified_at": now,
-          "payment.verified_by": owner.sellerUserId,
-        }
+      ? { status: "verified", verified_at: now, verified_by: owner.sellerUserId }
       : {
-          "payment.status": "rejected",
-          "payment.verified_at": null,
-          "payment.rejected_at": now,
-          "payment.rejected_by": owner.sellerUserId,
-          "payment.rejection_reason": reason,
+          status: "rejected",
+          verified_at: null,
+          rejected_at: now,
+          rejected_by: owner.sellerUserId,
+          rejection_reason: reason,
         };
-  const updated = await col.orders().findOneAndUpdate(
-    {
-      _id: orderId,
-      seller_user_id: owner.sellerUserId,
-      ...ONLINE_PAYMENT,
-      "payment.status": "pending_verification",
-    },
-    { $set: { ...set, updated_at: now }, $push: { "payment.history": entry } } as never,
-    { returnDocument: "after" },
-  );
+  // Compare-and-set in one statement: the payment's fields are merged into the JSONB
+  // document and the history entry appended, only while it is still waiting.
+  const changed = await db().$executeRaw`
+    UPDATE orders
+    SET payment = (payment || ${JSON.stringify(set)}::jsonb)
+                  || jsonb_build_object(
+                       'history',
+                       COALESCE(payment->'history', '[]'::jsonb) || jsonb_build_array(${JSON.stringify(entry)}::jsonb)
+                     ),
+        updated_at = ${now}
+    WHERE id = ${orderId}
+      AND seller_user_id = ${owner.sellerUserId}
+      AND payment->>'status' = 'pending_verification'
+      AND payment->>'method' IN (${Prisma.join([...WALLETS])})`;
+  const updated =
+    changed === 1
+      ? orders.maybe(
+          await db().order.findUnique({ where: { id: orderId }, include: ORDER_INCLUDE }),
+        )
+      : null;
   if (!updated) {
-    const exists = await col
-      .orders()
-      .findOne(
-        { _id: orderId, seller_user_id: owner.sellerUserId },
-        { projection: { "payment.status": 1 } },
-      );
+    const exists = await db().order.findFirst({
+      where: { id: orderId, seller_user_id: owner.sellerUserId },
+      select: { payment: true },
+    });
     if (!exists) throw new HttpError(404, "Order not found");
-    const st = exists.payment?.status;
+    const st = (exists.payment as { status?: string } | null)?.status;
     throw new HttpError(
       409,
       st === "verified"
@@ -203,7 +210,10 @@ export async function decidePayment(
           : "There is no payment waiting for verification on this order",
     );
   }
-  const store = await col.stores().findOne({ _id: updated.store_id }, { projection: { name: 1 } });
+  const store = await db().store.findUnique({
+    where: { id: updated.store_id },
+    select: { name: true },
+  });
   await notifyPaymentDecision(updated, store?.name ?? "The seller", action, reason);
   return updated;
 }

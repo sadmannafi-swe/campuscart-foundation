@@ -3,42 +3,35 @@
  * Pre-Owned listings take a checked custom category name; listed categories can't be
  * repeated; older records keep working; buyers can filter and search by the new names;
  * "Something else" reports need details.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { openCampusForTests } from "./testCampuses";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CLOUD = "https://res.cloudinary.com/testcloud/image/upload/v1";
 
-describe.skipIf(!MONGO)("Others categories", () => {
+describe.skipIf(!TEST_DB)("Others categories", () => {
   // Separation tests use a second campus (NSU), which is closed at launch.
   openCampusForTests("nsu");
-  let client: MongoClient;
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_cat_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("categories");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -93,8 +86,7 @@ describe.skipIf(!MONGO)("Others categories", () => {
 
   it("sets up an admin, a buyer and an approved store in Others", async () => {
     admin = await signUp("admin@diu.edu.bd", "Admin");
-    await client
-      .db(dbName)
+    await t
       .collection("user")
       .updateOne({ email: "admin@diu.edu.bd" }, { $set: { emailVerified: true } });
     buyer = await signUp("buyer@diu.edu.bd", "Buyer");
@@ -232,7 +224,7 @@ describe.skipIf(!MONGO)("Others categories", () => {
   it("editing keeps the name unless the category changes", async () => {
     const url = `/api/seller/products/${guitar}`;
     const read = async () =>
-      (await db.col
+      (await t.col
         .products()
         .findOne({ _id: guitar }, { projection: { category: 1, category_other: 1 } }))!;
 
@@ -250,7 +242,11 @@ describe.skipIf(!MONGO)("Others categories", () => {
 
     // a listed category clears it; going back to Others needs a name again
     expect((await patch(seller, url, { category: "sports" })).status).toBe(200);
-    expect(await read()).toMatchObject({ category: "sports", category_other: null });
+    // An optional column cleared to NULL reads back as absent from the stored row.
+    expect({ category_other: null, ...(await read()) }).toMatchObject({
+      category: "sports",
+      category_other: null,
+    });
     r = await patch(seller, url, { category: "others" });
     expect(r.status).toBe(400);
     expect(r.body.error).toBe("Name the category.");
@@ -268,7 +264,7 @@ describe.skipIf(!MONGO)("Others categories", () => {
 
   it("older listings with an unlisted category keep working", async () => {
     const now = new Date();
-    await db.col.products().insertOne({
+    await t.col.products().insertOne({
       _id: "00000000-0000-4000-8000-00000000c0de",
       store_id: store,
       user_id: await userIdOf(seller),
@@ -291,7 +287,7 @@ describe.skipIf(!MONGO)("Others categories", () => {
     expect(found.body.items.map((p: { id: string }) => p.id)).toContain(id);
     // a price change doesn't touch the category
     expect((await patch(seller, `/api/seller/products/${id}`, { price: 1800 })).status).toBe(200);
-    expect((await db.col.products().findOne({ _id: id }))!.category).toBe("Gadgets");
+    expect((await t.col.products().findOne({ _id: id }))!.category).toBe("Gadgets");
     // re-saving it from the form moves it to Others under its old name
     expect(
       (
@@ -301,7 +297,7 @@ describe.skipIf(!MONGO)("Others categories", () => {
         })
       ).status,
     ).toBe(200);
-    expect(await db.col.products().findOne({ _id: id })).toMatchObject({
+    expect(await t.col.products().findOne({ _id: id })).toMatchObject({
       category: "others",
       category_other: "Gadgets",
     });
@@ -371,7 +367,7 @@ describe.skipIf(!MONGO)("Others categories", () => {
     const uid = await userIdOf(buyer);
     const now = new Date();
     const id = "00000000-0000-4000-8000-0000000001d5";
-    await db.col.preowned().insertOne({
+    await t.col.preowned().insertOne({
       _id: id,
       owner_id: uid,
       university_slug: "diu",
@@ -394,7 +390,10 @@ describe.skipIf(!MONGO)("Others categories", () => {
       ...listing(uid, { title: "Old table fan", category: "Other", category_other: "" }),
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(await db.col.preowned().findOne({ _id: id })).toMatchObject({
+    expect({
+      category_other: null,
+      ...(await t.col.preowned().findOne({ _id: id })),
+    }).toMatchObject({
       title: "Old table fan",
       category: "Other",
       category_other: null,
@@ -404,11 +403,11 @@ describe.skipIf(!MONGO)("Others categories", () => {
     expect(r.status).toBe(200);
     r = await patch(buyer, `/api/preowned/${id}`, { category_other: "" });
     expect(r.status).toBe(400);
-    expect((await db.col.preowned().findOne({ _id: id }))!.category_other).toBe("Fans & coolers");
+    expect((await t.col.preowned().findOne({ _id: id }))!.category_other).toBe("Fans & coolers");
     // a named listing moved to Other must be named
     r = await patch(buyer, `/api/preowned/${catan}`, { category: "Electronics" });
     expect(r.status).toBe(200);
-    expect((await db.col.preowned().findOne({ _id: catan }))!.category_other).toBeNull();
+    expect((await t.col.preowned().findOne({ _id: catan }))!.category_other ?? null).toBeNull();
     r = await patch(buyer, `/api/preowned/${catan}`, { category: "Other" });
     expect(r.status).toBe(400);
   });

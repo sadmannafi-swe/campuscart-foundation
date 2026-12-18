@@ -2,13 +2,12 @@
  * "Continue with Google" and e-mail/password must resolve to ONE CampusCart user.
  * Runs Better Auth's real OAuth routes (sign-in → callback → link) against MongoDB;
  * only Google's token endpoint is simulated, returning an ID token for `google`.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import request from "supertest";
-import { MongoClient } from "mongodb";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 type Agent = ReturnType<typeof request.agent>;
 
@@ -24,10 +23,9 @@ const idToken = () =>
     ...google,
   })}.sig`;
 
-describe.skipIf(!MONGO)("Google + e-mail/password account linking", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Google + e-mail/password account linking", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
-  const dbName = `cc_glink_${Date.now()}`;
   const realFetch = globalThis.fetch;
 
   beforeAll(async () => {
@@ -46,11 +44,8 @@ describe.skipIf(!MONGO)("Google + e-mail/password account linking", () => {
         });
       return realFetch(url as string, init);
     });
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("googleLink");
     const db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
     (await import("./lib/auth")).resetAuthForTests();
     app = (await import("./app")).createApp();
   });
@@ -60,11 +55,10 @@ describe.skipIf(!MONGO)("Google + e-mail/password account linking", () => {
     delete process.env["GOOGLE_CLIENT_ID"];
     delete process.env["GOOGLE_CLIENT_SECRET"];
     (await import("./lib/auth")).resetAuthForTests();
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
-  const users = () => client.db(dbName).collection("user");
+  const users = () => t.collection("user");
   const post = (a: Agent, url: string, body: object = {}) =>
     a.post(url).set("origin", ORIGIN).send(body);
   const sessionUserId = async (a: Agent) =>

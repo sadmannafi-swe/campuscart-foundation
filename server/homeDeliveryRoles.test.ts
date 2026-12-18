@@ -2,15 +2,15 @@
  * Home & Living, cotton-weight pricing, delivery days and same-day delivery, Pre-Owned
  * fixed / negotiable prices, account switching and the administrative roles (Admin,
  * Moderator) end to end against a real MongoDB replica set.
- * Run with TEST_MONGODB_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0 — skipped otherwise.
+ * Run with TEST_DATABASE_URL (a local PostgreSQL server) — skipped otherwise.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
-import { MongoClient, ObjectId } from "mongodb";
+import { randomUUID } from "node:crypto";
+import { openTestDatabase, TEST_DB, type TestDatabase } from "./testing/pgTestDb";
 import { HOME_LIVING, SUBCATEGORIES } from "../shared/categoryTree";
 import { addDays, dhakaDate } from "../shared/deliveryTime";
 
-const MONGO = process.env["TEST_MONGODB_URI"];
 const ORIGIN = "http://localhost:5173";
 const CLOUD = "https://res.cloudinary.com/testcloud/image/upload/v1";
 
@@ -20,29 +20,23 @@ const itemSlug = (s: typeof bedding, name: string) => s.items.find((i) => i.name
 const COTTON_MATTRESS = itemSlug(bedding, "Cotton Mattress");
 const BEDSHEET = itemSlug(bedding, "Bedsheet");
 
-describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
-  let client: MongoClient;
+describe.skipIf(!TEST_DB)("Home & Living, delivery and roles", () => {
+  let t: TestDatabase;
   let app: import("express").Express;
   let db: typeof import("./lib/db");
-  const dbName = `cc_hdr_${Date.now()}`;
 
   beforeAll(async () => {
     process.env["CLOUDINARY_URL"] = "cloudinary://key:secret@testcloud";
     process.env["ADMIN_EMAILS"] = "admin@diu.edu.bd";
     delete process.env["GMAIL_CLIENT_ID"];
-    process.env["MONGODB_URI"] ??= MONGO;
-    client = new MongoClient(MONGO!);
-    await client.connect();
+    t = await openTestDatabase("homeDeliveryRoles");
     db = await import("./lib/db");
-    db.setDbForTests(client, dbName);
-    await db.ensureIndexes();
     const { createApp } = await import("./app");
     app = createApp();
   });
 
   afterAll(async () => {
-    await client.db(dbName).dropDatabase();
-    await client.close();
+    await t.drop();
   });
 
   const agent = () => request.agent(app);
@@ -55,7 +49,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
   const patch = (a: Agent, url: string, body: object) =>
     a.patch(url).set("origin", ORIGIN).send(body);
   const put = (a: Agent, url: string, body: object) => a.put(url).set("origin", ORIGIN).send(body);
-  const users = () => client.db(dbName).collection("user");
+  const users = () => t.collection("user");
   const verify = (email: string) => users().updateOne({ email }, { $set: { emailVerified: true } });
 
   async function signUp(email: string, name: string) {
@@ -140,7 +134,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       sheet = r.body.id;
-      expect(await db.col.products().findOne({ _id: sheet })).toMatchObject({
+      expect(await t.col.products().findOne({ _id: sheet })).toMatchObject({
         category: HOME_LIVING,
         subcategory: bedding.slug,
         item_type: BEDSHEET,
@@ -159,7 +153,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       foreignProduct = r.body.id;
-      const doc = await db.col.products().findOne({ _id: foreignProduct });
+      const doc = await t.col.products().findOne({ _id: foreignProduct });
       expect(doc?.subcategory ?? null).toBeNull();
       expect(doc?.item_type ?? null).toBeNull();
     });
@@ -287,7 +281,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       const r = await post(seller, "/api/seller/products", cotton());
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       mattress = r.body.id;
-      const doc = (await db.col.products().findOne({ _id: mattress }))!;
+      const doc = (await t.col.products().findOne({ _id: mattress }))!;
       const three = doc.variants!.find((v) => v.weight?.kg === 3)!;
       expect(three.price).toBe(2100);
       expect(three.weight).toEqual({ kg: 3 });
@@ -300,7 +294,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
         address: "Hall 2, Room 7",
       });
       expect(o.status, JSON.stringify(o.body)).toBe(201);
-      const order = (await db.col.orders().findOne({ _id: o.body.ids[0] }))!;
+      const order = (await t.col.orders().findOne({ _id: o.body.ids[0] }))!;
       expect(JSON.stringify(order.items)).toContain("3 kg");
       expect(order.items[0]).toMatchObject({ unit_price: 2100, variant_id: three.id });
     });
@@ -372,7 +366,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
         ...body,
       });
     const orderOf = async (r: { body: { ids: string[] } }) =>
-      (await db.col.orders().findOne({ _id: r.body.ids[0] }))!;
+      (await t.col.orders().findOne({ _id: r.body.ids[0] }))!;
 
     let lateOrder: string, pickupOrder: string;
 
@@ -425,7 +419,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       ).toBe(403);
       s = await post(seller, `/api/orders/${lateOrder}/same-day`, { action: "confirm" });
       expect(s.status, JSON.stringify(s.body)).toBe(200);
-      const saved = (await db.col.orders().findOne({ _id: lateOrder }))!;
+      const saved = (await t.col.orders().findOne({ _id: lateOrder }))!;
       expect(saved.same_day).toMatchObject({
         status: "confirmed",
         requested_by: "buyer",
@@ -446,16 +440,16 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       expect((await post(buyer, `/api/orders/${id}/same-day`, { action: "decline" })).status).toBe(
         200,
       );
-      expect((await db.col.orders().findOne({ _id: id }))!.same_day?.status).toBe("declined");
+      expect((await t.col.orders().findOne({ _id: id }))!.same_day?.status).toBe("declined");
     });
 
     it("pickup orders and finished orders can't be arranged", async () => {
       const r = await place({ fulfillment: "pickup", zone: undefined, address: undefined });
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       pickupOrder = r.body.ids[0];
-      expect(
-        (await db.col.orders().findOne({ _id: pickupOrder }))!.delivery_promise?.same_day,
-      ).toBe(false);
+      expect((await t.col.orders().findOne({ _id: pickupOrder }))!.delivery_promise?.same_day).toBe(
+        false,
+      );
       expect(
         (await post(buyer, `/api/orders/${pickupOrder}/same-day`, { action: "request" })).status,
       ).toBe(409);
@@ -546,7 +540,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       expect((await patch(buyer, `/api/preowned/${fixed}/status`, { status: "sold" })).status).toBe(
         200,
       );
-      expect((await db.col.preowned().findOne({ _id: fixed }))!.sold_price).toBe(1200);
+      expect((await t.col.preowned().findOne({ _id: fixed }))!.sold_price).toBe(1200);
     });
 
     it("a negotiable item records the agreed price and keeps the listed one", async () => {
@@ -566,7 +560,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
           })
         ).status,
       ).toBe(200);
-      const doc = (await db.col.preowned().findOne({ _id: negotiable }))!;
+      const doc = (await t.col.preowned().findOne({ _id: negotiable }))!;
       expect(doc).toMatchObject({ price: 1200, sold_price: 950, status: "sold" });
       // only the owner sees the agreed price
       expect((await request(app).get(`/api/preowned/${negotiable}`)).body.sold_price).toBeNull();
@@ -575,7 +569,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       expect(
         (await patch(buyer, `/api/preowned/${negotiable}/status`, { status: "available" })).status,
       ).toBe(200);
-      expect((await db.col.preowned().findOne({ _id: negotiable }))!.sold_price).toBeNull();
+      expect((await t.col.preowned().findOne({ _id: negotiable }))!.sold_price ?? null).toBeNull();
     });
   });
 
@@ -673,14 +667,14 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
     });
 
     it("keeps one active assignment per account (unique index)", async () => {
-      const active = await db.col.staffRoles().find({ active_key: modId }).toArray();
+      const active = await t.col.staffRoles().find({ active_key: modId }).toArray();
       expect(active).toHaveLength(1);
       await expect(
-        db.col.staffRoles().insertOne({
+        t.col.staffRoles().insertOne({
           ...active[0]!,
-          _id: new ObjectId().toHexString(),
+          _id: randomUUID(),
         }),
-      ).rejects.toMatchObject({ code: 11000 });
+      ).rejects.toMatchObject({ code: "P2002" });
     });
 
     it("a new Moderator completes the administrative profile before anything else", async () => {
@@ -808,7 +802,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
         roles: ["buyer"],
         active: "buyer",
       });
-      const rec = await db.col.staffRoles().findOne({ user_id: modId, status: "removed" });
+      const rec = await t.col.staffRoles().findOne({ user_id: modId, status: "removed" });
       expect(rec).toMatchObject({ ended_by: admin2Id, end_note: "Term ended" });
       expect(rec?.ended_at).toBeInstanceOf(Date);
       // the account itself is untouched
@@ -855,7 +849,7 @@ describe.skipIf(!MONGO)("Home & Living, delivery and roles", () => {
       expect(statuses).toEqual(
         expect.arrayContaining(["mod:removed", "mod:resigned", "admin2:resigned"]),
       );
-      const actions = (await db.col.adminAudit().find({}).toArray()).map((a) => a.action);
+      const actions = (await t.col.adminAudit().find({}).toArray()).map((a) => a.action);
       expect(actions).toEqual(
         expect.arrayContaining([
           "staff_add_moderator",
